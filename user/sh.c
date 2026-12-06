@@ -20,6 +20,92 @@ static char *skip_spaces(char *s) {
   return s;
 }
 
+static void write_uint(unsigned int value) {
+  char buf[16];
+  size_t i = sizeof(buf);
+
+  if (value == 0) {
+    write(1, "0", 1);
+    return;
+  }
+
+  while (value > 0 && i > 0) {
+    buf[--i] = (char)('0' + (value % 10));
+    value /= 10;
+  }
+  write(1, buf + i, sizeof(buf) - i);
+}
+
+static void cmd_cat(const char *path) {
+  char buf[128];
+  int fd;
+  long n;
+
+  if (path[0] == '\0') {
+    write_str("sh: cannot open \n");
+    return;
+  }
+
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    write_str("sh: cannot open ");
+    write_str(path);
+    write_str("\n");
+    return;
+  }
+
+  for (;;) {
+    n = read(fd, buf, sizeof(buf));
+    if (n <= 0)
+      break;
+    write(1, buf, (size_t)n);
+  }
+
+  close(fd);
+}
+
+static void run_external(const char *cmd, const char *arg) {
+  char path[SH_LINE_MAX + 5];
+  char *argv[3];
+  const char *prog;
+  int pid;
+  int status;
+
+  if (strchr(cmd, '/') != NULL) {
+    prog = cmd;
+  } else {
+    size_t i = 0;
+    const char prefix[] = "/bin/";
+    size_t j = 0;
+
+    while (prefix[j] != '\0' && i + 1 < sizeof(path))
+      path[i++] = prefix[j++];
+    j = 0;
+    while (cmd[j] != '\0' && i + 1 < sizeof(path))
+      path[i++] = cmd[j++];
+    path[i] = '\0';
+    prog = path;
+  }
+
+  argv[0] = (char *)prog;
+  argv[1] = (char *)arg;
+  argv[2] = NULL;
+
+  pid = fork();
+  if (pid < 0) {
+    write_str("sh: fork failed\n");
+    return;
+  }
+
+  if (pid == 0) {
+    execve(prog, argv, NULL);
+    write_str("sh: exec failed\n");
+    exit(127);
+  }
+
+  wait(&status);
+}
+
 static void run_line(char *line) {
   char *cmd;
   char *arg;
@@ -40,12 +126,23 @@ static void run_line(char *line) {
   if (strcmp(cmd, "exit") == 0) {
     exit(0);
   } else if (strcmp(cmd, "help") == 0) {
-    write_str("built-ins: echo, help, exit\n");
+    write_str("built-ins: cat, drop, echo, exit, help, id\n");
   } else if (strcmp(cmd, "echo") == 0) {
     write_str(arg);
     write_str("\n");
+  } else if (strcmp(cmd, "id") == 0) {
+    write_str("uid=");
+    write_uint((unsigned int)getuid());
+    write_str("\n");
+  } else if (strcmp(cmd, "drop") == 0) {
+    if (setuid(1000) == 0)
+      write_str("uid=1000\n");
+    else
+      write_str("sh: operation not permitted\n");
+  } else if (strcmp(cmd, "cat") == 0) {
+    cmd_cat(arg);
   } else {
-    write_str("sh: command not found\n");
+    run_external(cmd, arg);
   }
 }
 
