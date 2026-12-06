@@ -7,10 +7,31 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define BOOT_MAX_MEMORY_ENTRIES 128
+
+enum boot_memory_type {
+  BOOT_MEMORY_USABLE = 0,
+  BOOT_MEMORY_RESERVED,
+  BOOT_MEMORY_ACPI_RECLAIMABLE,
+  BOOT_MEMORY_ACPI_NVS,
+  BOOT_MEMORY_BAD,
+  BOOT_MEMORY_BOOTLOADER,
+  BOOT_MEMORY_KERNEL,
+  BOOT_MEMORY_FRAMEBUFFER,
+  BOOT_MEMORY_RESERVED_MAPPED,
+};
+
+struct boot_memory_entry {
+  uint64_t base;
+  uint64_t length;
+  enum boot_memory_type type;
+};
+
 struct boot_info {
   bool hhdm_available;
   uint64_t hhdm_offset;
   uint64_t memmap_entries;
+  const struct boot_memory_entry *memmap;
   uint64_t framebuffer_count;
 };
 

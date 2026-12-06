@@ -11,6 +11,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 option(ATTO_TEST_PANIC "Trigger a panic during boot" OFF)
 option(ATTO_TEST_EXCEPTION "Trigger a page fault during boot" OFF)
+option(ATTO_DEBUG_MEMMAP "Print the boot memory map" OFF)
 
 set(ATTO_LIMINE_DIR "${CMAKE_SOURCE_DIR}/external/limine" CACHE PATH
     "Directory containing the pinned Limine release")
@@ -40,6 +41,7 @@ add_executable(atto.elf
   kernel/panic.c
   kernel/printk.c
   lib/string.c
+  mm/phys.c
 )
 
 target_include_directories(atto.elf PRIVATE
@@ -77,6 +79,10 @@ endif()
 
 if(ATTO_TEST_EXCEPTION)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_EXCEPTION=1)
+endif()
+
+if(ATTO_DEBUG_MEMMAP)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_DEBUG_MEMMAP=1)
 endif()
 
 target_link_options(atto.elf PRIVATE

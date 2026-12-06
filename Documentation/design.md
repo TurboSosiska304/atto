@@ -5,9 +5,10 @@ landed. It is a working agreement, not a specification frozen forever.
 
 ## Status
 
-The first boot milestone is implemented: Limine entry, serial console, IDT,
-panic path, and CPU exception reporting. The next milestone is GDT/TSS, the
-LAPIC timer, and keyboard input.
+The first boot milestone and the early physical memory allocator are
+implemented: Limine entry, serial console, IDT, panic path, memory-map parsing,
+and a bump page allocator with an HHDM probe. Next are GDT/TSS, the LAPIC timer,
+keyboard input, and then paging with buddy and slab allocators.
 
 ## Platform
 

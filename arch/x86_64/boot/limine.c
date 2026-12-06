@@ -39,6 +39,51 @@ LIMINE_REQUEST static volatile struct limine_framebuffer_request
 LIMINE_END static volatile uint64_t limine_end_marker[2] =
     LIMINE_REQUESTS_END_MARKER;
 
+static struct boot_memory_entry atto_memmap[BOOT_MAX_MEMORY_ENTRIES];
+
+static enum boot_memory_type convert_memory_type(uint64_t type) {
+  switch (type) {
+  case LIMINE_MEMMAP_USABLE:
+    return BOOT_MEMORY_USABLE;
+  case LIMINE_MEMMAP_RESERVED:
+    return BOOT_MEMORY_RESERVED;
+  case LIMINE_MEMMAP_ACPI_RECLAIMABLE:
+    return BOOT_MEMORY_ACPI_RECLAIMABLE;
+  case LIMINE_MEMMAP_ACPI_NVS:
+    return BOOT_MEMORY_ACPI_NVS;
+  case LIMINE_MEMMAP_BAD_MEMORY:
+    return BOOT_MEMORY_BAD;
+  case LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE:
+    return BOOT_MEMORY_BOOTLOADER;
+  case LIMINE_MEMMAP_EXECUTABLE_AND_MODULES:
+    return BOOT_MEMORY_KERNEL;
+  case LIMINE_MEMMAP_FRAMEBUFFER:
+    return BOOT_MEMORY_FRAMEBUFFER;
+  case LIMINE_MEMMAP_RESERVED_MAPPED:
+    return BOOT_MEMORY_RESERVED_MAPPED;
+  default:
+    return BOOT_MEMORY_RESERVED;
+  }
+}
+
+static uint64_t copy_memmap(const struct limine_memmap_response *response) {
+  uint64_t count = response->entry_count;
+  uint64_t index;
+
+  if (count > BOOT_MAX_MEMORY_ENTRIES)
+    count = BOOT_MAX_MEMORY_ENTRIES;
+
+  for (index = 0; index < count; index++) {
+    const struct limine_memmap_entry *entry = response->entries[index];
+
+    atto_memmap[index].base = entry->base;
+    atto_memmap[index].length = entry->length;
+    atto_memmap[index].type = convert_memory_type(entry->type);
+  }
+
+  return count;
+}
+
 void limine_main(void);
 
 void limine_main(void) {
@@ -52,8 +97,10 @@ void limine_main(void) {
     info.hhdm_offset = hhdm_request.response->offset;
   }
 
-  if (memmap_request.response != NULL)
-    info.memmap_entries = memmap_request.response->entry_count;
+  if (memmap_request.response != NULL) {
+    info.memmap_entries = copy_memmap(memmap_request.response);
+    info.memmap = atto_memmap;
+  }
 
   if (framebuffer_request.response != NULL)
     info.framebuffer_count = framebuffer_request.response->framebuffer_count;
