@@ -13,6 +13,7 @@
 
 #define STAT_TYPE_DIR 1
 #define STAT_TYPE_FILE 2
+#define STAT_TYPE_BLOCK 3
 
 #define SIGINT 2
 #define SIGKILL 9
