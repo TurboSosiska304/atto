@@ -25,6 +25,9 @@ struct block_device {
   uint64_t sectors;
   uint32_t sector_size;
   bool read_only;
+  bool is_partition;
+  uint64_t start_lba;
+  struct block_device *parent;
   const struct block_ops *ops;
   void *private_data;
   struct block_device *next;
