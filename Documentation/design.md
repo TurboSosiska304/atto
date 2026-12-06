@@ -28,6 +28,10 @@ Next are KASLR, a small libc, init, and a shell.
   space and call each other through internal interfaces.
 - Higher-half kernel with the Limine Higher Half Direct Map (HHDM).
 - 4-level paging initially.
+- The kernel is linked as a static PIE (`ET_DYN`) at a low virtual base.
+  Limine applies the relocation slide, processes `R_X86_64_RELATIVE`
+  relocations, and randomizes the kernel virtual base with `kaslr: yes`. The
+  runtime base comes from the Limine Executable Address feature.
 - POSIX subset with atto's own syscall numbers and structures. Linux binary
   compatibility is not a goal for the first milestones.
 - The user/kernel ABI is kept clean so a Linux-compatible syscall shim can be
@@ -105,7 +109,7 @@ Loopback and UDP are the first optional steps; a full TCP/IP stack comes later.
 
 - W^X and stack canaries with paging.
 - SMEP/SMAP when user mode starts.
-- KASLR when the kernel becomes relocatable.
+- KASLR for the kernel virtual base; Limine also randomizes the HHDM base.
 - No ambient authority: credentials and capability checks are part of the
   syscall boundary design.
 - Kernel and user pointers are never trusted across the boundary.
