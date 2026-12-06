@@ -42,6 +42,8 @@ struct boot_info {
   uint64_t module_count;
   const struct boot_module *modules;
   uint64_t framebuffer_count;
+  uint64_t executable_physical_base;
+  uint64_t executable_virtual_base;
 };
 
 void kernel_main(const struct boot_info *info);

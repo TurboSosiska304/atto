@@ -13,7 +13,7 @@ stack_top:
 .type _start, @function
 _start:
     cli
-    movq $stack_top, %rsp
+    leaq stack_top(%rip), %rsp
     xorq %rbp, %rbp
     call limine_main
 

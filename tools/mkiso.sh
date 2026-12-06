@@ -44,6 +44,7 @@ default_entry: 1
     module_path: boot():/boot/initramfs.cpio
     min_paging_mode: 4level
     max_paging_mode: 4level
+    kaslr: yes
 EOF
 
 rm -f "$output"
