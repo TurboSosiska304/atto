@@ -23,13 +23,14 @@ static uint64_t *table_from_entry(uint64_t entry) {
   return phys_to_virt(entry & PAGING_ADDRESS_MASK);
 }
 
-static uint64_t *next_table(uint64_t *table, uint16_t index, bool *ok) {
+static uint64_t *next_table(uint64_t *table, uint16_t index, bool *ok,
+                            bool user) {
   uint64_t entry = table[index];
   uint64_t page;
   uint64_t *next;
 
   if ((entry & PAGING_PRESENT) != 0) {
-    if ((entry & PAGING_HUGE) != 0) {
+    if ((entry & PAGING_HUGE) != 0 || (user && (entry & PAGING_USER) == 0)) {
       *ok = false;
       return NULL;
     }
@@ -44,7 +45,8 @@ static uint64_t *next_table(uint64_t *table, uint16_t index, bool *ok) {
 
   next = phys_to_virt(page);
   memset(next, 0, ATTO_PAGE_SIZE);
-  table[index] = page | PAGING_PRESENT | PAGING_WRITABLE;
+  table[index] =
+      page | PAGING_PRESENT | PAGING_WRITABLE | (user ? PAGING_USER : 0);
   return next;
 }
 
@@ -58,16 +60,17 @@ bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
   uint64_t *pd;
   uint64_t *pt;
   bool ok = true;
+  bool user = (flags & PAGING_USER) != 0;
 
-  pdpt = next_table(pml4, pml4_index, &ok);
+  pdpt = next_table(pml4, pml4_index, &ok, user);
   if (!ok)
     return false;
 
-  pd = next_table(pdpt, pdpt_index, &ok);
+  pd = next_table(pdpt, pdpt_index, &ok, user);
   if (!ok)
     return false;
 
-  pt = next_table(pd, pd_index, &ok);
+  pt = next_table(pd, pd_index, &ok, user);
   if (!ok)
     return false;
 

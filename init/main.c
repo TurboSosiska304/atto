@@ -15,6 +15,8 @@
 #include <atto/sched.h>
 #include <atto/slab.h>
 #include <atto/string.h>
+#include <atto/syscall.h>
+#include <atto/user.h>
 #include <atto/vfs.h>
 
 #include <stdint.h>
@@ -54,6 +56,9 @@ void kernel_main(const struct boot_info *info) {
 
   interrupts_init();
   printk("atto: idt loaded\n");
+
+  syscall_init();
+  printk("atto: syscalls enabled\n");
 
   printk("atto: usable memory=%u MiB\n",
          (unsigned int)(phys_total_usable(info) >> 20));
@@ -174,6 +179,16 @@ void kernel_main(const struct boot_info *info) {
   if (task_create("worker-b", worker, "b", 2) == NULL)
     panic("failed to create worker b");
 
+  {
+    uint64_t user_entry;
+    uint64_t user_stack;
+
+    if (!user_load_init(&user_entry, &user_stack))
+      panic("failed to load /init");
+    if (task_create_user("init", user_entry, user_stack, 4) == NULL)
+      panic("failed to create init task");
+  }
+
   if (lapic_init()) {
     printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
            (unsigned int)lapic_version());
@@ -181,7 +196,7 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: scheduler started\n");
 
     cpu_enable_interrupts();
-    while (workers_done < 2)
+    while (workers_done < 2 || !user_init_exited())
       cpu_wait_for_interrupt();
     cpu_disable_interrupts();
     lapic_timer_stop();

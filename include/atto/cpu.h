@@ -14,3 +14,4 @@ void cpu_enable_interrupts(void);
 void cpu_wait_for_interrupt(void);
 uint64_t cpu_save_flags(void);
 void cpu_restore_flags(uint64_t flags);
+void cpu_set_kernel_stack(uint64_t stack_top);

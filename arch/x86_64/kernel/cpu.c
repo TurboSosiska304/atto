@@ -3,6 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/cpu.h>
+#include <atto/gdt.h>
+#include <atto/syscall.h>
 
 void cpu_disable_interrupts(void) {
   __asm__ volatile("cli" : : : "memory");
@@ -28,6 +30,11 @@ void cpu_restore_flags(uint64_t flags) {
     __asm__ volatile("sti" : : : "memory");
   else
     __asm__ volatile("cli" : : : "memory");
+}
+
+void cpu_set_kernel_stack(uint64_t stack_top) {
+  tss_set_kernel_stack(stack_top);
+  syscall_set_kernel_stack(stack_top);
 }
 
 ATTO_NORETURN void cpu_halt_forever(void) {

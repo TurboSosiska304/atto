@@ -7,6 +7,7 @@
 #include <atto/phys.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
+#include <atto/user_arch.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,6 +32,10 @@ struct task {
   enum task_state state;
   unsigned int quantum;
   unsigned int ticks;
+  uint64_t stack_top;
+  uint64_t user_entry;
+  uint64_t user_stack;
+  bool is_user;
 };
 
 struct sched_policy {
@@ -148,6 +153,7 @@ void schedule(void) {
 
   next->state = TASK_RUNNING;
   current_task = next;
+  cpu_set_kernel_stack(next->stack_top);
   context_switch(&previous->rsp, next->rsp);
   cpu_restore_flags(flags);
 }
@@ -162,8 +168,7 @@ void sched_tick(void) {
     schedule();
 }
 
-struct task *task_create(const char *name, void (*entry)(void *), void *arg,
-                         unsigned int quantum) {
+static struct task *task_alloc(const char *name, unsigned int quantum) {
   struct task *task = kmalloc(sizeof(struct task));
   uint64_t stack_phys;
   uint64_t *stack;
@@ -181,6 +186,8 @@ struct task *task_create(const char *name, void (*entry)(void *), void *arg,
   stack = phys_to_virt(stack_phys);
   stack_pointer =
       stack + (TASK_STACK_PAGES * ATTO_PAGE_SIZE / sizeof(uint64_t));
+  task->stack_top =
+      (uint64_t)(uintptr_t)stack + TASK_STACK_PAGES * ATTO_PAGE_SIZE;
 
   *--stack_pointer = 0;
   *--stack_pointer = (uint64_t)(uintptr_t)task_start;
@@ -193,13 +200,51 @@ struct task *task_create(const char *name, void (*entry)(void *), void *arg,
 
   task->rsp = (uint64_t)(uintptr_t)stack_pointer;
   task->next = NULL;
-  task->entry = entry;
-  task->arg = arg;
+  task->entry = NULL;
+  task->arg = NULL;
   task->state = TASK_READY;
   task->quantum = quantum != 0 ? quantum : TASK_DEFAULT_QUANTUM;
   task->ticks = 0;
+  task->user_entry = 0;
+  task->user_stack = 0;
+  task->is_user = false;
   copy_name(task->name, name, sizeof(task->name));
 
+  return task;
+}
+
+ATTO_NORETURN static void user_task_start(void *arg) {
+  struct task *task = arg;
+
+  cpu_set_kernel_stack(task->stack_top);
+  enter_user_mode(task->user_entry, task->user_stack);
+}
+
+struct task *task_create(const char *name, void (*entry)(void *), void *arg,
+                         unsigned int quantum) {
+  struct task *task = task_alloc(name, quantum);
+
+  if (task == NULL)
+    return NULL;
+
+  task->entry = entry;
+  task->arg = arg;
+  sched_enqueue(task);
+  return task;
+}
+
+struct task *task_create_user(const char *name, uint64_t entry, uint64_t stack,
+                              unsigned int quantum) {
+  struct task *task = task_alloc(name, quantum);
+
+  if (task == NULL)
+    return NULL;
+
+  task->entry = user_task_start;
+  task->arg = task;
+  task->user_entry = entry;
+  task->user_stack = stack;
+  task->is_user = true;
   sched_enqueue(task);
   return task;
 }

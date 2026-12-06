@@ -100,6 +100,7 @@ net/            network stack
 security/       credentials and access control
 tools/          host-side tooling
 initramfs/      files packed into the boot initramfs
+user/           user-mode programs and their linker script
 cmake/          CMake toolchain files
 third_party/    vendored headers and their licenses
 Documentation/  design notes and subsystem documentation
@@ -118,7 +119,8 @@ is architecture-independent and must not include architecture-private headers.
 ## Status
 
 Early development: the kernel boots on x86_64 via Limine, reaches the serial
-console, loads an IDT, and can panic cleanly.
+console, manages memory, runs a preemptive scheduler, serves a VFS and cpio
+initramfs, and starts a first user-mode init through `syscall`/`sysret`.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers

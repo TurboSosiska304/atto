@@ -56,8 +56,8 @@ struct gdt {
   struct gdt_entry null;
   struct gdt_entry kernel_code;
   struct gdt_entry kernel_data;
-  struct gdt_entry user_code;
   struct gdt_entry user_data;
+  struct gdt_entry user_code;
   struct tss_descriptor tss;
 } ATTO_PACKED;
 
@@ -104,8 +104,8 @@ void gdt_init(void) {
   gdt_set_entry(&gdt.null, 0, 0, 0, 0);
   gdt_set_entry(&gdt.kernel_code, 0, 0, 0x9a, 0x20);
   gdt_set_entry(&gdt.kernel_data, 0, 0, 0x92, 0x00);
-  gdt_set_entry(&gdt.user_code, 0, 0, 0xfa, 0x20);
   gdt_set_entry(&gdt.user_data, 0, 0, 0xf2, 0x00);
+  gdt_set_entry(&gdt.user_code, 0, 0, 0xfa, 0x20);
   tss_set_descriptor(&gdt.tss, tss_base, (uint32_t)(sizeof(tss) - 1));
 
   tss.iomap_base = (uint16_t)sizeof(tss);

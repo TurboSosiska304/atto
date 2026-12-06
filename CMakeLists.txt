@@ -36,6 +36,7 @@ add_executable(atto.elf
   arch/x86_64/kernel/context_switch.S
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
+  arch/x86_64/kernel/enter_user.S
   arch/x86_64/kernel/exception_stubs.S
   arch/x86_64/kernel/gdt.c
   arch/x86_64/kernel/gdt_flush.S
@@ -44,6 +45,9 @@ add_executable(atto.elf
   arch/x86_64/kernel/lapic_stub.S
   arch/x86_64/kernel/paging.c
   arch/x86_64/kernel/serial.c
+  arch/x86_64/kernel/syscall.c
+  arch/x86_64/kernel/syscall_entry.S
+  arch/x86_64/kernel/user.c
   fs/initramfs.c
   fs/vfs.c
   init/main.c
@@ -114,16 +118,49 @@ target_link_options(atto.elf PRIVATE
   -Wl,-Map,${CMAKE_BINARY_DIR}/atto.map
 )
 
+find_program(ATTO_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
+
+set(ATTO_INIT_BIN "${CMAKE_BINARY_DIR}/init.bin")
+
+add_custom_command(
+  OUTPUT "${ATTO_INIT_BIN}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -nostdlib
+          -static
+          -Wl,-T,${CMAKE_SOURCE_DIR}/user/user.ld
+          -Wl,--build-id=none
+          -o "${CMAKE_BINARY_DIR}/init.elf"
+          "${CMAKE_SOURCE_DIR}/user/init.S"
+  COMMAND "${ATTO_OBJCOPY}" -O binary
+          "${CMAKE_BINARY_DIR}/init.elf"
+          "${ATTO_INIT_BIN}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/init.S"
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user init"
+  VERBATIM
+)
+
 set(ATTO_INITRAMFS "${CMAKE_BINARY_DIR}/initramfs.cpio")
+set(ATTO_INITRAMFS_ROOT "${CMAKE_BINARY_DIR}/initramfs-root")
 file(GLOB_RECURSE ATTO_INITRAMFS_FILES CONFIGURE_DEPENDS
      "${CMAKE_SOURCE_DIR}/initramfs/*")
 
 add_custom_command(
   OUTPUT "${ATTO_INITRAMFS}"
-  COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${ATTO_INITRAMFS_ROOT}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${ATTO_INITRAMFS_ROOT}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory
           "${CMAKE_SOURCE_DIR}/initramfs"
+          "${ATTO_INITRAMFS_ROOT}"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_INIT_BIN}"
+          "${ATTO_INITRAMFS_ROOT}/init"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
+          "${ATTO_INITRAMFS_ROOT}"
           "${ATTO_INITRAMFS}"
   DEPENDS ${ATTO_INITRAMFS_FILES}
+          "${ATTO_INIT_BIN}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM

@@ -34,6 +34,11 @@ fi
 
 case "$mode" in
 boot)
+  if ! grep -q "hello from user mode" "$log"; then
+    echo "smoke: user-mode marker missing" >&2
+    cat "$log" >&2
+    exit 1
+  fi
   if ! grep -q "atto: halting" "$log"; then
     echo "smoke: halt marker missing" >&2
     cat "$log" >&2
