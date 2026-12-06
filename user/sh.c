@@ -121,6 +121,8 @@ static void cmd_stat(const char *path) {
   write_str("type=");
   if (st.type == STAT_TYPE_DIR)
     write_str("dir");
+  else if (st.type == STAT_TYPE_BLOCK)
+    write_str("block");
   else
     write_str("file");
   write_str(" mode=");
