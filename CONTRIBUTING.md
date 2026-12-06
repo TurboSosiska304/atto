@@ -1,105 +1,167 @@
 # Contributing to atto
 
-Thanks for your interest in atto. The project is at an early stage, so the
-process below is intentionally lightweight and may evolve as the kernel grows.
+Thanks for your interest in atto. The project is at an early stage, so the best
+time to shape its architecture is now. This document describes how to propose
+changes, how to prepare patches, and what conventions the code follows.
+
+All communication — issues, pull requests, commit messages, code comments, and
+documentation — is in English.
 
 ## Before you start
 
-- **Discuss large changes first.** Open an issue describing the problem and the
-  proposed design before writing a lot of code. Small fixes and documentation
-  improvements can go straight to a pull request.
-- **Keep the scope small.** One logical change per pull request is much easier
-  to review than a large mixed bag.
-- **Be respectful.** Technical disagreement is fine; personal attacks are not.
+- **Discuss significant changes first.** Open an issue describing the problem
+  and the proposed design before writing a large patch. Kernel interfaces are
+  hard to change later.
+- **Keep changes focused.** One logical change per pull request. Refactoring and
+  behavior changes belong in separate patches.
+- **Read the surrounding code.** Match the style and structure of the subsystem
+  you are touching. When in doubt, ask.
 
-## Development workflow
+## Workflow
 
-1. Fork the repository and create a topic branch from `main`.
-2. Make your change, following the coding style below.
-3. Build and test your change. Build and test instructions will be added once
-   the first code and build system exist.
-4. Commit with a clear message and open a pull request.
-5. Address review comments. Maintainers may push small fixups to your branch
-   or ask you to split the change.
+1. Fork the repository and create a topic branch from `main`:
 
-## Coding style
+   ```sh
+   git switch -c mm/slab-allocator
+   ```
 
-atto follows the conventions of the Linux kernel, adapted where it makes sense:
+   Use a short `subsystem/topic` name, for example `arch/x86_64-boot`,
+   `fs/vfs-mount`, `docs/porting-guide`.
 
-- **Indentation:** tabs, displayed as 8 columns.
-- **Line length:** keep lines within 80 columns where practical.
-- **Braces:** K&R style — the opening brace stays on the same line, except for
-  function definitions.
-- **Naming:** `snake_case` for functions and variables, `UPPER_CASE` for macros
-  and constants. Use short, descriptive names.
-- **Comments:** prefer `/* ... */`. Explain *why* the code does something, not
-  *what* it obviously does.
-- **Headers:** keep interfaces minimal and documented. Do not include headers
-  from higher layers into lower ones.
-- **No unrelated changes.** Do not reformat or rename code outside the scope of
-  your patch; it hides the real change.
+2. Make your changes, build, and test them.
 
-When in doubt, match the surrounding code. Consistency with the file you are
-editing matters more than personal preference.
+3. Commit with a clear message and a sign-off (see below).
+
+4. Open a pull request against `main`. Describe:
+
+   - **what** the change does;
+   - **why** it is needed;
+   - **how** it was tested;
+   - any open questions or follow-up work.
+
+5. Address review comments by pushing additional commits. Do not force-push
+   during review unless a maintainer asks you to.
 
 ## Commit messages
 
-Use a short imperative subject line, optionally prefixed with the subsystem:
+Follow the usual kernel conventions:
 
-```
-mm: add physical page allocator
-fs: fix lookup of the root directory
-docs: clarify build prerequisites
-```
-
-- Keep the subject under 72 characters.
+- Subject line: imperative mood, no trailing period, at most 72 characters,
+  optionally prefixed with the subsystem, e.g. `mm: add slab allocator`.
 - Separate the subject from the body with a blank line.
-- In the body, explain the motivation and any non-obvious decisions.
-- Reference issues where relevant (for example, `Fixes #12`).
+- Body: explain the motivation and the reasoning, not just what the diff does.
+  Wrap at 72 columns.
+- Reference related issues where useful, e.g. `Closes: #12`.
 
-## Sign-off
+Example:
 
-Contributions should be signed off to certify the
-[Developer Certificate of Origin](https://developercertificate.org/). Use:
+```text
+mm: add a buddy page allocator
+
+The kernel needs a way to allocate and free physical pages. Implement a
+buddy allocator with order-based free lists and per-zone locking. This is
+the first step toward the slab allocator for kernel objects.
+
+Signed-off-by: Jane Doe <jane@example.com>
+```
+
+## Developer Certificate of Origin
+
+Every commit must be signed off, certifying the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/):
 
 ```sh
 git commit -s
 ```
 
-This adds a `Signed-off-by:` line with your name and email. By signing off you
-confirm that you have the right to submit the contribution under the project's
-license.
+This adds a trailer in the form:
 
-## Licensing
+```text
+Signed-off-by: Your Name <you@example.com>
+```
 
-atto is licensed under the **Mozilla Public License 2.0** (MPL-2.0). By
-submitting a contribution you agree that it is licensed under the same terms.
+By signing off you confirm that you wrote the change, or otherwise have the
+right to submit it under the project's license.
 
-- Add the standard MPL-2.0 notice to new source files:
+## Coding style
 
-  ```c
-  /* This Source Code Form is subject to the terms of the Mozilla Public
-   * License, v. 2.0. If a copy of the MPL was not distributed with this
-   * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
-  ```
+atto follows the Linux kernel coding style with small adjustments for a young
+codebase:
 
-- Do not remove or alter existing license notices.
-- Do not copy code under a license that is incompatible with MPL-2.0. If you
-  want to reuse third-party code, mention it in the pull request so the license
-  can be checked before merging.
+- **Language:** C11. GNU extensions only where they provide a clear benefit and
+  are supported by every target compiler.
+- **Indentation:** tabs, 8 columns. Do not mix tabs and spaces for indentation.
+- **Line length:** 80 columns where practical. Long strings and tables may
+  exceed this.
+- **Braces:** opening brace on the same line for functions, `if`, `for`, and
+  `while`; closing brace on its own line. Single-statement bodies may omit
+  braces only when the statement fits on the same line.
+- **Naming:** `snake_case` for functions and variables, `UPPER_CASE` for
+  constants and macros. Types end in `_t` only when they are truly opaque
+  handles; prefer a descriptive struct name.
+- **Functions:** keep them small and single-purpose. Declare internal helpers
+  `static`. Use `bool` and `true`/`false` from `<stdbool.h>`.
+- **Errors:** return negative `errno` values from functions that can fail.
+  Check every allocation and every error path; never ignore a failure silently.
+- **Headers:** include what you use. Every header must be self-contained and
+  guarded with `#pragma once` (or an include guard, consistently within a
+  subsystem).
+- **Comments:** explain *why*, not *what*. Document invariants, locking rules,
+  and ownership at the declaration site.
+- **No magic numbers.** Give constants a name and a comment.
 
-## Reporting bugs
+Formatting may be enforced by tooling once the build system exists. Until then,
+reviewers will point out style issues, and that is normal.
 
-A useful bug report includes:
+## License headers
 
-- the commit or version you tested;
-- the platform: real hardware, an emulator, or a host port, with versions;
-- steps to reproduce;
-- expected and actual behavior;
-- relevant logs, traces, or screenshots.
+Every new source and header file must start with the MPL-2.0 notice:
+
+```c
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+```
+
+Do not remove or alter existing license and copyright notices.
+
+## Testing
+
+There is no test harness yet. Once code lands, expect the following:
+
+- **Build tests** for every supported architecture and configuration.
+- **Boot tests** in QEMU for each architecture, checking that the kernel reaches
+  a known marker and shuts down cleanly.
+- **Unit tests** for architecture-independent code such as allocators, data
+  structures, and parsers.
+- **Static analysis** and warnings-as-errors builds.
+
+A change that cannot be tested must say so explicitly in the pull request.
 
 ## Documentation
 
-Documentation lives in `README.md`, `Documentation/`, and comments in the
-source. Documentation fixes are welcome and follow the same pull request
-process as code.
+- User-facing and developer documentation lives in `Documentation/`.
+- Subsystem design notes belong next to the code they describe or in
+  `Documentation/`, not in commit messages alone.
+- Update documentation in the same pull request as the change it describes.
+
+## Review process
+
+- A pull request needs approval from at least one maintainer before merging.
+- Reviewers check correctness, portability, locking, error handling, and style.
+- Address every comment, either with a change or with a reasoned reply.
+- Maintainers may ask to split a large change into a series of smaller patches.
+
+## Reporting bugs
+
+Include:
+
+- the architecture and platform (real hardware, QEMU, host port);
+- the exact revision or commit hash;
+- build configuration and toolchain versions;
+- a minimal reproduction, and the full serial log or backtrace if available.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+Mozilla Public License 2.0, as described in [LICENSE](LICENSE).
