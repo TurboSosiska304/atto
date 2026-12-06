@@ -6,6 +6,7 @@
 #include <atto/cpu.h>
 #include <atto/dma.h>
 #include <atto/errno.h>
+#include <atto/irq.h>
 #include <atto/nvme.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
@@ -110,6 +111,9 @@ struct nvme_controller {
   uint64_t id_buf_phys;
   uint8_t *bounce;
   uint64_t bounce_phys;
+  volatile bool irq_done;
+  bool use_irq;
+  int irq_vector;
 };
 
 struct nvme_namespace {
@@ -208,6 +212,29 @@ static int nvme_poll_cq(struct nvme_controller *ctrl, struct nvme_queue *q,
   return -ETIMEDOUT;
 }
 
+static void nvme_irq(void *context) {
+  struct nvme_controller *ctrl = context;
+
+  ctrl->irq_done = true;
+}
+
+static bool wait_irq(struct nvme_controller *ctrl) {
+  uint32_t timeout = NVME_TIMEOUT;
+  uint64_t flags = cpu_save_flags();
+  bool done = false;
+
+  cpu_enable_interrupts();
+  while (timeout-- > 0) {
+    if (ctrl->irq_done) {
+      done = true;
+      break;
+    }
+    cpu_relax();
+  }
+  cpu_restore_flags(flags);
+  return done;
+}
+
 static int nvme_admin_cmd(struct nvme_controller *ctrl, struct nvme_sqe *cmd) {
   uint16_t cid = ctrl->next_cid++;
 
@@ -220,7 +247,10 @@ static int nvme_io_cmd(struct nvme_controller *ctrl, struct nvme_sqe *cmd) {
   uint16_t cid = ctrl->next_cid++;
 
   cmd->cdw0 = (cmd->cdw0 & 0x0000ffffU) | ((uint32_t)cid << 16);
+  ctrl->irq_done = false;
   nvme_submit_cmd(ctrl, &ctrl->io, cmd);
+  if (ctrl->use_irq)
+    (void)wait_irq(ctrl);
   return nvme_poll_cq(ctrl, &ctrl->io, cid);
 }
 
@@ -245,7 +275,7 @@ static int nvme_create_cq(struct nvme_controller *ctrl) {
   cmd.cdw0 = NVME_ADMIN_OP_CREATE_CQ;
   cmd.prp1 = ctrl->io.cq_phys;
   cmd.cdw10 = ((uint32_t)(ctrl->io.depth - 1U) << 16) | ctrl->io.id;
-  cmd.cdw11 = 1U; /* PC=1 */
+  cmd.cdw11 = 1U | (ctrl->use_irq ? (1U << 1) : 0);
   return nvme_admin_cmd(ctrl, &cmd);
 }
 
@@ -352,6 +382,8 @@ static void nvme_free_controller(struct nvme_controller *ctrl) {
     dma_free(ctrl->id_buf, ATTO_PAGE_SIZE);
   if (ctrl->bounce != NULL)
     dma_free(ctrl->bounce, NVME_MAX_TRANSFER);
+  if (ctrl->use_irq)
+    irq_free(ctrl->irq_vector);
   kfree(ctrl);
 }
 
@@ -392,7 +424,7 @@ static bool nvme_enable_controller(struct nvme_controller *ctrl) {
   if (!nvme_wait_ready(ctrl, true))
     return false;
 
-  nvme_write32(ctrl, NVME_REG_INTMS, 0xffffffffU);
+  nvme_write32(ctrl, NVME_REG_INTMS, ctrl->use_irq ? 0 : 0xffffffffU);
   return true;
 }
 
@@ -477,6 +509,7 @@ static bool nvme_init_controller(const struct pci_device *device) {
   struct nvme_controller *ctrl;
   void *bar;
   uint32_t nn;
+  int vector;
   bool found = false;
 
   if (!pci_enable_bus_master(device)) {
@@ -496,6 +529,17 @@ static bool nvme_init_controller(const struct pci_device *device) {
   memset(ctrl, 0, sizeof(*ctrl));
   ctrl->regs = (volatile uint8_t *)bar;
   ctrl->next_cid = 1;
+  ctrl->irq_vector = -1;
+
+  vector = irq_alloc(nvme_irq, ctrl);
+  if (vector >= 0 && pci_msi_enable(device, (uint8_t)vector)) {
+    ctrl->use_irq = true;
+    ctrl->irq_vector = vector;
+  } else if (vector >= 0) {
+    irq_free(vector);
+  }
+
+  printk("atto: nvme %s\n", ctrl->use_irq ? "irq mode" : "polling mode");
 
   ctrl->id_buf = dma_alloc(ATTO_PAGE_SIZE, &ctrl->id_buf_phys);
   ctrl->bounce = dma_alloc(NVME_MAX_TRANSFER, &ctrl->bounce_phys);

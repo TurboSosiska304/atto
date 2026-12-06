@@ -32,6 +32,7 @@
 
 static volatile uint32_t *lapic_regs;
 static volatile uint64_t timer_ticks;
+static bool lapic_ready;
 
 void lapic_timer_handler(void);
 
@@ -62,6 +63,7 @@ bool lapic_init(void) {
   uint64_t apic_base = read_msr(IA32_APIC_BASE_MSR) & 0xfffff000ULL;
   uint32_t version;
 
+  lapic_ready = false;
   if (apic_base == 0)
     return false;
 
@@ -84,7 +86,12 @@ bool lapic_init(void) {
   lapic_write(LAPIC_REG_SVR, lapic_read(LAPIC_REG_SVR) | 0x1ff);
   lapic_write(LAPIC_REG_TPR, 0);
 
+  lapic_ready = true;
   return true;
+}
+
+bool lapic_available(void) {
+  return lapic_ready;
 }
 
 uint32_t lapic_id(void) {
@@ -117,7 +124,8 @@ uint64_t lapic_timer_ticks(void) {
 }
 
 void lapic_eoi(void) {
-  lapic_write(LAPIC_REG_EOI, 0);
+  if (lapic_regs != NULL)
+    lapic_write(LAPIC_REG_EOI, 0);
 }
 
 void lapic_timer_handler(void) {
