@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/console.h>
+#include <atto/ps2.h>
 #include <atto/xhci.h>
 
 #include <stdbool.h>
@@ -52,6 +53,7 @@ void console_inject_char(char c) {
 }
 
 void console_poll_input(void) {
+  ps2_poll();
   xhci_poll();
 }
 
