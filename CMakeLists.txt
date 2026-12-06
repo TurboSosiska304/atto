@@ -70,13 +70,12 @@ target_compile_options(atto.elf PRIVATE
   -ffreestanding
   -fno-builtin
   -fno-stack-protector
-  -fno-pic
-  -fno-pie
+  -fPIE
+  -fvisibility=hidden
   -fno-omit-frame-pointer
   -fno-asynchronous-unwind-tables
   -fno-unwind-tables
   -mno-red-zone
-  -mcmodel=kernel
   -mno-sse
   -mno-sse2
   -mno-mmx
@@ -114,7 +113,8 @@ set_target_properties(atto.elf PROPERTIES
 
 target_link_options(atto.elf PRIVATE
   -nostdlib
-  -static
+  -Wl,-pie
+  -Wl,-Bsymbolic
   -fuse-ld=lld
   -Wl,-T,${CMAKE_SOURCE_DIR}/arch/x86_64/linker.ld
   -Wl,--build-id=none

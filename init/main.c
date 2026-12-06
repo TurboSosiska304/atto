@@ -43,6 +43,16 @@ void kernel_main(const struct boot_info *info) {
   printk("atto: memmap entries=%u\n", (unsigned int)info->memmap_entries);
   printk("atto: framebuffers=%u\n", (unsigned int)info->framebuffer_count);
 
+  if (info->executable_virtual_base != 0) {
+    uint64_t slide = info->executable_virtual_base - 0xffffffff80000000ULL;
+
+    printk("atto: kaslr base=%p phys=%p slide=%p\n",
+           (void *)info->executable_virtual_base,
+           (void *)info->executable_physical_base, (void *)slide);
+  } else {
+    printk("atto: executable address unavailable\n");
+  }
+
 #ifdef CONFIG_ATTO_DEBUG_MEMMAP
   for (uint64_t index = 0; index < info->memmap_entries; index++) {
     const struct boot_memory_entry *entry = &info->memmap[index];

@@ -41,6 +41,12 @@ LIMINE_REQUEST static volatile struct limine_module_request module_request = {
     .revision = 0,
 };
 
+LIMINE_REQUEST static volatile struct limine_executable_address_request
+    executable_address_request = {
+        .id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID,
+        .revision = 0,
+};
+
 LIMINE_END static volatile uint64_t limine_end_marker[2] =
     LIMINE_REQUESTS_END_MARKER;
 
@@ -128,6 +134,13 @@ void limine_main(void) {
 
     info.module_count = count;
     info.modules = atto_modules;
+  }
+
+  if (executable_address_request.response != NULL) {
+    info.executable_physical_base =
+        executable_address_request.response->physical_base;
+    info.executable_virtual_base =
+        executable_address_request.response->virtual_base;
   }
 
   kernel_main(&info);

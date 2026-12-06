@@ -11,11 +11,12 @@ PHDRS
   text PT_LOAD FLAGS(5);
   rodata PT_LOAD FLAGS(4);
   data PT_LOAD FLAGS(6);
+  dynamic PT_DYNAMIC FLAGS(6);
 }
 
 SECTIONS
 {
-  . = 0xffffffff80000000;
+  . = 0x100000;
   __kernel_start = .;
 
   .limine_requests : {
@@ -27,6 +28,7 @@ SECTIONS
   . = ALIGN(4096);
   .text : {
     *(.text .text.*)
+    *(.plt .plt.*)
   } :text
 
   . = ALIGN(4096);
@@ -34,10 +36,24 @@ SECTIONS
     *(.rodata .rodata.*)
   } :rodata
 
+  .dynsym : { *(.dynsym) } :rodata
+  .dynstr : { *(.dynstr) } :rodata
+  .hash : { *(.hash) } :rodata
+  .gnu.hash : { *(.gnu.hash) } :rodata
+  .rela.dyn : { *(.rela.dyn) } :rodata
+  .rela.plt : { *(.rela.plt) } :rodata
+
   . = ALIGN(4096);
   .data : {
+    *(.data.rel.ro .data.rel.ro.*)
     *(.data .data.*)
+    *(.got .got.*)
+    *(.got.plt)
   } :data
+
+  .dynamic : {
+    *(.dynamic)
+  } :data :dynamic
 
   . = ALIGN(4096);
   .bss : {

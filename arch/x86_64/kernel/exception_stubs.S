@@ -68,7 +68,7 @@ isr_common:
     jmp 1b
 .size isr_common, . - isr_common
 
-.section .rodata
+.section .data.rel.ro
 .align 8
 .global isr_stub_table
 .type isr_stub_table, @object
