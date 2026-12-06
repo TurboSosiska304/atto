@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 bool lapic_init(void);
+bool lapic_available(void);
 uint32_t lapic_id(void);
 uint32_t lapic_version(void);
 

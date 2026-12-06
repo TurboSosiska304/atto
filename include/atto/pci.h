@@ -53,3 +53,14 @@ bool pci_enable_bus_master(const struct pci_device *device);
  * \returns a kernel pointer to the BAR, or NULL for an I/O or empty BAR
  */
 void *pci_map_bar(const struct pci_device *device, uint8_t index, size_t *size);
+
+/**
+ * Enable MSI or MSI-X for a device and route it to a LAPIC vector.
+ *
+ * The caller must allocate the vector with irq_alloc() and register a
+ * handler before calling this function. INTx is disabled when MSI is
+ * programmed.
+ *
+ * \returns true if MSI or MSI-X was enabled
+ */
+bool pci_msi_enable(const struct pci_device *device, uint8_t vector);

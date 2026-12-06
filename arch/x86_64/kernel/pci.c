@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/io.h>
+#include <atto/lapic.h>
 #include <atto/mmio.h>
 #include <atto/pci.h>
 #include <atto/string.h>
@@ -333,4 +334,123 @@ void *pci_map_bar(const struct pci_device *device, uint8_t index,
   if (pointer != NULL && size != NULL)
     *size = (size_t)length;
   return pointer;
+}
+
+static uint8_t find_capability(const struct pci_device *device, uint8_t id) {
+  uint16_t status;
+  uint8_t pointer;
+  int depth;
+
+  if (device == NULL)
+    return 0;
+
+  status = pci_config_read16(device->bus, device->slot, device->function, 0x06);
+  if ((status & (1u << 4)) == 0)
+    return 0;
+
+  pointer =
+      pci_config_read8(device->bus, device->slot, device->function, 0x34) &
+      0xfc;
+
+  for (depth = 0; depth < 48 && pointer != 0; depth++) {
+    uint8_t capability =
+        pci_config_read8(device->bus, device->slot, device->function, pointer);
+
+    if (capability == id)
+      return pointer;
+
+    pointer = pci_config_read8(device->bus, device->slot, device->function,
+                               (uint8_t)(pointer + 1)) &
+              0xfc;
+  }
+
+  return 0;
+}
+
+static bool msi_enable(const struct pci_device *device, uint8_t capability,
+                       uint8_t vector) {
+  uint16_t control = pci_config_read16(
+      device->bus, device->slot, device->function, (uint8_t)(capability + 2));
+  bool address_64 = (control & (1u << 7)) != 0;
+  uint32_t address = 0xfee00000u | (lapic_id() << 12);
+
+  pci_config_write32(device->bus, device->slot, device->function,
+                     (uint8_t)(capability + 4), address);
+  if (address_64)
+    pci_config_write32(device->bus, device->slot, device->function,
+                       (uint8_t)(capability + 8), 0);
+
+  pci_config_write16(device->bus, device->slot, device->function,
+                     (uint8_t)(capability + (address_64 ? 12 : 8)),
+                     (uint16_t)vector);
+
+  if ((control & (1u << 8)) != 0) {
+    pci_config_write32(device->bus, device->slot, device->function,
+                       (uint8_t)(capability + (address_64 ? 16 : 12)), 0);
+  }
+
+  control &= ~(7u << 1);
+  control |= 1u;
+  pci_config_write16(device->bus, device->slot, device->function,
+                     (uint8_t)(capability + 2), control);
+  return true;
+}
+
+static bool msix_enable(const struct pci_device *device, uint8_t capability,
+                        uint8_t vector) {
+  uint16_t control = pci_config_read16(
+      device->bus, device->slot, device->function, (uint8_t)(capability + 2));
+  uint32_t table = pci_config_read32(
+      device->bus, device->slot, device->function, (uint8_t)(capability + 4));
+  uint8_t bar_index = (uint8_t)(table & 0x7);
+  uint32_t offset = table & ~0x7u;
+  uint16_t count = (uint16_t)((control & 0x7ffu) + 1u);
+  size_t bar_size = 0;
+  volatile uint32_t *entries;
+  uint32_t address = 0xfee00000u | (lapic_id() << 12);
+  uint16_t index;
+  void *bar = pci_map_bar(device, bar_index, &bar_size);
+
+  if (bar == NULL)
+    return false;
+  if ((uint64_t)offset + (uint64_t)count * 16u > bar_size)
+    return false;
+
+  entries = (volatile uint32_t *)((uint8_t *)bar + offset);
+  entries[0] = address;
+  entries[1] = 0;
+  entries[2] = vector;
+  entries[3] = 0;
+  for (index = 1; index < count; index++)
+    entries[index * 4 + 3] = 1;
+
+  control &= ~(1u << 14);
+  control |= (1u << 15);
+  pci_config_write16(device->bus, device->slot, device->function,
+                     (uint8_t)(capability + 2), control);
+  return true;
+}
+
+bool pci_msi_enable(const struct pci_device *device, uint8_t vector) {
+  uint16_t command;
+  uint8_t capability;
+
+  if (device == NULL || !lapic_available())
+    return false;
+
+  command =
+      pci_config_read16(device->bus, device->slot, device->function, 0x04);
+  command |= 1u << 10;
+  pci_config_write16(device->bus, device->slot, device->function, 0x04,
+                     command);
+
+  capability = find_capability(device, 0x11);
+  if (capability != 0 && msix_enable(device, capability, vector))
+    return true;
+
+  capability = find_capability(device, 0x05);
+  if (capability != 0 && msi_enable(device, capability, vector))
+    return true;
+
+  return false;
 }

@@ -7,8 +7,10 @@
 #include <atto/cpu.h>
 #include <atto/dma.h>
 #include <atto/errno.h>
+#include <atto/irq.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
+#include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
 
@@ -29,6 +31,7 @@
 #define AHCI_MAX_SECTORS 128
 
 #define AHCI_GHC_AE (1U << 31)
+#define AHCI_GHC_IE (1U << 1)
 
 #define AHCI_PX_CMD_ST (1U << 0)
 #define AHCI_PX_CMD_SUD (1U << 1)
@@ -121,6 +124,17 @@ struct ahci_port {
   uint8_t *bounce;
   uint64_t bounce_phys;
   struct block_device block;
+  volatile bool irq_done;
+  volatile uint32_t irq_is;
+  volatile uint32_t irq_tfd;
+  bool use_irq;
+};
+
+struct ahci_controller {
+  struct ahci_hba *hba;
+  struct ahci_port *ports[AHCI_PORT_COUNT];
+  bool use_irq;
+  int irq_vector;
 };
 
 static bool wait_bits(volatile uint32_t *reg, uint32_t mask, bool set,
@@ -134,6 +148,50 @@ static bool wait_bits(volatile uint32_t *reg, uint32_t mask, bool set,
   }
 
   return false;
+}
+
+static bool wait_irq(struct ahci_port *port) {
+  uint32_t timeout = AHCI_TIMEOUT;
+  uint64_t flags = cpu_save_flags();
+  bool done = false;
+
+  cpu_enable_interrupts();
+  while (timeout-- > 0) {
+    if (port->irq_done) {
+      done = true;
+      break;
+    }
+    cpu_relax();
+  }
+  cpu_restore_flags(flags);
+  return done;
+}
+
+static void ahci_irq(void *context) {
+  struct ahci_controller *controller = context;
+  uint32_t is = controller->hba->is;
+  uint32_t index;
+
+  if (is == 0)
+    return;
+
+  for (index = 0; index < AHCI_PORT_COUNT; index++) {
+    struct ahci_port *port;
+
+    if ((is & (1U << index)) == 0)
+      continue;
+
+    port = controller->ports[index];
+    if (port == NULL)
+      continue;
+
+    port->irq_is = port->regs->is;
+    port->irq_tfd = port->regs->tfd;
+    port->regs->is = port->irq_is;
+    port->irq_done = true;
+  }
+
+  controller->hba->is = is;
 }
 
 static struct ahci_port_regs *port_regs(struct ahci_hba *hba, uint32_t index) {
@@ -194,6 +252,7 @@ static int issue_command(struct ahci_port *port, const uint8_t fis[20],
   struct ahci_cmd_header *header = (struct ahci_cmd_header *)port->command_list;
   struct ahci_cmd_table *table = (struct ahci_cmd_table *)port->command_table;
   uint32_t status;
+  uint32_t tfd;
 
   if (bytes == 0 || bytes > AHCI_BOUNCE_SIZE)
     return -EIO;
@@ -211,16 +270,30 @@ static int issue_command(struct ahci_port *port, const uint8_t fis[20],
   table->prdt[0].dbc = (uint32_t)(bytes - 1) | (1U << 31);
 
   regs->is = 0xffffffffu;
+  port->irq_done = false;
   cpu_memory_barrier();
   regs->ci = 1;
 
-  if (!wait_bits(&regs->ci, 1, false, AHCI_TIMEOUT))
-    return -ETIMEDOUT;
+  if (port->use_irq) {
+    if (wait_irq(port)) {
+      status = port->irq_is;
+      tfd = port->irq_tfd;
+    } else if ((regs->ci & 1U) == 0) {
+      status = regs->is;
+      tfd = regs->tfd;
+    } else {
+      return -ETIMEDOUT;
+    }
+  } else {
+    if (!wait_bits(&regs->ci, 1, false, AHCI_TIMEOUT))
+      return -ETIMEDOUT;
+    status = regs->is;
+    tfd = regs->tfd;
+  }
 
-  status = regs->is;
   if ((status & (AHCI_PX_IS_TFES | AHCI_PX_IS_HBFS | AHCI_PX_IS_IFS)) != 0)
     return -EIO;
-  if ((regs->tfd & (AHCI_PX_TFD_ERR | AHCI_PX_TFD_BSY)) != 0)
+  if ((tfd & (AHCI_PX_TFD_ERR | AHCI_PX_TFD_BSY)) != 0)
     return -EIO;
 
   return 0;
@@ -319,7 +392,9 @@ static void free_port(struct ahci_port *port) {
   kfree(port);
 }
 
-static bool init_port(struct ahci_hba *hba, uint32_t index, const char *name) {
+static bool init_port(struct ahci_controller *controller, uint32_t index,
+                      const char *name) {
+  struct ahci_hba *hba = controller->hba;
   struct ahci_port_regs *regs = port_regs(hba, index);
   struct ahci_port *port;
   size_t length;
@@ -351,7 +426,12 @@ static bool init_port(struct ahci_hba *hba, uint32_t index, const char *name) {
     return false;
   }
 
+  port->use_irq = controller->use_irq;
+  controller->ports[index] = port;
+  regs->ie = port->use_irq ? 0xffffffffu : 0;
+
   if (identify_device(port) < 0) {
+    controller->ports[index] = NULL;
     free_port(port);
     return false;
   }
@@ -365,6 +445,7 @@ static bool init_port(struct ahci_hba *hba, uint32_t index, const char *name) {
   port->block.private_data = port;
 
   if (!block_register(&port->block)) {
+    controller->ports[index] = NULL;
     free_port(port);
     return false;
   }
@@ -378,9 +459,11 @@ bool ahci_init(void) {
 
   for (index = 0; index < pci_device_count(); index++) {
     const struct pci_device *device = pci_get_device(index);
+    struct ahci_controller *controller;
     struct ahci_hba *hba;
     uint32_t implemented;
     uint32_t port;
+    int vector;
 
     if (device->class_code != AHCI_CLASS_STORAGE ||
         device->subclass != AHCI_SUBCLASS_SATA ||
@@ -394,7 +477,27 @@ bool ahci_init(void) {
     if (hba == NULL)
       continue;
 
+    controller = kmalloc(sizeof(*controller));
+    if (controller == NULL)
+      continue;
+    memset(controller, 0, sizeof(*controller));
+    controller->hba = hba;
+    controller->irq_vector = -1;
+
+    vector = irq_alloc(ahci_irq, controller);
+    if (vector >= 0 && pci_msi_enable(device, (uint8_t)vector)) {
+      controller->use_irq = true;
+      controller->irq_vector = vector;
+    } else if (vector >= 0) {
+      irq_free(vector);
+    }
+
+    printk("atto: ahci %s\n",
+           controller->use_irq ? "irq mode" : "polling mode");
+
     hba->ghc |= AHCI_GHC_AE;
+    if (controller->use_irq)
+      hba->ghc |= AHCI_GHC_IE;
     implemented = hba->pi;
 
     for (port = 0; port < AHCI_PORT_COUNT; port++) {
@@ -410,9 +513,12 @@ bool ahci_init(void) {
       name[2] = (char)('a' + found);
       name[3] = '\0';
 
-      if (init_port(hba, port, name))
+      if (init_port(controller, port, name))
         found++;
     }
+
+    if (!controller->use_irq)
+      kfree(controller);
   }
 
   return true;

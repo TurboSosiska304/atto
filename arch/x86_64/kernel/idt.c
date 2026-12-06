@@ -5,6 +5,7 @@
 #include <atto/compiler.h>
 #include <atto/gdt.h>
 #include <atto/interrupts.h>
+#include <atto/irq.h>
 
 #include <stdint.h>
 
@@ -36,6 +37,7 @@ static struct idt_entry idt[IDT_ENTRIES] ATTO_ALIGN(16);
 static struct idt_pointer idt_pointer ATTO_ALIGN(16);
 
 extern void (*const isr_stub_table[32])(void);
+extern void (*const irq_stub_table[IRQ_COUNT])(void);
 extern void lapic_timer_stub(void);
 
 static uint8_t ist_for_vector(uint8_t vector) {
@@ -76,6 +78,11 @@ void interrupts_init(void) {
 
   idt_set_gate(32, lapic_timer_stub, GDT_KERNEL_CODE_SELECTOR,
                IDT_INTERRUPT_GATE, 0);
+
+  for (vector = 0; vector < IRQ_COUNT; vector++) {
+    idt_set_gate((uint8_t)(IRQ_BASE_VECTOR + vector), irq_stub_table[vector],
+                 GDT_KERNEL_CODE_SELECTOR, IDT_INTERRUPT_GATE, 0);
+  }
 
   idt_pointer.limit = (uint16_t)(sizeof(idt) - 1);
   idt_pointer.base = (uint64_t)(uintptr_t)&idt;

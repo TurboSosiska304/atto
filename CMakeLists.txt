@@ -42,6 +42,8 @@ add_executable(atto.elf
   arch/x86_64/kernel/gdt.c
   arch/x86_64/kernel/gdt_flush.S
   arch/x86_64/kernel/idt.c
+  arch/x86_64/kernel/irq.c
+  arch/x86_64/kernel/irq_stubs.S
   arch/x86_64/kernel/lapic.c
   arch/x86_64/kernel/lapic_stub.S
   arch/x86_64/kernel/mmio.c

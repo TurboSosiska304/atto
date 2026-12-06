@@ -205,6 +205,12 @@ void kernel_main(const struct boot_info *info) {
   }
 #endif
 
+  bool lapic_available = lapic_init();
+
+  if (lapic_available)
+    printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
+           (unsigned int)lapic_version());
+
   if (pci_init())
     printk("atto: pci devices=%u\n", (unsigned int)pci_device_count());
   else
@@ -215,12 +221,6 @@ void kernel_main(const struct boot_info *info) {
   (void)xhci_init();
   block_publish_devices();
   block_print_devices();
-
-  bool lapic_available = lapic_init();
-
-  if (lapic_available)
-    printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
-           (unsigned int)lapic_version());
 
   sched_init();
   if (task_create("worker-a", worker, "a", 2) == NULL)
