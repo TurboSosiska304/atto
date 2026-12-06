@@ -23,6 +23,7 @@
 #include <atto/syscall.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
+#include <atto/xhci.h>
 
 #include <stdint.h>
 
@@ -211,6 +212,7 @@ void kernel_main(const struct boot_info *info) {
 
   (void)ahci_init();
   (void)nvme_init();
+  (void)xhci_init();
   block_publish_devices();
   block_print_devices();
 
