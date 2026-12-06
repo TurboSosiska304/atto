@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/block.h>
+#include <atto/console.h>
 #include <atto/cpu.h>
 #include <atto/dma.h>
 #include <atto/errno.h>
@@ -12,6 +13,8 @@
 #include <atto/slab.h>
 #include <atto/string.h>
 #include <atto/xhci.h>
+
+#include "hid.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -84,6 +87,7 @@
 #define TRB_STATUS_STAGE 4
 #define TRB_LINK 6
 #define TRB_ENABLE_SLOT 9
+#define TRB_DISABLE_SLOT 10
 #define TRB_ADDRESS_DEVICE 11
 #define TRB_CONFIGURE_ENDPOINT 12
 #define TRB_EVALUATE_CONTEXT 13
@@ -106,6 +110,15 @@
 #define USB_CLASS_MASS_STORAGE 0x08
 #define USB_SUBCLASS_SCSI 0x06
 #define USB_PROTOCOL_BOT 0x50
+
+/* HID boot keyboard. */
+#define USB_CLASS_HID 0x03
+#define USB_SUBCLASS_BOOT 0x01
+#define USB_PROTOCOL_KEYBOARD 0x01
+#define USB_REQ_SET_IDLE 0x0a
+#define USB_REQ_SET_PROTOCOL 0x0b
+#define USB_HID_PROTOCOL_BOOT 0
+#define USB_HID_REPORT_LEN 8
 
 #define CBW_SIGNATURE 0x43425355U
 #define CSW_SIGNATURE 0x53425355U
@@ -189,6 +202,33 @@ struct xhci_device {
   uint32_t tag;
   struct block_device block;
 };
+
+struct xhci_hid_keyboard {
+  struct xhci_controller *ctrl;
+  uint8_t slot_id;
+  uint8_t port_id;
+  uint8_t speed;
+  uint16_t max_packet0;
+
+  uint8_t *input_ctx;
+  uint64_t input_ctx_phys;
+  uint8_t *device_ctx;
+  uint64_t device_ctx_phys;
+
+  struct xhci_ring ep0;
+  struct xhci_ring intr_in;
+  uint8_t intr_in_dci;
+  uint8_t intr_in_ep;
+  uint16_t intr_in_mps;
+  uint8_t intr_interval;
+
+  uint8_t *report_buf;
+  uint64_t report_buf_phys;
+  bool report_armed;
+  struct usb_hid_keyboard kbd;
+};
+
+static struct xhci_hid_keyboard *g_hid_kbd;
 
 static inline uint32_t mmio_read32(const void *base, uint32_t offset) {
   return *(volatile const uint32_t *)((const uint8_t *)base + offset);
@@ -346,11 +386,17 @@ static bool submit_command(struct xhci_controller *ctrl,
   cpu_memory_barrier();
   ring_doorbell(ctrl, 0, 0);
 
-  if (!wait_for_event(ctrl, TRB_CMD_COMPLETION, timeout))
+  if (!wait_for_event(ctrl, TRB_CMD_COMPLETION, timeout)) {
+    printk("atto: xhci cmd timeout\n");
     return false;
+  }
   if (trb_completion(&ctrl->last_event) != CC_SUCCESS &&
-      trb_completion(&ctrl->last_event) != CC_SHORT_PACKET)
+      trb_completion(&ctrl->last_event) != CC_SHORT_PACKET) {
+    printk("atto: xhci cmd cc=%u type=%u\n",
+           (unsigned int)trb_completion(&ctrl->last_event),
+           (unsigned int)trb_type(&ctrl->last_event));
     return false;
+  }
   return true;
 }
 
@@ -553,6 +599,14 @@ static bool cmd_enable_slot(struct xhci_controller *ctrl, uint8_t *slot_id) {
     return false;
   *slot_id = trb_slot_id(&ctrl->last_event);
   return *slot_id != 0 && *slot_id <= ctrl->max_slots;
+}
+
+static bool cmd_disable_slot(struct xhci_controller *ctrl, uint8_t slot_id) {
+  struct xhci_trb trb;
+
+  memset(&trb, 0, sizeof(trb));
+  trb.control = (TRB_DISABLE_SLOT << 10) | ((uint32_t)slot_id << 24);
+  return submit_command(ctrl, &trb, XHCI_TIMEOUT);
 }
 
 static bool cmd_address_device(struct xhci_controller *ctrl,
@@ -1022,7 +1076,222 @@ static void free_device(struct xhci_device *dev) {
   kfree(dev);
 }
 
-static bool setup_device(struct xhci_controller *ctrl, uint8_t port) {
+static bool parse_hid_keyboard_config(const uint8_t *buf, uint16_t len,
+                                      uint8_t *ep, uint16_t *mps,
+                                      uint8_t *interval) {
+  uint16_t offset = 0;
+  bool found_iface = false;
+
+  *ep = 0;
+  *mps = 0;
+  *interval = 10;
+
+  while (offset + 2 <= len) {
+    uint8_t dlen = buf[offset];
+    uint8_t dtype = buf[offset + 1];
+
+    if (dlen < 2 || offset + dlen > len)
+      break;
+
+    if (dtype == 4 && dlen >= 9) {
+      uint8_t class_code = buf[offset + 5];
+      uint8_t subclass = buf[offset + 6];
+      uint8_t protocol = buf[offset + 7];
+
+      printk("atto: usb iface class=%u sub=%u proto=%u\n",
+             (unsigned int)class_code, (unsigned int)subclass,
+             (unsigned int)protocol);
+      found_iface =
+          (class_code == USB_CLASS_HID && subclass == USB_SUBCLASS_BOOT &&
+           protocol == USB_PROTOCOL_KEYBOARD);
+      *ep = 0;
+      *mps = 0;
+    } else if (dtype == 5 && dlen >= 7 && found_iface) {
+      uint8_t addr = buf[offset + 2];
+      uint8_t attr = buf[offset + 3];
+      uint16_t ep_mps =
+          (uint16_t)buf[offset + 4] | ((uint16_t)buf[offset + 5] << 8);
+      uint8_t ep_num = addr & 0x0fU;
+      bool is_in = (addr & 0x80U) != 0;
+
+      if ((attr & 0x3U) == 3 && is_in && ep_num != 0) {
+        *ep = ep_num;
+        *mps = ep_mps;
+        *interval = buf[offset + 6];
+        if (*interval == 0)
+          *interval = 10;
+        return true;
+      }
+    }
+
+    offset = (uint16_t)(offset + dlen);
+  }
+
+  return false;
+}
+
+static void free_hid_keyboard(struct xhci_hid_keyboard *kbd) {
+  if (kbd == NULL)
+    return;
+  if (kbd->input_ctx != NULL)
+    dma_free(kbd->input_ctx, kbd->ctrl->context_size * 33);
+  if (kbd->device_ctx != NULL)
+    dma_free(kbd->device_ctx, kbd->ctrl->context_size * 32);
+  if (kbd->ep0.trbs != NULL)
+    dma_free(kbd->ep0.trbs, kbd->ep0.size * sizeof(struct xhci_trb));
+  if (kbd->intr_in.trbs != NULL)
+    dma_free(kbd->intr_in.trbs, kbd->intr_in.size * sizeof(struct xhci_trb));
+  if (kbd->report_buf != NULL)
+    dma_free(kbd->report_buf, 256);
+  kfree(kbd);
+}
+
+static bool kbd_ep0_transfer(struct xhci_hid_keyboard *kbd,
+                             uint8_t request_type, uint8_t request,
+                             uint16_t value, uint16_t index, void *data,
+                             uint16_t length, bool in) {
+  struct xhci_controller *ctrl = kbd->ctrl;
+  struct xhci_trb trb;
+  uint64_t data_phys = kbd->report_buf_phys;
+  uint32_t setup0;
+  uint32_t setup1;
+
+  if (length > 256)
+    return false;
+
+  setup0 = (uint32_t)request_type | ((uint32_t)request << 8) |
+           ((uint32_t)value << 16);
+  setup1 = (uint32_t)index | ((uint32_t)length << 16);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = setup0;
+  trb.param_hi = setup1;
+  trb.status = 8;
+  if (length == 0)
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1);
+  else
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1) |
+                  ((in ? 3U : 2U) << 16);
+  ring_push(&kbd->ep0, &trb);
+
+  if (length > 0) {
+    if (in)
+      memset(kbd->report_buf, 0, length);
+    else
+      memcpy(kbd->report_buf, data, length);
+
+    memset(&trb, 0, sizeof(trb));
+    trb.param_lo = (uint32_t)data_phys;
+    trb.param_hi = (uint32_t)(data_phys >> 32);
+    trb.status = length;
+    trb.control = (TRB_DATA_STAGE << 10) | (1U << 1) | (in ? (1U << 16) : 0);
+    ring_push(&kbd->ep0, &trb);
+  }
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = 0;
+  trb.param_hi = 0;
+  trb.status = 0;
+  trb.control = (TRB_STATUS_STAGE << 10) | (1U << 5);
+  if (length == 0 || !in)
+    trb.control |= (1U << 16);
+  ring_push(&kbd->ep0, &trb);
+
+  cpu_memory_barrier();
+  ring_doorbell(ctrl, kbd->slot_id, 1);
+
+  if (!wait_for_event(ctrl, TRB_TRANSFER_EVENT, XHCI_TRANSFER_TIMEOUT))
+    return false;
+  if (trb_completion(&ctrl->last_event) != CC_SUCCESS &&
+      trb_completion(&ctrl->last_event) != CC_SHORT_PACKET)
+    return false;
+  return true;
+}
+
+static uint32_t encode_interval(uint8_t speed, uint8_t interval) {
+  uint32_t value = interval;
+
+  if (value == 0)
+    value = 10;
+
+  /* For high/super speed interval is 2^(interval-1) microframes. */
+  if (speed >= 3) {
+    uint32_t exp = 0;
+
+    while ((1U << exp) < value && exp < 15)
+      exp++;
+    if (exp < 3)
+      exp = 3;
+    return exp;
+  }
+
+  /* For low/full speed convert ms-ish value to 2^(interval-1) frames. */
+  {
+    uint32_t exp = 3;
+
+    while ((1U << (exp - 1)) < value && exp < 11)
+      exp++;
+    return exp;
+  }
+}
+
+static bool kbd_cmd_configure_endpoint(struct xhci_hid_keyboard *kbd) {
+  struct xhci_controller *ctrl = kbd->ctrl;
+  struct xhci_trb trb;
+  uint32_t ctx_size = ctrl->context_size;
+  uint8_t *ictl;
+  uint8_t *slot;
+  uint8_t *ep_in;
+  uint32_t interval;
+
+  memset(kbd->input_ctx, 0, ctx_size * 33);
+  ictl = ctx_ptr(kbd->input_ctx, 0, ctx_size);
+  slot = ctx_ptr(kbd->input_ctx, 1, ctx_size);
+  ep_in = ctx_ptr(kbd->input_ctx, 1 + kbd->intr_in_dci, ctx_size);
+
+  ctx_set32(ictl, 0, 0);
+  ctx_set32(ictl, 4, (1U << 0) | (1U << kbd->intr_in_dci));
+
+  ctx_set32(slot, 0,
+            ((uint32_t)kbd->intr_in_dci << 27) | ((uint32_t)kbd->speed << 20));
+  ctx_set32(slot, 4, ((uint32_t)kbd->port_id << 16));
+
+  interval = encode_interval(kbd->speed, kbd->intr_interval);
+  ctx_set32(ep_in, 0, interval << 16);
+  ctx_set32(ep_in, 4,
+            ((uint32_t)kbd->intr_in_mps << 16) | (3U << 1) | (7U << 3));
+  ctx_set32(ep_in, 8, (uint32_t)kbd->intr_in.phys | 1U);
+  ctx_set32(ep_in, 12, (uint32_t)(kbd->intr_in.phys >> 32));
+  ctx_set32(ep_in, 16, kbd->intr_in_mps);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)kbd->input_ctx_phys;
+  trb.param_hi = (uint32_t)(kbd->input_ctx_phys >> 32);
+  trb.control = (TRB_CONFIGURE_ENDPOINT << 10) | ((uint32_t)kbd->slot_id << 24);
+  return submit_command(ctrl, &trb, XHCI_TIMEOUT);
+}
+
+static bool kbd_submit_report(struct xhci_hid_keyboard *kbd) {
+  struct xhci_trb trb;
+
+  if (kbd->report_armed)
+    return true;
+
+  memset(kbd->report_buf, 0, USB_HID_REPORT_LEN);
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)kbd->report_buf_phys;
+  trb.param_hi = (uint32_t)(kbd->report_buf_phys >> 32);
+  trb.status = USB_HID_REPORT_LEN;
+  trb.control = (TRB_NORMAL << 10) | (1U << 5);
+  ring_push(&kbd->intr_in, &trb);
+  cpu_memory_barrier();
+  ring_doorbell(kbd->ctrl, kbd->slot_id, kbd->intr_in_dci);
+  kbd->report_armed = true;
+  return true;
+}
+
+static bool setup_mass_storage_device(struct xhci_controller *ctrl,
+                                      uint8_t port) {
   struct xhci_device *dev;
   uint32_t portsc;
   uint8_t dev_desc[18];
@@ -1070,9 +1339,13 @@ static bool setup_device(struct xhci_controller *ctrl, uint8_t port) {
 
   ctrl->dcbaa[dev->slot_id] = dev->device_ctx_phys;
 
+  printk("atto: usb addr slot=%u speed=%u mps=%u\n",
+         (unsigned int)dev->slot_id, (unsigned int)dev->speed,
+         (unsigned int)dev->max_packet0);
   if (!cmd_address_device(ctrl, dev)) {
     printk("atto: usb address device failed\n");
     ctrl->dcbaa[dev->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, dev->slot_id);
     free_device(dev);
     return false;
   }
@@ -1085,7 +1358,6 @@ static bool setup_device(struct xhci_controller *ctrl, uint8_t port) {
     return false;
   }
 
-  /* Read full device descriptor. */
   if (!usb_get_descriptor(dev, USB_DESC_DEVICE, 0, dev_desc,
                           sizeof(dev_desc))) {
     printk("atto: usb get full device desc failed\n");
@@ -1116,8 +1388,98 @@ static bool setup_device(struct xhci_controller *ctrl, uint8_t port) {
   }
 
   if (!parse_config(dev, cfg, total_len)) {
-    printk("atto: usb no mass storage interface\n");
+    uint8_t intr_ep = 0;
+    uint16_t intr_mps = 0;
+    uint8_t intr_interval = 10;
+
+    if (parse_hid_keyboard_config(cfg, total_len, &intr_ep, &intr_mps,
+                                  &intr_interval) &&
+        g_hid_kbd == NULL) {
+      struct xhci_hid_keyboard *kbd = kmalloc(sizeof(*kbd));
+
+      if (kbd == NULL) {
+        ctrl->dcbaa[dev->slot_id] = 0;
+        (void)cmd_disable_slot(ctrl, dev->slot_id);
+        free_device(dev);
+        return false;
+      }
+      memset(kbd, 0, sizeof(*kbd));
+      kbd->ctrl = ctrl;
+      kbd->slot_id = dev->slot_id;
+      kbd->port_id = dev->port_id;
+      kbd->speed = dev->speed;
+      kbd->max_packet0 = dev->max_packet0;
+      kbd->input_ctx = dev->input_ctx;
+      kbd->input_ctx_phys = dev->input_ctx_phys;
+      kbd->device_ctx = dev->device_ctx;
+      kbd->device_ctx_phys = dev->device_ctx_phys;
+      kbd->ep0 = dev->ep0;
+      kbd->intr_in_ep = intr_ep;
+      kbd->intr_in_dci = (uint8_t)(intr_ep * 2 + 1);
+      kbd->intr_in_mps = intr_mps;
+      kbd->intr_interval = intr_interval;
+      usb_hid_keyboard_init(&kbd->kbd);
+
+      /* Prevent free_device from releasing transferred resources. */
+      dev->input_ctx = NULL;
+      dev->device_ctx = NULL;
+      dev->ep0.trbs = NULL;
+      dma_free(dev->dma_buf, USB_DMA_SIZE);
+      dev->dma_buf = NULL;
+      free_device(dev);
+
+      kbd->report_buf = dma_alloc(256, &kbd->report_buf_phys);
+      if (kbd->report_buf == NULL) {
+        ctrl->dcbaa[kbd->slot_id] = 0;
+        (void)cmd_disable_slot(ctrl, kbd->slot_id);
+        free_hid_keyboard(kbd);
+        return false;
+      }
+
+      if (!ring_init(&kbd->intr_in, 64)) {
+        ctrl->dcbaa[kbd->slot_id] = 0;
+        (void)cmd_disable_slot(ctrl, kbd->slot_id);
+        free_hid_keyboard(kbd);
+        return false;
+      }
+
+      if (!kbd_ep0_transfer(kbd, 0x00, USB_REQ_SET_CONFIGURATION, config_value,
+                            0, NULL, 0, true)) {
+        printk("atto: usb hid set config failed\n");
+        ctrl->dcbaa[kbd->slot_id] = 0;
+        (void)cmd_disable_slot(ctrl, kbd->slot_id);
+        free_hid_keyboard(kbd);
+        return false;
+      }
+
+      (void)kbd_ep0_transfer(kbd, 0x21, USB_REQ_SET_PROTOCOL,
+                             USB_HID_PROTOCOL_BOOT, 0, NULL, 0, true);
+      (void)kbd_ep0_transfer(kbd, 0x21, USB_REQ_SET_IDLE, 0, 0, NULL, 0, true);
+
+      if (!kbd_cmd_configure_endpoint(kbd)) {
+        printk("atto: usb hid configure ep failed\n");
+        ctrl->dcbaa[kbd->slot_id] = 0;
+        (void)cmd_disable_slot(ctrl, kbd->slot_id);
+        free_hid_keyboard(kbd);
+        return false;
+      }
+
+      if (!kbd_submit_report(kbd)) {
+        printk("atto: usb hid submit report failed\n");
+        ctrl->dcbaa[kbd->slot_id] = 0;
+        (void)cmd_disable_slot(ctrl, kbd->slot_id);
+        free_hid_keyboard(kbd);
+        return false;
+      }
+
+      g_hid_kbd = kbd;
+      printk("atto: usb hid keyboard configured slot=%u ep=%u\n",
+             (unsigned int)kbd->slot_id, (unsigned int)kbd->intr_in_ep);
+      return true;
+    }
+
     ctrl->dcbaa[dev->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, dev->slot_id);
     free_device(dev);
     return false;
   }
@@ -1182,8 +1544,20 @@ static bool setup_device(struct xhci_controller *ctrl, uint8_t port) {
   return true;
 }
 
+static bool setup_port_device(struct xhci_controller *ctrl, uint8_t port) {
+  uint32_t portsc = port_read(ctrl, port);
+
+  if ((portsc & XHCI_PORTSC_CCS) == 0)
+    return false;
+
+  return setup_mass_storage_device(ctrl, port);
+}
+
+static struct xhci_controller g_ctrl;
+static bool g_ctrl_ready;
+
 static bool init_controller(const struct pci_device *pci_dev) {
-  static struct xhci_controller ctrl;
+  struct xhci_controller *ctrl = &g_ctrl;
   uint32_t caplength;
   uint32_t hcsparams1;
   uint32_t hccparams1;
@@ -1192,59 +1566,112 @@ static bool init_controller(const struct pci_device *pci_dev) {
   uint32_t port;
   bool found = false;
 
-  memset(&ctrl, 0, sizeof(ctrl));
+  memset(ctrl, 0, sizeof(*ctrl));
 
   if (!pci_enable_memory(pci_dev) || !pci_enable_bus_master(pci_dev))
     return false;
 
-  ctrl.base = pci_map_bar(pci_dev, 0, NULL);
-  if (ctrl.base == NULL)
+  ctrl->base = pci_map_bar(pci_dev, 0, NULL);
+  if (ctrl->base == NULL)
     return false;
 
-  caplength = mmio_read32(ctrl.base, XHCI_CAP_CAPLENGTH) & 0xffU;
-  hcsparams1 = mmio_read32(ctrl.base, XHCI_CAP_HCSPARAMS1);
-  hccparams1 = mmio_read32(ctrl.base, XHCI_CAP_HCCPARAMS1);
-  dboff = mmio_read32(ctrl.base, XHCI_CAP_DBOFF) & ~0x3U;
-  rtsoff = mmio_read32(ctrl.base, XHCI_CAP_RTSOFF) & ~0x1fU;
+  caplength = mmio_read32(ctrl->base, XHCI_CAP_CAPLENGTH) & 0xffU;
+  hcsparams1 = mmio_read32(ctrl->base, XHCI_CAP_HCSPARAMS1);
+  hccparams1 = mmio_read32(ctrl->base, XHCI_CAP_HCCPARAMS1);
+  dboff = mmio_read32(ctrl->base, XHCI_CAP_DBOFF) & ~0x3U;
+  rtsoff = mmio_read32(ctrl->base, XHCI_CAP_RTSOFF) & ~0x1fU;
 
-  ctrl.max_slots = (uint8_t)(hcsparams1 & 0xffU);
-  ctrl.max_ports = (uint8_t)((hcsparams1 >> 24) & 0xffU);
-  ctrl.context_size = ((hccparams1 & (1U << 2)) != 0) ? 64 : 32;
-  ctrl.op = ctrl.base + caplength;
-  ctrl.rt = ctrl.base + rtsoff;
-  ctrl.db = ctrl.base + dboff;
+  ctrl->max_slots = (uint8_t)(hcsparams1 & 0xffU);
+  ctrl->max_ports = (uint8_t)((hcsparams1 >> 24) & 0xffU);
+  ctrl->context_size = ((hccparams1 & (1U << 2)) != 0) ? 64 : 32;
+  ctrl->op = ctrl->base + caplength;
+  ctrl->rt = ctrl->base + rtsoff;
+  ctrl->db = ctrl->base + dboff;
 
-  printk("atto: xhci ports=%u slots=%u ctx=%u\n", (unsigned int)ctrl.max_ports,
-         (unsigned int)ctrl.max_slots, (unsigned int)ctrl.context_size);
+  printk("atto: xhci ports=%u slots=%u ctx=%u\n", (unsigned int)ctrl->max_ports,
+         (unsigned int)ctrl->max_slots, (unsigned int)ctrl->context_size);
 
-  if (!xhci_reset(&ctrl))
+  if (!xhci_reset(ctrl))
     return false;
-  if (!xhci_setup_dcbaa(&ctrl))
+  if (!xhci_setup_dcbaa(ctrl))
     return false;
-  if (!xhci_setup_rings(&ctrl))
+  if (!xhci_setup_rings(ctrl))
     return false;
-  if (!xhci_start(&ctrl))
+  if (!xhci_start(ctrl))
     return false;
 
-  for (port = 1; port <= ctrl.max_ports; port++) {
-    uint32_t portsc = port_read(&ctrl, port);
+  for (port = 1; port <= ctrl->max_ports; port++) {
+    uint32_t portsc = port_read(ctrl, port);
 
     if ((portsc & XHCI_PORTSC_CCS) == 0)
       continue;
 
     printk("atto: usb port %u connected\n", (unsigned int)port);
-    if (!port_reset(&ctrl, port)) {
+    if (!port_reset(ctrl, port)) {
       printk("atto: usb port %u reset failed\n", (unsigned int)port);
       continue;
     }
-    if (setup_device(&ctrl, port)) {
+    if (setup_port_device(ctrl, (uint8_t)port))
       found = true;
-      break;
-    }
   }
 
+  g_ctrl_ready = found;
   return found;
 }
+
+static void xhci_handle_keyboard_report(void) {
+  char chars[8];
+  size_t count;
+  size_t i;
+
+  if (g_hid_kbd == NULL)
+    return;
+
+  count = usb_hid_keyboard_translate(&g_hid_kbd->kbd, g_hid_kbd->report_buf,
+                                     chars, sizeof(chars));
+  for (i = 0; i < count; i++)
+    console_inject_char(chars[i]);
+}
+
+void xhci_poll(void) {
+  struct xhci_hid_keyboard *kbd = g_hid_kbd;
+  struct xhci_controller *ctrl;
+  uint32_t type;
+  uint8_t slot;
+  uint8_t ep_id;
+
+  if (kbd == NULL || !g_ctrl_ready)
+    return;
+  ctrl = kbd->ctrl;
+
+  while (poll_event(ctrl, 1)) {
+    type = trb_type(&ctrl->last_event);
+    if (type != TRB_TRANSFER_EVENT)
+      continue;
+
+    slot = trb_slot_id(&ctrl->last_event);
+    ep_id = (uint8_t)((ctrl->last_event.control >> 16) & 0x1fU);
+    if (slot != kbd->slot_id || ep_id != kbd->intr_in_dci)
+      continue;
+
+    kbd->report_armed = false;
+    if (trb_completion(&ctrl->last_event) == CC_SUCCESS ||
+        trb_completion(&ctrl->last_event) == CC_SHORT_PACKET) {
+      xhci_handle_keyboard_report();
+    }
+    (void)kbd_submit_report(kbd);
+  }
+}
+
+#ifdef CONFIG_ATTO_TEST_USB_HID
+size_t xhci_hid_report_to_ascii(const uint8_t *report, char *out,
+                                size_t out_size) {
+  struct usb_hid_keyboard kbd;
+
+  usb_hid_keyboard_init(&kbd);
+  return usb_hid_keyboard_translate(&kbd, report, out, out_size);
+}
+#endif
 
 bool xhci_init(void) {
   uint32_t index;

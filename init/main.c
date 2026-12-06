@@ -26,6 +26,7 @@
 #include <atto/vfs.h>
 #include <atto/xhci.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
 static volatile unsigned int workers_done;
@@ -174,6 +175,20 @@ void kernel_main(const struct boot_info *info) {
       panic("vfs nested write failed");
   }
   printk("atto: vfs ready\n");
+
+#ifdef CONFIG_ATTO_TEST_USB_HID
+  {
+    uint8_t report[8] = {0x02, 0, 0x04, 0, 0, 0, 0, 0};
+    char out[8];
+    size_t n = xhci_hid_report_to_ascii(report, out, sizeof(out));
+
+    if (n == 1 && out[0] == 'A')
+      printk("atto: usb hid parser ok\n");
+    else
+      printk("atto: usb hid parser failed n=%u c=%u\n", (unsigned int)n,
+             (unsigned int)(n > 0 ? (uint8_t)out[0] : 0));
+  }
+#endif
 
   if (!initramfs_unpack(info))
     panic("initramfs unpack failed");
