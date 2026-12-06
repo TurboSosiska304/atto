@@ -1,0 +1,194 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include <atto/errno.h>
+#include <atto/slab.h>
+#include <atto/string.h>
+#include <atto/vfs.h>
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define VFS_NAME_SIZE 32
+#define VFS_MAX_FILE_SIZE 2048
+#define VFS_MAX_PATH_SIZE 128
+
+struct vfs_node {
+  char name[VFS_NAME_SIZE];
+  enum vfs_type type;
+  size_t size;
+  void *data;
+  struct vfs_node *parent;
+  struct vfs_node *children;
+  struct vfs_node *next;
+};
+
+static struct vfs_node *root;
+
+static struct vfs_node *find_child(struct vfs_node *parent, const char *name,
+                                   size_t length) {
+  struct vfs_node *child;
+
+  if (parent == NULL || parent->type != VFS_DIR)
+    return NULL;
+
+  for (child = parent->children; child != NULL; child = child->next) {
+    if (strlen(child->name) == length && memcmp(child->name, name, length) == 0)
+      return child;
+  }
+
+  return NULL;
+}
+
+bool vfs_init(void) {
+  root = kmalloc(sizeof(*root));
+  if (root == NULL)
+    return false;
+
+  memset(root, 0, sizeof(*root));
+  root->type = VFS_DIR;
+  root->name[0] = '/';
+  root->name[1] = '\0';
+  return true;
+}
+
+struct vfs_node *vfs_root(void) {
+  return root;
+}
+
+struct vfs_node *vfs_lookup(const char *path) {
+  struct vfs_node *node = root;
+  const char *cursor = path;
+
+  if (root == NULL || path == NULL)
+    return NULL;
+
+  while (*cursor == '/')
+    cursor++;
+
+  while (*cursor != '\0') {
+    const char *start = cursor;
+    size_t length = 0;
+
+    while (cursor[length] != '\0' && cursor[length] != '/')
+      length++;
+
+    node = find_child(node, start, length);
+    if (node == NULL)
+      return NULL;
+
+    cursor += length;
+    while (*cursor == '/')
+      cursor++;
+  }
+
+  return node;
+}
+
+struct vfs_node *vfs_create(const char *path, enum vfs_type type) {
+  struct vfs_node *parent;
+  struct vfs_node *node;
+  const char *name;
+  size_t name_length;
+  size_t parent_length;
+
+  if (root == NULL || path == NULL || path[0] != '/')
+    return NULL;
+
+  name = path + strlen(path);
+  while (name > path && name[-1] != '/')
+    name--;
+
+  name_length = strlen(name);
+  if (name_length == 0 || name_length >= VFS_NAME_SIZE)
+    return NULL;
+
+  parent_length = (size_t)(name - path);
+  if (parent_length == 0 || parent_length >= VFS_MAX_PATH_SIZE)
+    return NULL;
+
+  {
+    char parent_path[VFS_MAX_PATH_SIZE];
+
+    memcpy(parent_path, path, parent_length);
+    parent_path[parent_length] = '\0';
+    parent = vfs_lookup(parent_path);
+  }
+
+  if (parent == NULL || parent->type != VFS_DIR)
+    return NULL;
+
+  if (find_child(parent, name, name_length) != NULL)
+    return NULL;
+
+  node = kmalloc(sizeof(*node));
+  if (node == NULL)
+    return NULL;
+
+  memset(node, 0, sizeof(*node));
+  memcpy(node->name, name, name_length);
+  node->name[name_length] = '\0';
+  node->type = type;
+  node->parent = parent;
+  node->next = parent->children;
+  parent->children = node;
+
+  return node;
+}
+
+int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset) {
+  size_t available;
+
+  if (node == NULL)
+    return -EINVAL;
+  if (node->type != VFS_FILE)
+    return -EISDIR;
+  if (size == 0 || offset >= node->size)
+    return 0;
+
+  available = node->size - offset;
+  if (size > available)
+    size = available;
+
+  memcpy(buffer, (const uint8_t *)node->data + offset, size);
+  return (int)size;
+}
+
+int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
+              size_t offset) {
+  size_t new_size;
+
+  if (node == NULL)
+    return -EINVAL;
+  if (node->type != VFS_FILE)
+    return -EISDIR;
+  if (size == 0)
+    return 0;
+  if (size > VFS_MAX_FILE_SIZE || offset > VFS_MAX_FILE_SIZE ||
+      size > VFS_MAX_FILE_SIZE - offset)
+    return -ENOSPC;
+
+  new_size = offset + size;
+
+  if (new_size > node->size) {
+    void *new_data = kmalloc(new_size);
+
+    if (new_data == NULL)
+      return -ENOMEM;
+
+    memset(new_data, 0, new_size);
+    if (node->data != NULL && node->size != 0)
+      memcpy(new_data, node->data, node->size);
+
+    if (node->data != NULL)
+      kfree(node->data);
+
+    node->data = new_data;
+    node->size = new_size;
+  }
+
+  memcpy((uint8_t *)node->data + offset, buffer, size);
+  return (int)size;
+}

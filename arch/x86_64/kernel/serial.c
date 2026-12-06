@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #define COM1_BASE 0x3f8
+#define SERIAL_TX_SPIN_LIMIT 1000000U
 
 static inline void outb(uint16_t port, uint8_t value) {
   __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -20,8 +21,10 @@ static inline uint8_t inb(uint16_t port) {
 }
 
 static void serial_wait_for_tx(void) {
-  while ((inb(COM1_BASE + 5) & 0x20) == 0) {
-  }
+  uint32_t spins = SERIAL_TX_SPIN_LIMIT;
+
+  while ((inb(COM1_BASE + 5) & 0x20) == 0 && spins != 0)
+    spins--;
 }
 
 void console_init(void) {

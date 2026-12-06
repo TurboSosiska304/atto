@@ -10,3 +10,5 @@
 #define ATTO_PACKED __attribute__((packed))
 #define ATTO_ALIGN(value) __attribute__((aligned(value)))
 #define ATTO_UNUSED(value) ((void)(value))
+#define ATTO_PRINTF(format_index, first_argument)                              \
+  __attribute__((format(printf, format_index, first_argument)))

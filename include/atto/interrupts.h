@@ -4,4 +4,4 @@
 
 #pragma once
 
-void idt_init(void);
+void interrupts_init(void);

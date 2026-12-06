@@ -44,6 +44,8 @@ add_executable(atto.elf
   arch/x86_64/kernel/lapic_stub.S
   arch/x86_64/kernel/paging.c
   arch/x86_64/kernel/serial.c
+  fs/initramfs.c
+  fs/vfs.c
   init/main.c
   kernel/panic.c
   kernel/sched.c
@@ -55,6 +57,7 @@ add_executable(atto.elf
 
 target_include_directories(atto.elf PRIVATE
   "${CMAKE_SOURCE_DIR}/include"
+  "${CMAKE_SOURCE_DIR}/arch/x86_64/include"
   "${CMAKE_SOURCE_DIR}/third_party/limine"
 )
 
@@ -78,8 +81,6 @@ target_compile_options(atto.elf PRIVATE
   -Wall
   -Wextra
   -Werror
-  -O2
-  -g
 )
 
 if(ATTO_TEST_PANIC)
@@ -98,6 +99,10 @@ if(ATTO_DEBUG_MM)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_DEBUG_MM=1)
 endif()
 
+set_target_properties(atto.elf PROPERTIES
+  LINK_DEPENDS "${CMAKE_SOURCE_DIR}/arch/x86_64/linker.ld"
+)
+
 target_link_options(atto.elf PRIVATE
   -nostdlib
   -static
@@ -109,6 +114,23 @@ target_link_options(atto.elf PRIVATE
   -Wl,-Map,${CMAKE_BINARY_DIR}/atto.map
 )
 
+set(ATTO_INITRAMFS "${CMAKE_BINARY_DIR}/initramfs.cpio")
+file(GLOB_RECURSE ATTO_INITRAMFS_FILES CONFIGURE_DEPENDS
+     "${CMAKE_SOURCE_DIR}/initramfs/*")
+
+add_custom_command(
+  OUTPUT "${ATTO_INITRAMFS}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
+          "${CMAKE_SOURCE_DIR}/initramfs"
+          "${ATTO_INITRAMFS}"
+  DEPENDS ${ATTO_INITRAMFS_FILES}
+          "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
+  COMMENT "Building initramfs"
+  VERBATIM
+)
+
+add_custom_target(initramfs DEPENDS "${ATTO_INITRAMFS}")
+
 set(ATTO_ISO "${CMAKE_BINARY_DIR}/atto.iso")
 
 add_custom_command(
@@ -118,12 +140,12 @@ add_custom_command(
           "${CMAKE_SOURCE_DIR}"
           "${ATTO_LIMINE_DIR}"
           "${ATTO_ISO}"
-  DEPENDS atto.elf "${ATTO_LIMINE_DIR}/limine-bios.sys"
+  DEPENDS atto.elf "${ATTO_LIMINE_DIR}/limine-bios.sys" "${ATTO_INITRAMFS}"
   COMMENT "Building bootable ISO"
   VERBATIM
 )
 
-add_custom_target(iso ALL DEPENDS "${ATTO_ISO}")
+add_custom_target(iso ALL DEPENDS "${ATTO_ISO}" "${ATTO_INITRAMFS}")
 
 add_custom_target(run
   COMMAND "${CMAKE_SOURCE_DIR}/tools/run-qemu.sh" "${ATTO_ISO}"

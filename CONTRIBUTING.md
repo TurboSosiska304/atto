@@ -110,9 +110,9 @@ for a complete example.
   documentation in Doxygen style (`\param`, `\returns`). Explain *why*, not
   *what*. Document invariants, locking rules, and ownership at the declaration
   site.
-- **Include order:** the module's own header first, then other project headers
-  (`<atto/...>`), then system headers (`<stdbool.h>`, ...). Sort each group and
-  separate groups with a blank line.
+- **Include order:** project headers (`<atto/...>`) first, then system headers
+  (`<stdbool.h>`, ...). Sort each group and separate groups with a blank line.
+  Keep the module's own header in the project group.
 - **Headers:** include what you use. Every header must be self-contained and
   guarded with `#pragma once` (or an include guard, consistently within a
   subsystem).

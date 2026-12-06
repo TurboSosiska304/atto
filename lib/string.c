@@ -67,3 +67,16 @@ int strcmp(const char *left, const char *right) {
 
   return (int)(unsigned char)*left - (int)(unsigned char)*right;
 }
+
+int memcmp(const void *left, const void *right, size_t count) {
+  const unsigned char *first = left;
+  const unsigned char *second = right;
+  size_t index;
+
+  for (index = 0; index < count; index++) {
+    if (first[index] != second[index])
+      return (int)first[index] - (int)second[index];
+  }
+
+  return 0;
+}

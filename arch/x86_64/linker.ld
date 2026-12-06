@@ -7,6 +7,7 @@ ENTRY(_start)
 
 PHDRS
 {
+  limine_requests PT_LOAD FLAGS(6);
   text PT_LOAD FLAGS(5);
   rodata PT_LOAD FLAGS(4);
   data PT_LOAD FLAGS(6);
@@ -21,8 +22,9 @@ SECTIONS
     KEEP(*(.limine_requests_start_marker))
     KEEP(*(.limine_requests))
     KEEP(*(.limine_requests_end_marker))
-  } :text
+  } :limine_requests
 
+  . = ALIGN(4096);
   .text : {
     *(.text .text.*)
   } :text

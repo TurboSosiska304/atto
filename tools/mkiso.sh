@@ -27,6 +27,7 @@ rm -rf "$iso_root"
 mkdir -p "$iso_root/boot/limine" "$iso_root/EFI/BOOT"
 
 cp "$build_dir/atto.elf" "$iso_root/boot/atto.elf"
+cp "$build_dir/initramfs.cpio" "$iso_root/boot/initramfs.cpio"
 cp "$limine_dir/limine-bios.sys" "$iso_root/boot/limine/"
 cp "$limine_dir/limine-bios-cd.bin" "$iso_root/boot/limine/"
 cp "$limine_dir/limine-uefi-cd.bin" "$iso_root/boot/limine/"
@@ -40,6 +41,7 @@ default_entry: 1
 /atto
     protocol: limine
     path: boot():/boot/atto.elf
+    module_path: boot():/boot/initramfs.cpio
 EOF
 
 rm -f "$output"

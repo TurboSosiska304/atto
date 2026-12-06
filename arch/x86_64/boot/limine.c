@@ -36,10 +36,16 @@ LIMINE_REQUEST static volatile struct limine_framebuffer_request
         .revision = 0,
 };
 
+LIMINE_REQUEST static volatile struct limine_module_request module_request = {
+    .id = LIMINE_MODULE_REQUEST_ID,
+    .revision = 0,
+};
+
 LIMINE_END static volatile uint64_t limine_end_marker[2] =
     LIMINE_REQUESTS_END_MARKER;
 
 static struct boot_memory_entry atto_memmap[BOOT_MAX_MEMORY_ENTRIES];
+static struct boot_module atto_modules[BOOT_MAX_MODULES];
 
 static enum boot_memory_type convert_memory_type(uint64_t type) {
   switch (type) {
@@ -104,6 +110,25 @@ void limine_main(void) {
 
   if (framebuffer_request.response != NULL)
     info.framebuffer_count = framebuffer_request.response->framebuffer_count;
+
+  if (module_request.response != NULL) {
+    uint64_t count = module_request.response->module_count;
+    uint64_t index;
+
+    if (count > BOOT_MAX_MODULES)
+      count = BOOT_MAX_MODULES;
+
+    for (index = 0; index < count; index++) {
+      const struct limine_file *file = module_request.response->modules[index];
+
+      atto_modules[index].address = file->address;
+      atto_modules[index].size = file->size;
+      atto_modules[index].path = file->path;
+    }
+
+    info.module_count = count;
+    info.modules = atto_modules;
+  }
 
   kernel_main(&info);
   cpu_halt_forever();

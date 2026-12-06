@@ -6,13 +6,16 @@
 #include <atto/console.h>
 #include <atto/cpu.h>
 #include <atto/gdt.h>
-#include <atto/idt.h>
+#include <atto/initramfs.h>
+#include <atto/interrupts.h>
 #include <atto/lapic.h>
 #include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
+#include <atto/string.h>
+#include <atto/vfs.h>
 
 #include <stdint.h>
 
@@ -49,7 +52,7 @@ void kernel_main(const struct boot_info *info) {
   gdt_init();
   printk("atto: gdt loaded\n");
 
-  idt_init();
+  interrupts_init();
   printk("atto: idt loaded\n");
 
   printk("atto: usable memory=%u MiB\n",
@@ -109,6 +112,61 @@ void kernel_main(const struct boot_info *info) {
     }
   }
   printk("atto: slab ready\n");
+
+  if (!vfs_init())
+    panic("vfs initialization failed");
+
+  {
+    struct vfs_node *file = vfs_create("/vfs-test.txt", VFS_FILE);
+    struct vfs_node *directory;
+    struct vfs_node *nested;
+    const char *message = "hello atto\n";
+    char buffer[32];
+    int length;
+
+    if (file == NULL)
+      panic("vfs create failed");
+
+    length = vfs_write(file, message, strlen(message), 0);
+    if (length != (int)strlen(message))
+      panic("vfs write failed");
+
+    length = vfs_read(file, buffer, sizeof(buffer), 0);
+    if (length != (int)strlen(message) ||
+        memcmp(buffer, message, (size_t)length) != 0)
+      panic("vfs read failed");
+
+    directory = vfs_create("/dir", VFS_DIR);
+    if (directory == NULL)
+      panic("vfs directory create failed");
+
+    nested = vfs_create("/dir/file", VFS_FILE);
+    if (nested == NULL || vfs_lookup("/dir/file") != nested)
+      panic("vfs lookup failed");
+
+    if (vfs_write(nested, "nested", 6, 0) != 6)
+      panic("vfs nested write failed");
+  }
+  printk("atto: vfs ready\n");
+
+  if (!initramfs_unpack(info))
+    panic("initramfs unpack failed");
+
+  {
+    struct vfs_node *file = vfs_lookup("/hello.txt");
+    const char *expected = "hello from initramfs\n";
+    char buffer[32];
+    int length;
+
+    if (file == NULL)
+      panic("initramfs hello.txt missing");
+
+    length = vfs_read(file, buffer, sizeof(buffer), 0);
+    if (length != (int)strlen(expected) ||
+        memcmp(buffer, expected, (size_t)length) != 0)
+      panic("initramfs hello.txt mismatch");
+  }
+  printk("atto: initramfs ready\n");
 
   sched_init();
   if (task_create("worker-a", worker, "a", 2) == NULL)

@@ -6,11 +6,11 @@ landed. It is a working agreement, not a specification frozen forever.
 ## Status
 
 The first boot milestone, GDT/TSS, kernel page-table mapping, the LAPIC
-timer, a buddy physical page allocator, a slab allocator, and a preemptive
-round-robin scheduler with kernel threads are implemented. The boot path runs
-allocator self-tests, starts two worker tasks, and resumes the boot task after
-they exit. Next are a real virtual address space with W^X, VFS/initramfs,
-syscalls, and user mode.
+timer, a buddy physical page allocator, a slab allocator, a preemptive
+round-robin scheduler with kernel threads, a small VFS, and a cpio initramfs
+are implemented. The boot path runs allocator and filesystem self-tests, starts
+two worker tasks, and resumes the boot task after they exit. Next are a real
+virtual address space with W^X, syscalls, and user mode.
 
 ## Platform
 

@@ -65,6 +65,9 @@ static struct gdt gdt;
 static struct tss tss;
 static struct gdt_pointer gdt_pointer;
 static uint8_t tss_stack[TSS_STACK_SIZE] ATTO_ALIGN(16);
+static uint8_t double_fault_stack[TSS_STACK_SIZE] ATTO_ALIGN(16);
+static uint8_t nmi_stack[TSS_STACK_SIZE] ATTO_ALIGN(16);
+static uint8_t machine_check_stack[TSS_STACK_SIZE] ATTO_ALIGN(16);
 
 extern void gdt_flush(const struct gdt_pointer *pointer);
 
@@ -107,6 +110,9 @@ void gdt_init(void) {
 
   tss.iomap_base = (uint16_t)sizeof(tss);
   tss_set_kernel_stack((uint64_t)(uintptr_t)&tss_stack[TSS_STACK_SIZE]);
+  tss.ist1 = (uint64_t)(uintptr_t)&double_fault_stack[TSS_STACK_SIZE];
+  tss.ist2 = (uint64_t)(uintptr_t)&nmi_stack[TSS_STACK_SIZE];
+  tss.ist3 = (uint64_t)(uintptr_t)&machine_check_stack[TSS_STACK_SIZE];
 
   gdt_pointer.limit = (uint16_t)(sizeof(gdt) - 1);
   gdt_pointer.base = (uint64_t)(uintptr_t)&gdt;

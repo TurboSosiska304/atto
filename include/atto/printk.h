@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <atto/compiler.h>
+
 #include <stdarg.h>
 
-void printk(const char *format, ...);
-void vprintk(const char *format, va_list args);
+ATTO_PRINTF(1, 2) void printk(const char *format, ...);
+ATTO_PRINTF(1, 0) void vprintk(const char *format, va_list args);

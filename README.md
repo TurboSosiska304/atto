@@ -99,6 +99,7 @@ mm/             memory management
 net/            network stack
 security/       credentials and access control
 tools/          host-side tooling
+initramfs/      files packed into the boot initramfs
 cmake/          CMake toolchain files
 third_party/    vendored headers and their licenses
 Documentation/  design notes and subsystem documentation
@@ -137,7 +138,7 @@ console, loads an IDT, and can panic cleanly.
 ## Building
 
 Requirements: `clang`, `ld.lld`, CMake 3.20 or newer, Ninja, QEMU,
-`xorriso`, `curl`, `tar`, `make`, and `sha256sum`.
+`xorriso`, `cpio`, `curl`, `tar`, `make`, and `sha256sum`.
 
 The first configure downloads the pinned Limine release into
 `external/limine` and verifies its SHA256 checksum.

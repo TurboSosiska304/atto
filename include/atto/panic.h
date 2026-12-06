@@ -6,4 +6,4 @@
 
 #include <atto/compiler.h>
 
-ATTO_NORETURN void panic(const char *format, ...);
+ATTO_NORETURN ATTO_PRINTF(1, 2) void panic(const char *format, ...);

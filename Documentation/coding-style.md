@@ -16,7 +16,7 @@ and does not fight the C and POSIX conventions the kernel exposes.
 | Braces | attached: `{` on the same line as the statement or function signature |
 | Single statements | braces may be omitted, with the statement on the next line |
 | Comments | `/* ... */` for ordinary comments, `/** ... */` for API docs |
-| Includes | module header, then project headers, then system headers |
+| Includes | project headers first, then system headers |
 | Functions and variables | `snake_case` |
 | Constants and macros | `UPPER_CASE` |
 | Types | lowercase `struct` names, e.g. `struct page` |

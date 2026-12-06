@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #define BOOT_MAX_MEMORY_ENTRIES 128
+#define BOOT_MAX_MODULES 4
 
 enum boot_memory_type {
   BOOT_MEMORY_USABLE = 0,
@@ -27,11 +28,19 @@ struct boot_memory_entry {
   enum boot_memory_type type;
 };
 
+struct boot_module {
+  const void *address;
+  uint64_t size;
+  const char *path;
+};
+
 struct boot_info {
   bool hhdm_available;
   uint64_t hhdm_offset;
   uint64_t memmap_entries;
   const struct boot_memory_entry *memmap;
+  uint64_t module_count;
+  const struct boot_module *modules;
   uint64_t framebuffer_count;
 };
 
