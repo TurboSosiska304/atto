@@ -121,7 +121,8 @@ is architecture-independent and must not include architecture-private headers.
 Early development: the kernel boots on x86_64 via Limine, reaches the serial
 console, manages memory, runs a preemptive scheduler, serves a VFS and cpio
 initramfs, and starts a first user-mode init in its own address space through
-`syscall`/`sysret`, with SMEP/SMAP and W^X where the CPU supports them.
+`syscall`/`sysret`, with SMEP/SMAP, W^X, and KASLR where the CPU and
+bootloader support them.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
@@ -130,7 +131,7 @@ initramfs, and starts a first user-mode init in its own address space through
 - [x] Kernel page-table mapping helper for MMIO
 - [x] Per-process address spaces
 - [x] W^X for user code/stack, NX MMIO, and SMEP/SMAP
-- [ ] KASLR and kernel relocation
+- [x] KASLR and kernel relocation
 - [x] Buddy physical page allocator
 - [x] Slab allocator
 - [x] Preemptive round-robin scheduler and kernel threads
@@ -169,6 +170,12 @@ Run the boot smoke test:
 
 ```sh
 ./tools/smoke.sh build/x86_64-debug/atto.iso boot
+```
+
+Check that the kernel base changes across boots:
+
+```sh
+./tools/kaslr-check.sh build/x86_64-debug/atto.iso
 ```
 
 Panic and exception self-tests are separate builds:

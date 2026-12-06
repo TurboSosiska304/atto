@@ -10,8 +10,9 @@ timer, a buddy physical page allocator, a slab allocator, a preemptive
 round-robin scheduler with kernel threads, a small VFS, a cpio initramfs, and a
 first user-mode init are implemented. The init runs in its own PML4 and uses
 `syscall`/`sysret` for write and exit. User code is read-only and executable,
-user stacks and MMIO are NX, and SMEP/SMAP are enabled when CPUID reports them.
-Next are KASLR, a small libc, init, and a shell.
+user stacks and MMIO are NX, SMEP/SMAP are enabled when CPUID reports them, and
+the kernel is a relocatable PIE with KASLR. Next are a small libc, init, and a
+user-space shell.
 
 ## Platform
 

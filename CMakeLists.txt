@@ -200,3 +200,9 @@ add_custom_target(smoke
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
+
+add_custom_target(kaslr-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/kaslr-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
