@@ -1,3 +1,7 @@
+# Fetched dependencies and local worktrees
+/external/
+/.worktrees/
+
 # Build output
 /build/
 /out/
