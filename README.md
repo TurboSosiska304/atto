@@ -129,7 +129,10 @@ drop from root to a regular user. File descriptors are shared through `dup` and
 `mkdir`, `unlink`, `stat`, `chdir`, and `getcwd`, `execve` passes `argc`,
 `argv`, and `envp` to `main`, and a minimal signal interface delivers
 termination signals. `fork` uses copy-on-write user pages, and user address
-spaces are freed on `execve` and task exit.
+spaces are freed on `execve` and task exit. PCI devices are enumerated, and a
+block layer serves SATA disks through AHCI, NVMe namespaces, and USB flash
+drives through xHCI mass storage. All storage drivers poll their hardware and
+expose devices under `/dev`.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
@@ -154,6 +157,12 @@ spaces are freed on `execve` and task exit.
 - [x] `argc`/`argv`/`envp` passed to user `main`
 - [x] Minimal signals with `kill` and `signal`
 - [x] Copy-on-write `fork` and freed user address spaces
+- [x] PCI enumeration, BAR mapping, MMIO, and contiguous DMA
+- [x] Block layer with `/dev` block nodes
+- [x] AHCI driver for SATA HDD/SSD
+- [x] NVMe block driver
+- [x] xHCI host controller and USB mass storage
+- [ ] Partition tables and on-disk filesystems
 - [ ] Networking
 - [ ] Ports to multiple architectures
 
@@ -200,6 +209,17 @@ descriptors, pipes, directories, signals, and the root-to-user transition:
 ```sh
 ./tools/shell-check.sh build/x86_64-debug/atto.iso
 ```
+
+Exercise the storage stack with a QEMU-attached raw image:
+
+```sh
+./tools/disk-check.sh build/x86_64-debug/atto.iso   # AHCI /dev/sda
+./tools/nvme-check.sh build/x86_64-debug/atto.iso   # NVMe /dev/nvme0n1
+./tools/usb-check.sh build/x86_64-debug/atto.iso    # USB /dev/usb0
+```
+
+See [Documentation/storage.md](Documentation/storage.md) for the driver and
+test details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.
