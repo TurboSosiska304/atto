@@ -36,6 +36,7 @@
 #define USER_O_ACCMODE 3
 #define USER_O_WRONLY 1
 #define USER_O_RDWR 2
+#define USER_O_CREAT 0x40
 #define PATH_BUFFER_SIZE 256
 
 struct syscall_frame {
@@ -396,8 +397,15 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
     return -ENAMETOOLONG;
 
   node = vfs_lookup(kernel_path);
+  if (node == NULL && (flags & USER_O_CREAT) != 0) {
+    node = vfs_create_mode(kernel_path, VFS_FILE, 0644);
+    if (node == NULL)
+      return -EACCES;
+  }
   if (node == NULL)
     return -ENOENT;
+  if (vfs_type_of(node) == VFS_DIR)
+    return -EISDIR;
 
   if (mode == 0)
     access = VFS_ACCESS_READ;
