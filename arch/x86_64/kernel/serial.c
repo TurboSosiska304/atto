@@ -53,3 +53,11 @@ void console_write(const char *text) {
     text++;
   }
 }
+
+bool console_try_read(char *c) {
+  if ((inb(COM1_BASE + 5) & 0x01) == 0)
+    return false;
+
+  *c = (char)inb(COM1_BASE);
+  return true;
+}

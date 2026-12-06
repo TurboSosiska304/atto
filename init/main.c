@@ -188,6 +188,19 @@ void kernel_main(const struct boot_info *info) {
   }
   printk("atto: initramfs ready\n");
 
+#ifdef CONFIG_ATTO_TEST_PANIC
+  panic("panic self-test");
+#endif
+
+#ifdef CONFIG_ATTO_TEST_EXCEPTION
+  {
+    volatile uint64_t *null_pointer = (volatile uint64_t *)0;
+
+    *null_pointer = 0;
+  }
+#endif
+
+
   bool lapic_available = lapic_init();
 
   if (lapic_available)
@@ -226,18 +239,6 @@ void kernel_main(const struct boot_info *info) {
   } else {
     printk("atto: lapic unavailable\n");
   }
-
-#ifdef CONFIG_ATTO_TEST_PANIC
-  panic("panic self-test");
-#endif
-
-#ifdef CONFIG_ATTO_TEST_EXCEPTION
-  {
-    volatile uint64_t *null_pointer = (volatile uint64_t *)0;
-
-    *null_pointer = 0;
-  }
-#endif
 
   printk("atto: halting\n");
   cpu_halt_forever();

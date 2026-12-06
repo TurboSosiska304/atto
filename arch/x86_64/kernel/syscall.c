@@ -7,6 +7,7 @@
 #include <atto/cpu.h>
 #include <atto/errno.h>
 #include <atto/gdt.h>
+#include <atto/paging.h>
 #include <atto/sched.h>
 #include <atto/syscall.h>
 #include <atto/user.h>
@@ -22,7 +23,7 @@
 
 #define EFER_SYSCALL_ENABLE (1ULL << 0)
 #define SYSCALL_MASK (0x200ULL | 0x400ULL)
-#define USER_WRITE_LIMIT 4096
+#define USER_IO_LIMIT 4096
 
 struct syscall_frame {
   uint64_t number;
@@ -80,7 +81,7 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
     return -EINVAL;
   if (buffer == NULL || (uintptr_t)buffer >= (1ULL << 47))
     return -EFAULT;
-  if (count > USER_WRITE_LIMIT)
+  if (count > USER_IO_LIMIT)
     return -EINVAL;
 
   for (index = 0; index < count; index++) {
@@ -93,6 +94,73 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
   }
 
   return (int64_t)count;
+}
+
+static bool copy_user_string(char *destination, const char *source,
+                             size_t maximum) {
+  size_t index = 0;
+
+  if (source == NULL || (uintptr_t)source >= (1ULL << 47) || maximum == 0)
+    return false;
+
+  cpu_stac();
+  while (index + 1 < maximum) {
+    char value = source[index];
+
+    destination[index] = value;
+    index++;
+    if (value == '\0')
+      break;
+  }
+  cpu_clac();
+
+  return index > 0 && destination[index - 1] == '\0';
+}
+
+static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
+  char value;
+
+  if (fd != 0)
+    return -EINVAL;
+  if (buffer == NULL || (uintptr_t)buffer >= (1ULL << 47))
+    return -EFAULT;
+  if (count == 0)
+    return 0;
+  if (count > USER_IO_LIMIT)
+    count = USER_IO_LIMIT;
+
+  cpu_enable_interrupts();
+  while (!console_try_read(&value))
+    __asm__ volatile("pause");
+  cpu_disable_interrupts();
+
+  cpu_stac();
+  *(char *)buffer = value;
+  cpu_clac();
+
+  return 1;
+}
+
+static bool syscall_execve(struct syscall_frame *frame) {
+  char path[128];
+  uint64_t cr3;
+  uint64_t entry;
+  uint64_t stack;
+
+  if (!copy_user_string(path, (const char *)frame->arg1, sizeof(path)))
+    return false;
+
+  if (!user_load_program(path, &cr3, &entry, &stack))
+    return false;
+
+  task_set_current_cr3(cr3);
+  paging_switch(cr3);
+
+  frame->user_rip = entry;
+  frame->user_rsp = stack;
+  frame->user_rflags = 0x202;
+  frame->number = 0;
+  return true;
 }
 
 ATTO_NORETURN static void syscall_exit(uint64_t status) {
@@ -109,6 +177,14 @@ void syscall_dispatch(struct syscall_frame *frame) {
     break;
   case 2:
     syscall_exit(frame->arg1);
+  case 3:
+    frame->number =
+        (uint64_t)syscall_read(frame->arg1, (void *)frame->arg2, frame->arg3);
+    break;
+  case 4:
+    if (!syscall_execve(frame))
+      frame->number = (uint64_t)(-ENOENT);
+    break;
   default:
     frame->number = (uint64_t)(-ENOSYS);
     break;

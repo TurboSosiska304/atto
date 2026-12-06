@@ -123,26 +123,74 @@ target_link_options(atto.elf PRIVATE
   -Wl,-Map,${CMAKE_BINARY_DIR}/atto.map
 )
 
-find_program(ATTO_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
+set(ATTO_INIT_ELF "${CMAKE_BINARY_DIR}/init.elf")
+set(ATTO_SH_ELF "${CMAKE_BINARY_DIR}/sh.elf")
 
-set(ATTO_INIT_BIN "${CMAKE_BINARY_DIR}/init.bin")
+set(ATTO_USER_CFLAGS
+  --target=x86_64-unknown-none-elf
+  -ffreestanding
+  -fno-builtin
+  -fno-stack-protector
+  -fno-pie
+  -fno-pic
+  -fno-asynchronous-unwind-tables
+  -fno-unwind-tables
+  -mno-red-zone
+  -mno-sse
+  -mno-sse2
+  -mno-mmx
+  -mno-80387
+  -Wall
+  -Wextra
+  -Werror
+  -O2
+  -g
+)
+
+set(ATTO_USER_LDFLAGS
+  -nostdlib
+  -static
+  -fuse-ld=lld
+  -Wl,-T,${CMAKE_SOURCE_DIR}/user/user.ld
+  -Wl,-e,_start
+  -Wl,--build-id=none
+)
+
+file(GLOB ATTO_USER_LIBC_SOURCES CONFIGURE_DEPENDS
+     "${CMAKE_SOURCE_DIR}/user/libc/*.c")
+
+set(ATTO_USER_COMMON
+  "${CMAKE_SOURCE_DIR}/user/libc/crt0.S"
+  ${ATTO_USER_LIBC_SOURCES}
+)
 
 add_custom_command(
-  OUTPUT "${ATTO_INIT_BIN}"
+  OUTPUT "${ATTO_INIT_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
-          --target=x86_64-unknown-none-elf
-          -nostdlib
-          -static
-          -Wl,-T,${CMAKE_SOURCE_DIR}/user/user.ld
-          -Wl,--build-id=none
-          -o "${CMAKE_BINARY_DIR}/init.elf"
-          "${CMAKE_SOURCE_DIR}/user/init.S"
-  COMMAND "${ATTO_OBJCOPY}" -O binary
-          "${CMAKE_BINARY_DIR}/init.elf"
-          "${ATTO_INIT_BIN}"
-  DEPENDS "${CMAKE_SOURCE_DIR}/user/init.S"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_INIT_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/init.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/init.c"
+          ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user init"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_SH_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SH_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/sh.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/sh.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user shell"
   VERBATIM
 )
 
@@ -159,13 +207,19 @@ add_custom_command(
           "${CMAKE_SOURCE_DIR}/initramfs"
           "${ATTO_INITRAMFS_ROOT}"
   COMMAND "${CMAKE_COMMAND}" -E copy
-          "${ATTO_INIT_BIN}"
+          "${ATTO_INIT_ELF}"
           "${ATTO_INITRAMFS_ROOT}/init"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory
+          "${ATTO_INITRAMFS_ROOT}/bin"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SH_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/sh"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
           "${ATTO_INITRAMFS}"
   DEPENDS ${ATTO_INITRAMFS_FILES}
-          "${ATTO_INIT_BIN}"
+          "${ATTO_INIT_ELF}"
+          "${ATTO_SH_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -203,6 +257,12 @@ add_custom_target(smoke
 
 add_custom_target(kaslr-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/kaslr-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(shell-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/shell-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

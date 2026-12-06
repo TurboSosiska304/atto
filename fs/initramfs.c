@@ -4,6 +4,7 @@
 
 #include <atto/boot.h>
 #include <atto/initramfs.h>
+#include <atto/phys.h>
 #include <atto/string.h>
 #include <atto/vfs.h>
 
@@ -13,6 +14,7 @@
 
 #define CPIO_HEADER_SIZE 110
 #define CPIO_PATH_SIZE 128
+#define INITRAMFS_MAX_FILE_SIZE (1ULL << 20)
 
 struct cpio_header {
   char magic[6];
@@ -146,9 +148,27 @@ static bool unpack_module(const struct boot_module *module, bool *found) {
 
         if (node == NULL)
           node = vfs_lookup(path);
-        if (node == NULL || filesize > 0x7fffffff ||
-            vfs_write(node, data, (size_t)filesize, 0) != (int)filesize)
+        if (node == NULL || filesize > INITRAMFS_MAX_FILE_SIZE)
           return false;
+
+        if (filesize != 0) {
+          uint64_t pages =
+              (filesize + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
+          uint64_t phys = phys_alloc_pages(pages);
+          uint8_t *destination;
+
+          if (phys == 0)
+            return false;
+
+          destination = phys_to_virt(phys);
+          memset(destination, 0, pages * ATTO_PAGE_SIZE);
+          memcpy(destination, data, (size_t)filesize);
+
+          if (!vfs_set_readonly_data(node, destination, (size_t)filesize))
+            return false;
+        } else if (!vfs_set_readonly_data(node, NULL, 0)) {
+          return false;
+        }
       }
     }
 

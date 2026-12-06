@@ -122,7 +122,7 @@ Early development: the kernel boots on x86_64 via Limine, reaches the serial
 console, manages memory, runs a preemptive scheduler, serves a VFS and cpio
 initramfs, and starts a first user-mode init in its own address space through
 `syscall`/`sysret`, with SMEP/SMAP, W^X, and KASLR where the CPU and
-bootloader support them.
+bootloader support them. A user-space init execs a minimal `/bin/sh`.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
@@ -177,6 +177,15 @@ Check that the kernel base changes across boots:
 ```sh
 ./tools/kaslr-check.sh build/x86_64-debug/atto.iso
 ```
+
+Drive the user-space shell non-interactively:
+
+```sh
+./tools/shell-check.sh build/x86_64-debug/atto.iso
+```
+
+For an interactive shell, use the run target or `tools/run-qemu.sh` directly
+and type at the `atto# ` prompt.
 
 Panic and exception self-tests are separate builds:
 

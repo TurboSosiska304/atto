@@ -15,4 +15,5 @@
 #define EISDIR 21
 #define EINVAL 22
 #define ENOSPC 28
+#define EROFS 30
 #define ENOSYS 38

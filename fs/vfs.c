@@ -23,6 +23,7 @@ struct vfs_node {
   struct vfs_node *parent;
   struct vfs_node *children;
   struct vfs_node *next;
+  bool read_only;
 };
 
 static struct vfs_node *root;
@@ -156,6 +157,31 @@ int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset) {
   return (int)size;
 }
 
+bool vfs_set_readonly_data(struct vfs_node *node, const void *data,
+                           size_t size) {
+  if (node == NULL || node->type != VFS_FILE)
+    return false;
+
+  node->data = (void *)data;
+  node->size = size;
+  node->read_only = true;
+  return true;
+}
+
+const void *vfs_data(const struct vfs_node *node) {
+  if (node == NULL)
+    return NULL;
+
+  return node->data;
+}
+
+size_t vfs_size(const struct vfs_node *node) {
+  if (node == NULL)
+    return 0;
+
+  return node->size;
+}
+
 int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
               size_t offset) {
   size_t new_size;
@@ -164,6 +190,8 @@ int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
     return -EINVAL;
   if (node->type != VFS_FILE)
     return -EISDIR;
+  if (node->read_only)
+    return -EROFS;
   if (size == 0)
     return 0;
   if (size > VFS_MAX_FILE_SIZE || offset > VFS_MAX_FILE_SIZE ||

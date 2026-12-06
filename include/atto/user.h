@@ -7,6 +7,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+bool user_load_program(const char *path, uint64_t *cr3, uint64_t *entry,
+                       uint64_t *stack);
 bool user_load_init(uint64_t *cr3, uint64_t *entry, uint64_t *stack);
 bool user_init_exited(void);
 void user_note_init_exit(void);

@@ -14,6 +14,7 @@ struct task *task_create(const char *name, void (*entry)(void *), void *arg,
 struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
                               uint64_t stack, unsigned int quantum);
 void sched_enqueue(struct task *task);
+void task_set_current_cr3(uint64_t cr3);
 void sched_tick(void);
 void schedule(void);
 ATTO_NORETURN void task_exit(void);

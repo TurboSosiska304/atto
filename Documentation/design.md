@@ -11,8 +11,10 @@ round-robin scheduler with kernel threads, a small VFS, a cpio initramfs, and a
 first user-mode init are implemented. The init runs in its own PML4 and uses
 `syscall`/`sysret` for write and exit. User code is read-only and executable,
 user stacks and MMIO are NX, SMEP/SMAP are enabled when CPUID reports them, and
-the kernel is a relocatable PIE with KASLR. Next are a small libc, init, and a
-user-space shell.
+the kernel is a relocatable PIE with KASLR. A user-space libc, init, and a
+minimal `/bin/sh` now run on top of an ELF loader and `execve`. Next are a real
+process model (`fork`, `wait`, multiple processes), more POSIX syscalls, and
+device drivers.
 
 ## Platform
 
@@ -38,6 +40,10 @@ user-space shell.
 - The user/kernel ABI is kept clean so a Linux-compatible syscall shim can be
   added later for musl.
 - Own libc and init first; musl is a later compatibility target.
+- User programs are static `ET_EXEC` ELF64 binaries linked at `0x400000`, with
+  a stack at `0x800000`. The kernel loads their `PT_LOAD` segments and starts
+  them in a fresh address space.
+- The shell is a user-space `/bin/sh`; there is no kernel shell.
 - Uniprocessor first. SMP is a separate milestone using LAPIC/IOAPIC and AP
   bring-up.
 - Built-in kernel only. Loadable modules are not implemented, but subsystem
@@ -97,6 +103,8 @@ exists.
 ## Filesystems
 
 - VFS first, with an initramfs/tmpfs as the root filesystem.
+- Initramfs files are page-backed and read-only; the VFS exposes raw data for
+  the user ELF loader.
 - Block layer and ext2 later.
 - The VFS interface should not assume a block device.
 

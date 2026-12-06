@@ -138,6 +138,11 @@ void sched_enqueue(struct task *task) {
   policy->enqueue(task);
 }
 
+void task_set_current_cr3(uint64_t cr3) {
+  if (current_task != NULL)
+    current_task->cr3 = cr3;
+}
+
 void schedule(void) {
   uint64_t flags = cpu_save_flags();
   struct task *previous = current_task;
