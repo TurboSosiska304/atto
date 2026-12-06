@@ -1,0 +1,133 @@
+# atto design
+
+This document records the architectural decisions made before the first code
+landed. It is a working agreement, not a specification frozen forever.
+
+## Status
+
+The first boot milestone is implemented: Limine entry, serial console, IDT,
+panic path, and CPU exception reporting. The next milestone is GDT/TSS, the
+LAPIC timer, and keyboard input.
+
+## Platform
+
+- **First target:** x86_64.
+- **Bootloader:** Limine, pinned and verified by checksum.
+- **Fallback:** a small UEFI loader, after the first kernel milestones.
+- **Primary test environment:** QEMU `q35`.
+- **Other architectures:** x86_64 only for now. Portability boundaries are kept
+  clean so aarch64 or riscv64 can be added later.
+
+## Kernel model
+
+- Monolithic, Linux-like kernel: core subsystems share one privileged address
+  space and call each other through internal interfaces.
+- Higher-half kernel with the Limine Higher Half Direct Map (HHDM).
+- 4-level paging initially.
+- POSIX subset with atto's own syscall numbers and structures. Linux binary
+  compatibility is not a goal for the first milestones.
+- The user/kernel ABI is kept clean so a Linux-compatible syscall shim can be
+  added later for musl.
+- Own libc and init first; musl is a later compatibility target.
+- Uniprocessor first. SMP is a separate milestone using LAPIC/IOAPIC and AP
+  bring-up.
+- Built-in kernel only. Loadable modules are not implemented, but subsystem
+  boundaries should not prevent adding them later.
+
+## Memory
+
+- Limine HHDM for physical memory access.
+- Early bump allocator, then a buddy page allocator, then a slab allocator for
+  kernel objects.
+- Virtual memory: higher-half kernel, user space in the lower half, W^X once
+  paging is under kernel control.
+- Stack canaries and W^X as soon as paging is active.
+- SMEP/SMAP when entering user mode.
+- KASLR once the kernel is relocatable.
+
+## Scheduling
+
+- Preemptive round-robin with priorities for the first implementation.
+- The policy is isolated behind a scheduler-class interface: enqueue, dequeue,
+  pick-next, and tick. MLFQ or EEVDF can replace the policy later without
+  touching context switching, wait queues, or SMP code.
+- Kernel threads and user processes share the same task structure.
+- Idle task per CPU when SMP arrives.
+
+## Syscalls
+
+- `syscall`/`sysret` entry on x86_64.
+- Negative `errno` return convention.
+- Own syscall table; no Linux syscall numbers in the core ABI.
+- Pointer validation and user-copy helpers are mandatory before user mode.
+
+## Interrupts and time
+
+- APIC/LAPIC from the start; BSP only until SMP.
+- IOAPIC for external interrupts.
+- LAPIC timer for scheduling ticks.
+- IDT with dedicated exception stubs and a double-fault path.
+- Interrupt handlers are short; deferred work runs in task context.
+
+## Drivers
+
+Order of work:
+
+1. serial console;
+2. LAPIC timer;
+3. PS/2 keyboard;
+4. framebuffer text console;
+5. PCI and virtio devices.
+
+The serial console is the primary debug output even after the framebuffer
+exists.
+
+## Filesystems
+
+- VFS first, with an initramfs/tmpfs as the root filesystem.
+- Block layer and ext2 later.
+- The VFS interface should not assume a block device.
+
+## Networking
+
+Deferred until the VFS and userland exist. The socket interface will be
+designed with the VFS, but no network stack is part of the early milestones.
+Loopback and UDP are the first optional steps; a full TCP/IP stack comes later.
+
+## Security
+
+- W^X and stack canaries with paging.
+- SMEP/SMAP when user mode starts.
+- KASLR when the kernel becomes relocatable.
+- No ambient authority: credentials and capability checks are part of the
+  syscall boundary design.
+- Kernel and user pointers are never trusted across the boundary.
+
+## Rust
+
+- Rust is limited to leaf modules behind a C ABI: drivers, filesystems, crypto,
+  and similar isolated components.
+- Stable Rust, `no_std`, no third-party crates initially.
+- The kernel stays at least 80% C outside assembly and build files.
+- Rust modules must not own core scheduling, memory-management, or syscall
+  policy.
+
+## Build and test
+
+- CMake with clang and ld.lld; Ninja is the default generator.
+- Pinned Limine download with SHA256 verification.
+- A bootable ISO target and a QEMU run target.
+- QEMU smoke tests check a serial boot marker and a clean halt.
+- Host unit tests for architecture-independent code once such code exists.
+- Formatting is checked with the repository `.clang-format`.
+
+## Milestones
+
+1. Boot through Limine, initialize serial, load an IDT, and panic cleanly.
+2. GDT/TSS, exception coverage, LAPIC timer, and keyboard input.
+3. Physical memory, paging, HHDM, buddy and slab allocators.
+4. Kernel threads and the round-robin scheduler.
+5. VFS, initramfs, syscalls, and the first user-mode process.
+6. Own libc, init, shell, and the Linux syscall shim for musl.
+7. SMP, PCI, virtio, block layer, ext2.
+8. Networking, starting with loopback and UDP.

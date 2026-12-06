@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.20)
+project(atto LANGUAGES C ASM)
+
+if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  message(FATAL_ERROR "atto currently supports x86_64 only")
+endif()
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+option(ATTO_TEST_PANIC "Trigger a panic during boot" OFF)
+option(ATTO_TEST_EXCEPTION "Trigger a page fault during boot" OFF)
+
+set(ATTO_LIMINE_DIR "${CMAKE_SOURCE_DIR}/external/limine" CACHE PATH
+    "Directory containing the pinned Limine release")
+
+if(NOT EXISTS "${ATTO_LIMINE_DIR}/limine-bios.sys")
+  message(STATUS "Fetching pinned Limine release")
+  execute_process(
+    COMMAND "${CMAKE_SOURCE_DIR}/tools/fetch-limine.sh" "${ATTO_LIMINE_DIR}"
+    RESULT_VARIABLE atto_fetch_result
+  )
+  if(NOT atto_fetch_result EQUAL 0)
+    message(FATAL_ERROR
+      "Could not fetch Limine. Run tools/fetch-limine.sh manually or set "
+      "ATTO_LIMINE_DIR to an existing Limine binary directory.")
+  endif()
+endif()
+
+add_executable(atto.elf
+  arch/x86_64/boot/entry.S
+  arch/x86_64/boot/limine.c
+  arch/x86_64/kernel/cpu.c
+  arch/x86_64/kernel/exception.c
+  arch/x86_64/kernel/exception_stubs.S
+  arch/x86_64/kernel/idt.c
+  arch/x86_64/kernel/serial.c
+  init/main.c
+  kernel/panic.c
+  kernel/printk.c
+  lib/string.c
+)
+
+target_include_directories(atto.elf PRIVATE
+  "${CMAKE_SOURCE_DIR}/include"
+  "${CMAKE_SOURCE_DIR}/third_party/limine"
+)
+
+target_compile_options(atto.elf PRIVATE
+  -ffreestanding
+  -fno-builtin
+  -fno-stack-protector
+  -fno-pic
+  -fno-pie
+  -fno-omit-frame-pointer
+  -fno-asynchronous-unwind-tables
+  -fno-unwind-tables
+  -mno-red-zone
+  -mcmodel=kernel
+  -mno-sse
+  -mno-sse2
+  -mno-mmx
+  -mno-80387
+  -mno-avx
+  -mno-avx2
+  -Wall
+  -Wextra
+  -Werror
+  -O2
+  -g
+)
+
+if(ATTO_TEST_PANIC)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_PANIC=1)
+endif()
+
+if(ATTO_TEST_EXCEPTION)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_EXCEPTION=1)
+endif()
+
+target_link_options(atto.elf PRIVATE
+  -nostdlib
+  -static
+  -fuse-ld=lld
+  -Wl,-T,${CMAKE_SOURCE_DIR}/arch/x86_64/linker.ld
+  -Wl,--build-id=none
+  -Wl,--no-dynamic-linker
+  -Wl,-z,max-page-size=0x1000
+  -Wl,-Map,${CMAKE_BINARY_DIR}/atto.map
+)
+
+set(ATTO_ISO "${CMAKE_BINARY_DIR}/atto.iso")
+
+add_custom_command(
+  OUTPUT "${ATTO_ISO}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/mkiso.sh"
+          "${CMAKE_BINARY_DIR}"
+          "${CMAKE_SOURCE_DIR}"
+          "${ATTO_LIMINE_DIR}"
+          "${ATTO_ISO}"
+  DEPENDS atto.elf "${ATTO_LIMINE_DIR}/limine-bios.sys"
+  COMMENT "Building bootable ISO"
+  VERBATIM
+)
+
+add_custom_target(iso ALL DEPENDS "${ATTO_ISO}")
+
+add_custom_target(run
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/run-qemu.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(smoke
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/smoke.sh" "${ATTO_ISO}" boot
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)

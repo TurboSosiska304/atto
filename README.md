@@ -99,6 +99,8 @@ mm/             memory management
 net/            network stack
 security/       credentials and access control
 tools/          host-side tooling
+cmake/          CMake toolchain files
+third_party/    vendored headers and their licenses
 Documentation/  design notes and subsystem documentation
 ```
 
@@ -114,10 +116,11 @@ is architecture-independent and must not include architecture-private headers.
 
 ## Status
 
-Early development: the kernel does not build or boot yet. The checklist below
-will be filled in as code appears.
+Early development: the kernel boots on x86_64 via Limine, reaches the serial
+console, loads an IDT, and can panic cleanly.
 
-- [ ] Boot on a supported platform
+- [x] Boot on x86_64 via Limine
+- [x] Serial console, panic path, and CPU exception handlers
 - [ ] Physical and virtual memory management
 - [ ] Scheduler and tasks
 - [ ] VFS and a first filesystem
@@ -128,7 +131,47 @@ will be filled in as code appears.
 
 ## Building
 
-Build instructions will appear together with the first code and build system.
+Requirements: `clang`, `ld.lld`, CMake 3.20 or newer, Ninja, QEMU,
+`xorriso`, `curl`, `tar`, `make`, and `sha256sum`.
+
+The first configure downloads the pinned Limine release into
+`external/limine` and verifies its SHA256 checksum.
+
+```sh
+cmake --preset x86_64-debug
+cmake --build --preset x86_64-debug
+```
+
+Boot the resulting ISO:
+
+```sh
+./tools/run-qemu.sh build/x86_64-debug/atto.iso
+```
+
+Or use the CMake target:
+
+```sh
+cmake --build --preset x86_64-debug --target run
+```
+
+Run the boot smoke test:
+
+```sh
+./tools/smoke.sh build/x86_64-debug/atto.iso boot
+```
+
+Panic and exception self-tests are separate builds:
+
+```sh
+cmake -S . -B build/x86_64-test-panic -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/x86_64-toolchain.cmake \
+  -DATTO_TEST_PANIC=ON
+cmake --build build/x86_64-test-panic
+./tools/smoke.sh build/x86_64-test-panic/atto.iso panic
+```
+
+Use `-DATTO_TEST_EXCEPTION=ON` and the `exception` smoke mode to test the
+page-fault path.
 
 ## Contributing
 
