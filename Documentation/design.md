@@ -9,8 +9,9 @@ The first boot milestone, GDT/TSS, kernel page-table mapping, the LAPIC
 timer, a buddy physical page allocator, a slab allocator, a preemptive
 round-robin scheduler with kernel threads, a small VFS, a cpio initramfs, and a
 first user-mode init are implemented. The init runs in its own PML4 and uses
-`syscall`/`sysret` for write and exit. Next are W^X for all user mappings,
-SMEP/SMAP, a small libc, and a shell.
+`syscall`/`sysret` for write and exit. User code is read-only and executable,
+user stacks and MMIO are NX, and SMEP/SMAP are enabled when CPUID reports them.
+Next are KASLR, a small libc, init, and a shell.
 
 ## Platform
 

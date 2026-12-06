@@ -60,7 +60,10 @@ void kernel_main(const struct boot_info *info) {
   printk("atto: idt loaded\n");
 
   syscall_init();
-  printk("atto: syscalls enabled\n");
+
+  cpu_enable_hardening();
+  printk("atto: syscalls enabled, smep=%u smap=%u\n",
+         (unsigned int)cpu_smep_enabled(), (unsigned int)cpu_smap_enabled());
 
   printk("atto: usable memory=%u MiB\n",
          (unsigned int)(phys_total_usable(info) >> 20));

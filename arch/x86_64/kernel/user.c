@@ -58,9 +58,8 @@ bool user_load_init(uint64_t *cr3, uint64_t *entry, uint64_t *stack) {
     memcpy(page, image + copied, chunk);
     copied += chunk;
 
-    if (!paging_map_page_in(address_space,
-                            USER_BASE + index * ATTO_PAGE_SIZE, phys,
-                            PAGING_USER))
+    if (!paging_map_page_in(address_space, USER_BASE + index * ATTO_PAGE_SIZE,
+                            phys, PAGING_USER))
       return false;
   }
 
@@ -72,7 +71,8 @@ bool user_load_init(uint64_t *cr3, uint64_t *entry, uint64_t *stack) {
 
     memset(phys_to_virt(stack_phys), 0, ATTO_PAGE_SIZE);
     if (!paging_map_page_in(address_space, USER_STACK_TOP - ATTO_PAGE_SIZE,
-                            stack_phys, PAGING_USER | PAGING_WRITABLE))
+                            stack_phys,
+                            PAGING_USER | PAGING_WRITABLE | PAGING_NO_EXECUTE))
       return false;
   }
 

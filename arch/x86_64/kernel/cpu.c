@@ -6,6 +6,8 @@
 #include <atto/gdt.h>
 #include <atto/syscall.h>
 
+#include <stdbool.h>
+
 void cpu_disable_interrupts(void) {
   __asm__ volatile("cli" : : : "memory");
 }
@@ -35,6 +37,62 @@ void cpu_restore_flags(uint64_t flags) {
 void cpu_set_kernel_stack(uint64_t stack_top) {
   tss_set_kernel_stack(stack_top);
   syscall_set_kernel_stack(stack_top);
+}
+
+static bool smep_enabled;
+static bool smap_enabled;
+
+static void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx,
+                  uint32_t *ecx, uint32_t *edx) {
+  __asm__ volatile("cpuid"
+                   : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
+                   : "a"(leaf), "c"(subleaf));
+}
+
+void cpu_enable_hardening(void) {
+  uint32_t eax;
+  uint32_t ebx;
+  uint32_t ecx;
+  uint32_t edx;
+  uint64_t cr4;
+
+  cpuid(0, 0, &eax, &ebx, &ecx, &edx);
+  if (eax < 7)
+    return;
+
+  cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+
+  __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+
+  if ((ebx & (1U << 7)) != 0) {
+    cr4 |= 1ULL << 20;
+    smep_enabled = true;
+  }
+
+  if ((ebx & (1U << 20)) != 0) {
+    cr4 |= 1ULL << 21;
+    smap_enabled = true;
+  }
+
+  __asm__ volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
+}
+
+bool cpu_smep_enabled(void) {
+  return smep_enabled;
+}
+
+bool cpu_smap_enabled(void) {
+  return smap_enabled;
+}
+
+void cpu_stac(void) {
+  if (smap_enabled)
+    __asm__ volatile("stac" : : : "memory");
+}
+
+void cpu_clac(void) {
+  if (smap_enabled)
+    __asm__ volatile("clac" : : : "memory");
 }
 
 ATTO_NORETURN void cpu_halt_forever(void) {

@@ -26,6 +26,7 @@ fi
 exec timeout "$timeout_seconds" qemu-system-x86_64 \
   -M q35 \
   -accel tcg \
+  -cpu max \
   -m 2G \
   -cdrom "$iso" \
   -boot d \

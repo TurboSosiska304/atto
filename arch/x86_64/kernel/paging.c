@@ -3,8 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/paging.h>
-#include <atto/printk.h>
 #include <atto/phys.h>
+#include <atto/printk.h>
 #include <atto/string.h>
 
 #include <stdbool.h>
@@ -129,9 +129,9 @@ bool paging_map_page_in(uint64_t cr3, uint64_t virt, uint64_t phys,
 
 #ifdef CONFIG_ATTO_DEBUG_PAGING
   if (virt == 0x0000004000000000ULL) {
-    printk("atto: pml4e=%p pdpte=%p pde=%p pte=%p\n",
-           (void *)pml4[pml4_index], (void *)pdpt[pdpt_index],
-           (void *)pd[pd_index], (void *)pt[pt_index]);
+    printk("atto: pml4e=%p pdpte=%p pde=%p pte=%p\n", (void *)pml4[pml4_index],
+           (void *)pdpt[pdpt_index], (void *)pd[pd_index],
+           (void *)pt[pt_index]);
   }
 #endif
 

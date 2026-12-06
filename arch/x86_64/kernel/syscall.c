@@ -4,6 +4,7 @@
 
 #include <atto/compiler.h>
 #include <atto/console.h>
+#include <atto/cpu.h>
 #include <atto/errno.h>
 #include <atto/gdt.h>
 #include <atto/sched.h>
@@ -82,8 +83,14 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
   if (count > USER_WRITE_LIMIT)
     return -EINVAL;
 
-  for (index = 0; index < count; index++)
-    console_putc(text[index]);
+  for (index = 0; index < count; index++) {
+    char value;
+
+    cpu_stac();
+    value = text[index];
+    cpu_clac();
+    console_putc(value);
+  }
 
   return (int64_t)count;
 }

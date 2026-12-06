@@ -71,7 +71,8 @@ bool lapic_init(void) {
     return false;
 
   if (!paging_map_page(LAPIC_VIRTUAL_BASE, apic_base,
-                       PAGING_WRITABLE | PAGING_CACHE_DISABLE))
+                       PAGING_WRITABLE | PAGING_CACHE_DISABLE |
+                           PAGING_NO_EXECUTE))
     return false;
 
   lapic_regs = (volatile uint32_t *)LAPIC_VIRTUAL_BASE;

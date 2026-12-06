@@ -42,6 +42,8 @@ default_entry: 1
     protocol: limine
     path: boot():/boot/atto.elf
     module_path: boot():/boot/initramfs.cpio
+    min_paging_mode: 4level
+    max_paging_mode: 4level
 EOF
 
 rm -f "$output"
