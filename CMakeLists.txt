@@ -57,6 +57,7 @@ add_executable(atto.elf
   block/block.c
   block/partition.c
   drivers/ata/ahci.c
+  drivers/input/ps2.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/xhci.c
@@ -492,6 +493,12 @@ add_custom_target(partition-check
 
 add_custom_target(usb-hid-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-hid-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(ps2-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ps2-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
