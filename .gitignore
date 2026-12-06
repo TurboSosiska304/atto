@@ -1,0 +1,19 @@
+# Build output
+/build/
+/out/
+*.o
+*.a
+*.so
+*.d
+*.bin
+*.elf
+*.iso
+*.img
+compile_commands.json
+
+# Editor and OS noise
+*.swp
+*~
+.DS_Store
+.idea/
+.vscode/
