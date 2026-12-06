@@ -61,6 +61,23 @@ void kernel_main(const struct boot_info *info) {
       panic("HHDM probe failed for page=%p", (void *)page);
 
     printk("atto: first page=%p\n", (void *)page);
+
+    phys_free_page(page);
+    if (phys_alloc_page() != page)
+      panic("buddy allocator did not reuse the freed page");
+
+    {
+      uint64_t block = phys_alloc_order(2);
+
+      if (block == 0)
+        panic("buddy order allocation failed");
+
+      phys_free_order(block, 2);
+      if (phys_alloc_order(2) != block)
+        panic("buddy allocator did not coalesce");
+
+      phys_free_order(block, 2);
+    }
   }
 
   if (lapic_init()) {

@@ -5,10 +5,11 @@ landed. It is a working agreement, not a specification frozen forever.
 
 ## Status
 
-The first boot milestone, the early physical memory allocator, GDT/TSS, kernel
-page-table mapping, and the LAPIC timer are implemented. The boot path waits
-for ten timer ticks before halting. Next are a real virtual address space with
-W^X, buddy and slab allocators, and then the scheduler.
+The first boot milestone, GDT/TSS, kernel page-table mapping, the LAPIC
+timer, and a buddy physical page allocator are implemented. The boot path runs
+a small allocator self-test and waits for ten timer ticks before halting. Next
+are a real virtual address space with W^X, the slab allocator, and then the
+scheduler.
 
 ## Platform
 

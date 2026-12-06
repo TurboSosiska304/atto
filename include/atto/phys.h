@@ -11,11 +11,19 @@
 
 #define ATTO_PAGE_SHIFT 12
 #define ATTO_PAGE_SIZE (1UL << ATTO_PAGE_SHIFT)
+#define ATTO_MAX_ORDER 11
 
 bool phys_alloc_init(const struct boot_info *info);
+
+uint64_t phys_alloc_order(unsigned int order);
+void phys_free_order(uint64_t page, unsigned int order);
+
 uint64_t phys_alloc_page(void);
-uint64_t phys_alloc_pages(uint64_t count);
 void phys_free_page(uint64_t page);
+
+uint64_t phys_alloc_pages(uint64_t count);
+void phys_free_pages(uint64_t page, uint64_t count);
+
 uint64_t phys_total_usable(const struct boot_info *info);
 
 void *phys_to_virt(uint64_t address);

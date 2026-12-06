@@ -4,6 +4,7 @@
 
 #include <atto/boot.h>
 #include <atto/phys.h>
+#include <atto/printk.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -11,9 +12,14 @@
 
 #define PHYS_LOW_MEMORY_LIMIT 0x100000ULL
 
+struct free_block {
+  struct free_block *next;
+};
+
+static struct free_block *free_lists[ATTO_MAX_ORDER];
 static uint64_t hhdm_offset;
-static uint64_t bump_next;
-static uint64_t bump_end;
+static uint64_t region_start;
+static uint64_t region_end;
 static bool is_initialized;
 
 static uint64_t align_up(uint64_t value, uint64_t alignment) {
@@ -22,6 +28,56 @@ static uint64_t align_up(uint64_t value, uint64_t alignment) {
 
 static uint64_t align_down(uint64_t value, uint64_t alignment) {
   return value & ~(alignment - 1);
+}
+
+static uint64_t order_size(unsigned int order) {
+  return ATTO_PAGE_SIZE << order;
+}
+
+static void push_block(struct free_block *block, unsigned int order) {
+  block->next = free_lists[order];
+  free_lists[order] = block;
+}
+
+static struct free_block *pop_block(unsigned int order) {
+  struct free_block *block = free_lists[order];
+
+  if (block != NULL)
+    free_lists[order] = block->next;
+
+  return block;
+}
+
+static bool remove_block(struct free_block *target, unsigned int order) {
+  struct free_block **link = &free_lists[order];
+
+  while (*link != NULL) {
+    if (*link == target) {
+      *link = target->next;
+      return true;
+    }
+    link = &(*link)->next;
+  }
+
+  return false;
+}
+
+static unsigned int order_for_count(uint64_t count) {
+  unsigned int order = 0;
+  uint64_t pages = 1;
+
+  if (count == 0)
+    return ATTO_MAX_ORDER;
+
+  while (pages < count) {
+    if (order + 1 >= ATTO_MAX_ORDER)
+      return ATTO_MAX_ORDER;
+
+    pages <<= 1;
+    order++;
+  }
+
+  return order;
 }
 
 uint64_t phys_total_usable(const struct boot_info *info) {
@@ -55,6 +111,12 @@ bool phys_alloc_init(const struct boot_info *info) {
     return false;
 
   hhdm_offset = info->hhdm_offset;
+  region_start = 0;
+  region_end = 0;
+  is_initialized = false;
+
+  for (index = 0; index < ATTO_MAX_ORDER; index++)
+    free_lists[index] = NULL;
 
   for (index = 0; index < info->memmap_entries; index++) {
     const struct boot_memory_entry *entry = &info->memmap[index];
@@ -87,37 +149,127 @@ bool phys_alloc_init(const struct boot_info *info) {
   if (best_size < ATTO_PAGE_SIZE)
     return false;
 
-  bump_next = best_base;
-  bump_end = best_base + best_size;
+  region_start = best_base;
+  region_end = best_base + best_size;
+
+  {
+    uint64_t base = region_start;
+
+    while (base < region_end) {
+      unsigned int order = ATTO_MAX_ORDER - 1;
+      uint64_t size;
+
+      while (order > 0) {
+        size = order_size(order);
+        if ((base & (size - 1)) == 0 && size <= region_end - base)
+          break;
+        order--;
+      }
+
+      size = order_size(order);
+      push_block(phys_to_virt(base), order);
+      base += size;
+    }
+  }
+
   is_initialized = true;
+
+#ifdef CONFIG_ATTO_DEBUG_MM
+  printk("atto: buddy region=%p..%p\n", (void *)region_start,
+         (void *)region_end);
+  for (index = 0; index < ATTO_MAX_ORDER; index++) {
+    if (free_lists[index] != NULL)
+      printk("atto: free[%u] first=%p\n", (unsigned int)index,
+             (void *)virt_to_phys(free_lists[index]));
+  }
+#endif
+
   return true;
 }
 
-uint64_t phys_alloc_pages(uint64_t count) {
-  uint64_t bytes;
+uint64_t phys_alloc_order(unsigned int order) {
+  struct free_block *block;
   uint64_t page;
+  unsigned int current;
 
-  if (!is_initialized || count == 0)
+  if (!is_initialized || order >= ATTO_MAX_ORDER)
     return 0;
 
-  if (count > UINT64_MAX / ATTO_PAGE_SIZE)
+  for (current = order; current < ATTO_MAX_ORDER; current++) {
+    block = pop_block(current);
+    if (block != NULL)
+      break;
+  }
+
+  if (block == NULL)
     return 0;
 
-  bytes = count * ATTO_PAGE_SIZE;
-  if (bump_next > bump_end || bytes > bump_end - bump_next)
-    return 0;
+  while (current > order) {
+    current--;
+    push_block((struct free_block *)((uintptr_t)block + order_size(current)),
+               current);
+  }
 
-  page = bump_next;
-  bump_next += bytes;
+  page = virt_to_phys(block);
   return page;
 }
 
+void phys_free_order(uint64_t page, unsigned int order) {
+  struct free_block *block;
+  uint64_t block_size;
+
+  if (!is_initialized || order >= ATTO_MAX_ORDER)
+    return;
+
+  block_size = order_size(order);
+  if (page < region_start || page + block_size > region_end)
+    return;
+  if ((page & (block_size - 1)) != 0)
+    return;
+
+  while (order + 1 < ATTO_MAX_ORDER) {
+    uint64_t buddy = page ^ block_size;
+    uint64_t buddy_size = order_size(order);
+
+    if (buddy < region_start || buddy + buddy_size > region_end)
+      break;
+
+    if (!remove_block(phys_to_virt(buddy), order))
+      break;
+
+    if (buddy < page)
+      page = buddy;
+
+    order++;
+    block_size <<= 1;
+  }
+
+  block = phys_to_virt(page);
+  push_block(block, order);
+}
+
 uint64_t phys_alloc_page(void) {
-  return phys_alloc_pages(1);
+  return phys_alloc_order(0);
 }
 
 void phys_free_page(uint64_t page) {
-  (void)page;
+  phys_free_order(page, 0);
+}
+
+uint64_t phys_alloc_pages(uint64_t count) {
+  unsigned int order = order_for_count(count);
+
+  if (order >= ATTO_MAX_ORDER)
+    return 0;
+
+  return phys_alloc_order(order);
+}
+
+void phys_free_pages(uint64_t page, uint64_t count) {
+  unsigned int order = order_for_count(count);
+
+  if (order < ATTO_MAX_ORDER)
+    phys_free_order(page, order);
 }
 
 void *phys_to_virt(uint64_t address) {
