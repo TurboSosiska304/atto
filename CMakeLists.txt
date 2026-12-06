@@ -44,11 +44,15 @@ add_executable(atto.elf
   arch/x86_64/kernel/idt.c
   arch/x86_64/kernel/lapic.c
   arch/x86_64/kernel/lapic_stub.S
+  arch/x86_64/kernel/mmio.c
   arch/x86_64/kernel/paging.c
+  arch/x86_64/kernel/pci.c
   arch/x86_64/kernel/serial.c
   arch/x86_64/kernel/syscall.c
   arch/x86_64/kernel/syscall_entry.S
   arch/x86_64/kernel/user.c
+  block/block.c
+  drivers/ata/ahci.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
@@ -58,6 +62,7 @@ add_executable(atto.elf
   kernel/sched.c
   kernel/printk.c
   lib/string.c
+  mm/dma.c
   mm/page_ref.c
   mm/phys.c
   mm/slab.c
@@ -133,6 +138,7 @@ set(ATTO_PIPETEST_ELF "${CMAKE_BINARY_DIR}/pipetest.elf")
 set(ATTO_DUPTEST_ELF "${CMAKE_BINARY_DIR}/duptest.elf")
 set(ATTO_SIGTEST_ELF "${CMAKE_BINARY_DIR}/sigtest.elf")
 set(ATTO_COWTEST_ELF "${CMAKE_BINARY_DIR}/cowtest.elf")
+set(ATTO_DISKTEST_ELF "${CMAKE_BINARY_DIR}/disktest.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -263,6 +269,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_DISKTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_DISKTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/disktest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/disktest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user disktest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -312,6 +333,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_COWTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/cowtest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DISKTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/disktest"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -324,6 +348,7 @@ add_custom_command(
           "${ATTO_DUPTEST_ELF}"
           "${ATTO_SIGTEST_ELF}"
           "${ATTO_COWTEST_ELF}"
+          "${ATTO_DISKTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -367,6 +392,12 @@ add_custom_target(kaslr-check
 
 add_custom_target(shell-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/shell-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(disk-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/disk-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

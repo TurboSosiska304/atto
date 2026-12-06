@@ -10,9 +10,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct block_device;
+
 enum vfs_type {
   VFS_DIR = 1,
   VFS_FILE = 2,
+  VFS_BLOCK = 3,
 };
 
 struct vfs_node;
@@ -26,6 +29,10 @@ struct vfs_node *vfs_root(void);
 
 struct vfs_node *vfs_lookup(const char *path);
 struct vfs_node *vfs_create(const char *path, enum vfs_type type);
+struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
+                                  uint64_t size);
+enum vfs_type vfs_type_of(const struct vfs_node *node);
+struct block_device *vfs_block_device(const struct vfs_node *node);
 
 int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset);
 int vfs_write(struct vfs_node *node, const void *buffer, size_t size,

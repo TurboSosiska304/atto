@@ -8,6 +8,7 @@
 
 #define ATTO_STAT_DIR 1
 #define ATTO_STAT_FILE 2
+#define ATTO_STAT_BLOCK 3
 
 struct atto_stat {
   uint64_t size;

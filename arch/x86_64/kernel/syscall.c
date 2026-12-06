@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/block.h>
 #include <atto/compiler.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
@@ -276,6 +277,9 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
     if (file->type == FILE_VFS) {
       written =
           vfs_write(file->node, temporary, (size_t)chunk, (size_t)file->offset);
+    } else if (file->type == FILE_BLOCK) {
+      written = block_write_bytes(file->block, file->offset, temporary,
+                                  (size_t)chunk);
     } else if (file->type == FILE_PIPE) {
       written = pipe_write(file->pipe, temporary, (size_t)chunk);
       if (written == -EAGAIN) {
@@ -341,6 +345,9 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     if (file->type == FILE_VFS) {
       bytes =
           vfs_read(file->node, temporary, (size_t)chunk, (size_t)file->offset);
+    } else if (file->type == FILE_BLOCK) {
+      bytes =
+          block_read_bytes(file->block, file->offset, temporary, (size_t)chunk);
     } else if (file->type == FILE_PIPE) {
       bytes = pipe_read(file->pipe, temporary, (size_t)chunk);
       if (bytes == -EAGAIN) {
@@ -362,7 +369,7 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     memcpy((uint8_t *)buffer + total, temporary, (size_t)bytes);
     cpu_clac();
 
-    if (file->type == FILE_VFS)
+    if (file->type == FILE_VFS || file->type == FILE_BLOCK)
       file->offset += (uint64_t)bytes;
     total += (uint64_t)bytes;
 
@@ -409,7 +416,9 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   if ((access & VFS_ACCESS_WRITE) != 0)
     file_flags |= FILE_WRITE;
 
-  file = file_alloc_vfs(node, file_flags);
+  file = vfs_type_of(node) == VFS_BLOCK
+             ? file_alloc_block(vfs_block_device(node), file_flags)
+             : file_alloc_vfs(node, file_flags);
   if (file == NULL)
     return -ENOMEM;
 

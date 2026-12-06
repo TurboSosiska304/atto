@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/ahci.h>
+#include <atto/block.h>
 #include <atto/boot.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
@@ -11,6 +13,7 @@
 #include <atto/lapic.h>
 #include <atto/paging.h>
 #include <atto/panic.h>
+#include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/sched.h>
@@ -200,6 +203,14 @@ void kernel_main(const struct boot_info *info) {
   }
 #endif
 
+  if (pci_init())
+    printk("atto: pci devices=%u\n", (unsigned int)pci_device_count());
+  else
+    printk("atto: no pci devices\n");
+
+  (void)ahci_init();
+  block_publish_devices();
+  block_print_devices();
 
   bool lapic_available = lapic_init();
 

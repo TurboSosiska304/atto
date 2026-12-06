@@ -8,6 +8,7 @@
 
 struct vfs_node;
 struct pipe;
+struct block_device;
 
 #define FILE_READ 1
 #define FILE_WRITE 2
@@ -16,6 +17,7 @@ enum file_type {
   FILE_CONSOLE = 1,
   FILE_VFS = 2,
   FILE_PIPE = 3,
+  FILE_BLOCK = 4,
 };
 
 struct file {
@@ -25,10 +27,12 @@ struct file {
   uint64_t offset;
   struct vfs_node *node;
   struct pipe *pipe;
+  struct block_device *block;
 };
 
 struct file *file_alloc_console(uint32_t flags);
 struct file *file_alloc_vfs(struct vfs_node *node, uint32_t flags);
 struct file *file_alloc_pipe(struct pipe *pipe, uint32_t flags);
+struct file *file_alloc_block(struct block_device *device, uint32_t flags);
 void file_ref(struct file *file);
 void file_unref(struct file *file);

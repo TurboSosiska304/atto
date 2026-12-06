@@ -21,3 +21,15 @@ bool cpu_smep_enabled(void);
 bool cpu_smap_enabled(void);
 void cpu_stac(void);
 void cpu_clac(void);
+
+static inline void cpu_relax(void) {
+  __asm__ volatile("pause");
+}
+
+static inline void cpu_memory_barrier(void) {
+  __asm__ volatile("mfence" : : : "memory");
+}
+
+static inline void cpu_io_barrier(void) {
+  __asm__ volatile("" : : : "memory");
+}

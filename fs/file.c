@@ -21,6 +21,7 @@ static struct file *file_alloc(enum file_type type, uint32_t flags) {
   file->offset = 0;
   file->node = NULL;
   file->pipe = NULL;
+  file->block = NULL;
   return file;
 }
 
@@ -51,6 +52,18 @@ struct file *file_alloc_pipe(struct pipe *pipe, uint32_t flags) {
     pipe->readers++;
   if ((flags & FILE_WRITE) != 0)
     pipe->writers++;
+  return file;
+}
+
+struct file *file_alloc_block(struct block_device *device, uint32_t flags) {
+  struct file *file;
+
+  if (device == NULL)
+    return NULL;
+
+  file = file_alloc(FILE_BLOCK, flags);
+  if (file != NULL)
+    file->block = device;
   return file;
 }
 

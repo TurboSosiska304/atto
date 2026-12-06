@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/block.h>
 #include <atto/errno.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -20,6 +21,7 @@ struct vfs_node {
   enum vfs_type type;
   size_t size;
   void *data;
+  struct block_device *block;
   struct vfs_node *parent;
   struct vfs_node *children;
   struct vfs_node *next;
@@ -148,11 +150,45 @@ struct vfs_node *vfs_create(const char *path, enum vfs_type type) {
   return node;
 }
 
+struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
+                                  uint64_t size) {
+  struct vfs_node *node;
+
+  if (device == NULL)
+    return NULL;
+
+  node = vfs_create(path, VFS_BLOCK);
+  if (node == NULL)
+    return NULL;
+
+  node->block = device;
+  node->size = (size > SIZE_MAX) ? SIZE_MAX : (size_t)size;
+  node->read_only = true;
+  node->mode = 0660;
+  return node;
+}
+
+enum vfs_type vfs_type_of(const struct vfs_node *node) {
+  if (node == NULL)
+    return 0;
+
+  return node->type;
+}
+
+struct block_device *vfs_block_device(const struct vfs_node *node) {
+  if (node == NULL)
+    return NULL;
+
+  return node->block;
+}
+
 int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset) {
   size_t available;
 
   if (node == NULL)
     return -EINVAL;
+  if (node->type == VFS_BLOCK)
+    return block_read_bytes(node->block, offset, buffer, size);
   if (node->type != VFS_FILE)
     return -EISDIR;
   if (size == 0 || offset >= node->size)
@@ -220,7 +256,10 @@ bool vfs_stat(const char *path, struct atto_stat *result) {
   result->mode = node->mode;
   result->uid = node->uid;
   result->gid = node->gid;
-  result->type = node->type == VFS_DIR ? ATTO_STAT_DIR : ATTO_STAT_FILE;
+  result->type =
+      node->type == VFS_DIR
+          ? ATTO_STAT_DIR
+          : (node->type == VFS_BLOCK ? ATTO_STAT_BLOCK : ATTO_STAT_FILE);
   result->pad = 0;
   return true;
 }
@@ -275,6 +314,8 @@ int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
 
   if (node == NULL)
     return -EINVAL;
+  if (node->type == VFS_BLOCK)
+    return block_write_bytes(node->block, offset, buffer, size);
   if (node->type != VFS_FILE)
     return -EISDIR;
   if (node->read_only)

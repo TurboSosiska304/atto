@@ -138,8 +138,19 @@ Every new source and header file must start with the MPL-2.0 notice:
 
 Do not remove or alter existing license and copyright notices. Do not copy code
 under a license that is incompatible with MPL-2.0; if you want to reuse
-third-party code, mention it in the pull request so the license can be checked
-before merging.
+third-party code, read [Documentation/third-party.md](Documentation/third-party.md)
+and mention it in the pull request so the license can be checked before
+merging.
+
+## Third-party code
+
+Permissive code (BSD-2-Clause, BSD-3-Clause, MIT, ISC, Apache-2.0, and similar)
+may be linked into the kernel when its notices are preserved. Keep it in its
+own directory, keep the full license text under `LICENSES/`, and record the
+upstream source and modifications in a `README.atto`. GPL-only and LGPL code
+must not be copied into the kernel. See
+[Documentation/third-party.md](Documentation/third-party.md) for the complete
+policy.
 
 ## Testing
 
