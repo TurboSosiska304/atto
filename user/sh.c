@@ -36,12 +36,45 @@ static void write_uint(unsigned int value) {
   write(1, buf + i, sizeof(buf) - i);
 }
 
+static void write_uoct(unsigned int value) {
+  char buf[16];
+  size_t i = sizeof(buf);
+
+  if (value == 0) {
+    write(1, "0", 1);
+    return;
+  }
+
+  while (value > 0 && i > 0) {
+    buf[--i] = (char)('0' + (value % 8));
+    value /= 8;
+  }
+  write(1, buf + i, sizeof(buf) - i);
+}
+
+static int parse_uint(const char *s, unsigned int *value) {
+  unsigned int result = 0;
+  const char *p = s;
+
+  if (p == NULL || *p < '0' || *p > '9')
+    return -1;
+
+  while (*p >= '0' && *p <= '9') {
+    result = result * 10 + (unsigned int)(*p - '0');
+    p++;
+  }
+  if (*p != '\0')
+    return -1;
+  *value = result;
+  return 0;
+}
+
 static void cmd_cat(const char *path) {
   char buf[128];
   int fd;
   long n;
 
-  if (path[0] == '\0') {
+  if (path == NULL || path[0] == '\0') {
     write_str("sh: cannot open \n");
     return;
   }
@@ -62,6 +95,59 @@ static void cmd_cat(const char *path) {
   }
 
   close(fd);
+}
+
+static void cmd_pwd(void) {
+  char buf[128];
+  long n;
+
+  n = getcwd(buf, sizeof(buf));
+  if (n < 0) {
+    write_str("sh: pwd failed\n");
+    return;
+  }
+  write(1, buf, (size_t)n);
+  write_str("\n");
+}
+
+static void cmd_stat(const char *path) {
+  struct stat st;
+
+  if (path == NULL || path[0] == '\0' || stat(path, &st) < 0) {
+    write_str("sh: stat failed\n");
+    return;
+  }
+
+  write_str("type=");
+  if (st.type == STAT_TYPE_DIR)
+    write_str("dir");
+  else
+    write_str("file");
+  write_str(" mode=");
+  write_uoct((unsigned int)st.mode);
+  write_str(" uid=");
+  write_uint((unsigned int)st.uid);
+  write_str(" gid=");
+  write_uint((unsigned int)st.gid);
+  write_str(" size=");
+  write_uint((unsigned int)st.size);
+  write_str("\n");
+}
+
+static void cmd_kill(const char *pid_s, const char *sig_s) {
+  unsigned int pid = 0;
+  unsigned int sig = 15;
+
+  if (parse_uint(pid_s, &pid) < 0) {
+    write_str("sh: kill failed\n");
+    return;
+  }
+  if (sig_s != NULL && sig_s[0] != '\0' && parse_uint(sig_s, &sig) < 0) {
+    write_str("sh: kill failed\n");
+    return;
+  }
+  if (kill((int)pid, (int)sig) < 0)
+    write_str("sh: kill failed\n");
 }
 
 static void run_external(const char *cmd, const char *arg) {
@@ -109,6 +195,7 @@ static void run_external(const char *cmd, const char *arg) {
 static void run_line(char *line) {
   char *cmd;
   char *arg;
+  char *arg2;
 
   cmd = skip_spaces(line);
   if (*cmd == '\0')
@@ -123,10 +210,20 @@ static void run_line(char *line) {
     arg = skip_spaces(arg);
   }
 
+  arg2 = arg;
+  while (*arg2 != '\0' && !is_space(*arg2))
+    arg2++;
+  if (*arg2 != '\0') {
+    *arg2 = '\0';
+    arg2++;
+    arg2 = skip_spaces(arg2);
+  }
+
   if (strcmp(cmd, "exit") == 0) {
     exit(0);
   } else if (strcmp(cmd, "help") == 0) {
-    write_str("built-ins: cat, drop, echo, exit, help, id\n");
+    write_str("built-ins: cat, cd, drop, echo, exit, help, id, kill, mkdir, "
+              "pwd, rm, stat\n");
   } else if (strcmp(cmd, "echo") == 0) {
     write_str(arg);
     write_str("\n");
@@ -141,15 +238,33 @@ static void run_line(char *line) {
       write_str("sh: operation not permitted\n");
   } else if (strcmp(cmd, "cat") == 0) {
     cmd_cat(arg);
+  } else if (strcmp(cmd, "cd") == 0) {
+    if (arg[0] == '\0' || chdir(arg) < 0)
+      write_str("sh: cd failed\n");
+  } else if (strcmp(cmd, "pwd") == 0) {
+    cmd_pwd();
+  } else if (strcmp(cmd, "mkdir") == 0) {
+    if (arg[0] == '\0' || mkdir(arg, 0755) < 0)
+      write_str("sh: mkdir failed\n");
+  } else if (strcmp(cmd, "rm") == 0) {
+    if (arg[0] == '\0' || unlink(arg) < 0)
+      write_str("sh: rm failed\n");
+  } else if (strcmp(cmd, "stat") == 0) {
+    cmd_stat(arg);
+  } else if (strcmp(cmd, "kill") == 0) {
+    cmd_kill(arg, arg2);
   } else {
     run_external(cmd, arg);
   }
 }
 
-int main(void) {
+int main(int argc, char **argv, char **envp) {
   char line[SH_LINE_MAX];
   size_t len = 0;
 
+  (void)argc;
+  (void)argv;
+  (void)envp;
   write_str("atto# ");
   for (;;) {
     char c;

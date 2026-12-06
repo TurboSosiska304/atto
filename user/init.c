@@ -4,13 +4,16 @@
 
 #include "libc/atto.h"
 
-int main(void) {
-  static char *argv[] = {(char *)"/bin/sh", NULL};
+int main(int argc, char **argv, char **envp) {
+  static char *sh_argv[] = {(char *)"/bin/sh", NULL};
   static const char banner[] = "atto init: starting /bin/sh\n";
   static const char err[] = "atto init: exec /bin/sh failed\n";
 
+  (void)argc;
+  (void)argv;
+  (void)envp;
   write(1, banner, sizeof(banner) - 1);
-  execve("/bin/sh", argv, NULL);
+  execve("/bin/sh", sh_argv, NULL);
   write(1, err, sizeof(err) - 1);
   return 1;
 }

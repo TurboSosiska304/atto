@@ -97,3 +97,43 @@ int getuid(void) {
 int setuid(unsigned int uid) {
   return (int)syscall1(11, (long)uid);
 }
+
+int pipe(int fds[2]) {
+  return (int)syscall1(12, (long)fds);
+}
+
+int dup(int oldfd) {
+  return (int)syscall1(13, (long)oldfd);
+}
+
+int dup2(int oldfd, int newfd) {
+  return (int)syscall2(14, (long)oldfd, (long)newfd);
+}
+
+int chdir(const char *path) {
+  return (int)syscall1(15, (long)path);
+}
+
+long getcwd(char *buf, size_t size) {
+  return syscall2(16, (long)buf, (long)size);
+}
+
+int mkdir(const char *path, unsigned int mode) {
+  return (int)syscall2(17, (long)path, (long)mode);
+}
+
+int unlink(const char *path) {
+  return (int)syscall1(18, (long)path);
+}
+
+int stat(const char *path, struct stat *buf) {
+  return (int)syscall2(19, (long)path, (long)buf);
+}
+
+int kill(int pid, int sig) {
+  return (int)syscall2(20, (long)pid, (long)sig);
+}
+
+unsigned long signal(int sig, unsigned long handler) {
+  return (unsigned long)syscall2(21, (long)sig, (long)handler);
+}
