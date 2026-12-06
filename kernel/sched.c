@@ -5,9 +5,11 @@
 #include <atto/compiler.h>
 #include <atto/cpu.h>
 #include <atto/errno.h>
+#include <atto/file.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/sched.h>
+#include <atto/signal.h>
 #include <atto/slab.h>
 #include <atto/string.h>
 #include <atto/user.h>
@@ -20,6 +22,7 @@
 #define TASK_NAME_SIZE 16
 #define TASK_STACK_PAGES 4
 #define TASK_DEFAULT_QUANTUM 5
+#define TASK_CWD_SIZE 128
 
 enum task_state {
   TASK_READY,
@@ -46,9 +49,12 @@ struct task {
   uint32_t uid;
   uint32_t gid;
   int exit_status;
+  int pending_signal;
+  uint64_t signal_handlers[32];
+  char cwd[TASK_CWD_SIZE];
   struct task *parent;
   struct task *all_next;
-  struct task_file files[TASK_MAX_FDS];
+  struct file *files[TASK_MAX_FDS];
   struct user_context user_context;
 };
 
@@ -86,11 +92,25 @@ static void copy_name(char *dest, const char *src, size_t size) {
   dest[index] = '\0';
 }
 
-static void task_clear_files(struct task *task) {
-  memset(task->files, 0, sizeof(task->files));
-  task->files[0].flags = TASK_FD_READ;
-  task->files[1].flags = TASK_FD_WRITE;
-  task->files[2].flags = TASK_FD_WRITE;
+static bool task_clear_files(struct task *task) {
+  int index;
+
+  for (index = 0; index < TASK_MAX_FDS; index++)
+    task->files[index] = NULL;
+
+  task->files[0] = file_alloc_console(FILE_READ);
+  task->files[1] = file_alloc_console(FILE_WRITE);
+  task->files[2] = file_alloc_console(FILE_WRITE);
+  if (task->files[0] == NULL || task->files[1] == NULL ||
+      task->files[2] == NULL) {
+    for (index = 0; index < 3; index++) {
+      file_unref(task->files[index]);
+      task->files[index] = NULL;
+    }
+    return false;
+  }
+
+  return true;
 }
 
 void sched_init(void) {
@@ -112,9 +132,12 @@ void sched_init(void) {
   boot_task.uid = 0;
   boot_task.gid = 0;
   boot_task.exit_status = 0;
+  boot_task.pending_signal = 0;
+  memset(boot_task.signal_handlers, 0, sizeof(boot_task.signal_handlers));
+  copy_name(boot_task.cwd, "/", sizeof(boot_task.cwd));
   boot_task.parent = NULL;
   boot_task.all_next = NULL;
-  task_clear_files(&boot_task);
+  (void)task_clear_files(&boot_task);
 
   current_task = &boot_task;
   ready_head = NULL;
@@ -200,6 +223,15 @@ uint32_t task_pid(const struct task *task) {
   return task != NULL ? task->pid : 0;
 }
 
+const char *task_current_cwd(void) {
+  return current_task != NULL ? current_task->cwd : "/";
+}
+
+void task_set_cwd(const char *path) {
+  if (current_task != NULL)
+    copy_name(current_task->cwd, path, sizeof(current_task->cwd));
+}
+
 void task_set_init(struct task *task) {
   init_task = task;
 }
@@ -217,28 +249,24 @@ int task_current_setuid(uint32_t uid) {
   return 0;
 }
 
-struct task_file *task_get_file(int fd) {
+struct file *task_get_file(int fd) {
   if (current_task == NULL || fd < 0 || fd >= TASK_MAX_FDS)
     return NULL;
-  if (fd >= 3 && current_task->files[fd].node == NULL)
-    return NULL;
 
-  return &current_task->files[fd];
+  return current_task->files[fd];
 }
 
-int task_alloc_file(struct vfs_node *node, uint32_t flags) {
+int task_alloc_file(struct file *file) {
   int fd;
 
-  if (current_task == NULL)
+  if (current_task == NULL || file == NULL)
     return -EINVAL;
 
   for (fd = 3; fd < TASK_MAX_FDS; fd++) {
-    if (current_task->files[fd].node != NULL)
+    if (current_task->files[fd] != NULL)
       continue;
 
-    current_task->files[fd].node = node;
-    current_task->files[fd].offset = 0;
-    current_task->files[fd].flags = flags;
+    current_task->files[fd] = file;
     return fd;
   }
 
@@ -248,13 +276,80 @@ int task_alloc_file(struct vfs_node *node, uint32_t flags) {
 int task_close_file(int fd) {
   if (current_task == NULL || fd < 0 || fd >= TASK_MAX_FDS)
     return -EBADF;
-  if (fd < 3)
-    return 0;
+  if (current_task->files[fd] == NULL)
+    return -EBADF;
 
-  current_task->files[fd].node = NULL;
-  current_task->files[fd].offset = 0;
-  current_task->files[fd].flags = 0;
+  file_unref(current_task->files[fd]);
+  current_task->files[fd] = NULL;
   return 0;
+}
+
+int task_dup_file(int oldfd) {
+  struct file *file = task_get_file(oldfd);
+  int fd;
+
+  if (file == NULL)
+    return -EBADF;
+
+  file_ref(file);
+  fd = task_alloc_file(file);
+  if (fd < 0)
+    file_unref(file);
+  return fd;
+}
+
+int task_dup2_file(int oldfd, int newfd) {
+  struct file *file = task_get_file(oldfd);
+
+  if (file == NULL || newfd < 0 || newfd >= TASK_MAX_FDS)
+    return -EBADF;
+  if (oldfd == newfd)
+    return newfd;
+
+  if (current_task->files[newfd] != NULL)
+    file_unref(current_task->files[newfd]);
+
+  file_ref(file);
+  current_task->files[newfd] = file;
+  return newfd;
+}
+
+int task_send_signal(int pid, int sig) {
+  struct task *task = all_tasks;
+
+  if (sig <= 0 || sig >= 32)
+    return -EINVAL;
+
+  while (task != NULL && task->pid != (uint32_t)pid)
+    task = task->all_next;
+  if (task == NULL || task->state == TASK_ZOMBIE)
+    return -ESRCH;
+
+  if (sig != SIGKILL && task->signal_handlers[sig] == SIG_IGN)
+    return 0;
+  if (sig != SIGKILL && task->signal_handlers[sig] != SIG_DFL)
+    return -ENOSYS;
+
+  if (task == current_task)
+    task_exit(sig);
+
+  task->pending_signal = sig;
+  return 0;
+}
+
+int64_t task_set_signal_handler(int sig, uint64_t handler) {
+  uint64_t previous;
+
+  if (sig <= 0 || sig >= 32 || sig == SIGKILL)
+    return -EINVAL;
+  if (handler != SIG_DFL && handler != SIG_IGN)
+    return -ENOSYS;
+  if (current_task == NULL)
+    return -EINVAL;
+
+  previous = current_task->signal_handlers[sig];
+  current_task->signal_handlers[sig] = handler;
+  return (int64_t)previous;
 }
 
 static void task_reap(struct task *task) {
@@ -265,6 +360,7 @@ static void task_reap(struct task *task) {
   if (*link == task)
     *link = task->all_next;
 
+  paging_destroy_address_space(task->cr3);
   if (task->stack_phys != 0)
     phys_free_pages(task->stack_phys, TASK_STACK_PAGES);
 
@@ -333,6 +429,13 @@ void sched_tick(void) {
   if (current == NULL)
     return;
 
+  if (current->pending_signal != 0) {
+    int sig = current->pending_signal;
+
+    current->pending_signal = 0;
+    task_exit(sig);
+  }
+
   if (policy->tick(current))
     schedule();
 }
@@ -383,13 +486,21 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
   task->uid = 0;
   task->gid = 0;
   task->exit_status = 0;
+  task->pending_signal = 0;
+  memset(task->signal_handlers, 0, sizeof(task->signal_handlers));
+  copy_name(task->cwd, "/", sizeof(task->cwd));
   task->parent = NULL;
-  task->all_next = all_tasks;
   memset(&task->user_context, 0, sizeof(task->user_context));
-  all_tasks = task;
   copy_name(task->name, name, sizeof(task->name));
-  task_clear_files(task);
 
+  if (!task_clear_files(task)) {
+    phys_free_pages(stack_phys, TASK_STACK_PAGES);
+    kfree(task);
+    return NULL;
+  }
+
+  task->all_next = all_tasks;
+  all_tasks = task;
   return task;
 }
 
@@ -457,8 +568,19 @@ struct task *task_fork_current(uint64_t cr3,
   child->pid = next_pid++;
   child->uid = current_task->uid;
   child->gid = current_task->gid;
+  memcpy(child->signal_handlers, current_task->signal_handlers,
+         sizeof(child->signal_handlers));
+  child->pending_signal = 0;
+  copy_name(child->cwd, current_task->cwd, sizeof(child->cwd));
   child->parent = current_task;
-  memcpy(child->files, current_task->files, sizeof(child->files));
+  {
+    int fd;
+
+    for (fd = 0; fd < TASK_MAX_FDS; fd++) {
+      child->files[fd] = current_task->files[fd];
+      file_ref(child->files[fd]);
+    }
+  }
 
   sched_enqueue(child);
   return child;
@@ -476,9 +598,17 @@ ATTO_NORETURN void task_exit(int status) {
   uint64_t flags = cpu_save_flags();
 
   if (current_task != NULL) {
+    int fd;
+
     current_task->exit_status = status;
     if (current_task == init_task)
       user_note_init_exit();
+    for (fd = 0; fd < TASK_MAX_FDS; fd++) {
+      if (current_task->files[fd] != NULL) {
+        file_unref(current_task->files[fd]);
+        current_task->files[fd] = NULL;
+      }
+    }
     current_task->state = TASK_ZOMBIE;
   }
 

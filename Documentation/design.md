@@ -14,8 +14,11 @@ user stacks and MMIO are NX, SMEP/SMAP are enabled when CPUID reports them, and
 the kernel is a relocatable PIE with KASLR. A user-space libc, init, and a
 minimal `/bin/sh` now run on top of an ELF loader and `execve`. The shell can
 `fork`, `exec`, and `wait` for external programs, use file descriptors through
-`open`/`read`/`close`, and drop from root to a regular uid. Next are pipes,
-signals, directory operations, more POSIX syscalls, and device drivers.
+`open`/`read`/`close`, and drop from root to a regular uid. Pipes, `dup`/`dup2`,
+directory operations (`mkdir`, `unlink`, `stat`, `chdir`, `getcwd`), `argc`/
+`argv`/`envp` passing, minimal signals, copy-on-write `fork`, and freed user
+address spaces are implemented too. Next are more POSIX syscalls, wait queues,
+and device drivers.
 
 ## Platform
 
@@ -47,6 +50,9 @@ signals, directory operations, more POSIX syscalls, and device drivers.
 - The shell is a user-space `/bin/sh`; there is no kernel shell.
 - Processes have a pid, parent, exit status, a copied address space on `fork`,
   and a small per-process file-descriptor table. `wait` reaps zombie children.
+- File-descriptor entries point to refcounted `struct file` objects shared by
+  `fork`, `dup`, and `dup2`. The object records the type (console, VFS, pipe),
+  flags, and shared offset.
 - Initial user tasks run as root (uid 0); `setuid` lets root drop to a regular
   uid, and the VFS enforces permission bits afterwards.
 - Uniprocessor first. SMP is a separate milestone using LAPIC/IOAPIC and AP
@@ -64,6 +70,10 @@ signals, directory operations, more POSIX syscalls, and device drivers.
 - Each user process gets its own PML4. The kernel copies the higher-half and
   HHDM entries into every process so the kernel can keep running after a CR3
   switch. Kernel mappings added later must be propagated explicitly.
+- `fork` is copy-on-write: user data pages are refcounted, mapped read-only
+  with a software COW bit, and copied lazily on a write fault. User address
+  spaces are destroyed on `execve` and when a task is reaped, freeing data
+  pages and page-table pages.
 - Stack canaries and W^X as soon as paging is active.
 - SMEP/SMAP when entering user mode.
 - KASLR once the kernel is relocatable.
@@ -83,6 +93,19 @@ signals, directory operations, more POSIX syscalls, and device drivers.
 - Negative `errno` return convention.
 - Own syscall table; no Linux syscall numbers in the core ABI.
 - Pointer validation and user-copy helpers are mandatory before user mode.
+- `execve` builds the standard initial user stack: `argc`, `argv` pointers, a
+  NULL terminator, `envp` pointers, and a final NULL. libc `_start` reads it
+  and calls `main(argc, argv, envp)`.
+
+## Pipes and signals
+
+- An anonymous pipe is a 4 KiB ring buffer shared by a read `struct file` and
+  a write `struct file`. Reads and writes block while the buffer is empty or
+  full, and the pipe is freed when both ends close.
+- Signals are minimal: a per-task pending signal and a 32-entry handler table.
+  `kill` sends a signal, `signal` installs `SIG_DFL` or `SIG_IGN`, and
+  `SIGTERM`, `SIGKILL`, and `SIGSEGV` terminate by default. Handler delivery
+  and `sigreturn` remain future work.
 
 ## Interrupts and time
 

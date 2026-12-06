@@ -1,0 +1,80 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include <atto/file.h>
+#include <atto/pipe.h>
+#include <atto/slab.h>
+
+#include <stddef.h>
+#include <stdint.h>
+
+static struct file *file_alloc(enum file_type type, uint32_t flags) {
+  struct file *file = kmalloc(sizeof(*file));
+
+  if (file == NULL)
+    return NULL;
+
+  file->type = type;
+  file->flags = flags;
+  file->refs = 1;
+  file->offset = 0;
+  file->node = NULL;
+  file->pipe = NULL;
+  return file;
+}
+
+struct file *file_alloc_console(uint32_t flags) {
+  return file_alloc(FILE_CONSOLE, flags);
+}
+
+struct file *file_alloc_vfs(struct vfs_node *node, uint32_t flags) {
+  struct file *file = file_alloc(FILE_VFS, flags);
+
+  if (file != NULL)
+    file->node = node;
+  return file;
+}
+
+struct file *file_alloc_pipe(struct pipe *pipe, uint32_t flags) {
+  struct file *file;
+
+  if (pipe == NULL)
+    return NULL;
+
+  file = file_alloc(FILE_PIPE, flags);
+  if (file == NULL)
+    return NULL;
+
+  file->pipe = pipe;
+  if ((flags & FILE_READ) != 0)
+    pipe->readers++;
+  if ((flags & FILE_WRITE) != 0)
+    pipe->writers++;
+  return file;
+}
+
+void file_ref(struct file *file) {
+  if (file != NULL)
+    file->refs++;
+}
+
+void file_unref(struct file *file) {
+  if (file == NULL)
+    return;
+  if (--file->refs != 0)
+    return;
+
+  if (file->type == FILE_PIPE && file->pipe != NULL) {
+    struct pipe *pipe = file->pipe;
+
+    if ((file->flags & FILE_READ) != 0 && pipe->readers != 0)
+      pipe->readers--;
+    if ((file->flags & FILE_WRITE) != 0 && pipe->writers != 0)
+      pipe->writers--;
+    if (pipe->readers == 0 && pipe->writers == 0)
+      pipe_free(pipe);
+  }
+
+  kfree(file);
+}

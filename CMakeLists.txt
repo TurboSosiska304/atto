@@ -49,13 +49,16 @@ add_executable(atto.elf
   arch/x86_64/kernel/syscall.c
   arch/x86_64/kernel/syscall_entry.S
   arch/x86_64/kernel/user.c
+  fs/file.c
   fs/initramfs.c
+  fs/pipe.c
   fs/vfs.c
   init/main.c
   kernel/panic.c
   kernel/sched.c
   kernel/printk.c
   lib/string.c
+  mm/page_ref.c
   mm/phys.c
   mm/slab.c
 )
@@ -126,6 +129,10 @@ target_link_options(atto.elf PRIVATE
 set(ATTO_INIT_ELF "${CMAKE_BINARY_DIR}/init.elf")
 set(ATTO_SH_ELF "${CMAKE_BINARY_DIR}/sh.elf")
 set(ATTO_HELLO_ELF "${CMAKE_BINARY_DIR}/hello.elf")
+set(ATTO_PIPETEST_ELF "${CMAKE_BINARY_DIR}/pipetest.elf")
+set(ATTO_DUPTEST_ELF "${CMAKE_BINARY_DIR}/duptest.elf")
+set(ATTO_SIGTEST_ELF "${CMAKE_BINARY_DIR}/sigtest.elf")
+set(ATTO_COWTEST_ELF "${CMAKE_BINARY_DIR}/cowtest.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -196,6 +203,66 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_PIPETEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_PIPETEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/pipetest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/pipetest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user pipetest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_DUPTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_DUPTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/duptest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/duptest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user duptest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_SIGTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SIGTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/sigtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/sigtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user sigtest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_COWTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_COWTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/cowtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/cowtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user cowtest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -233,6 +300,18 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_HELLO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/hello"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_PIPETEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/pipetest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DUPTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/duptest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SIGTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/sigtest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_COWTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/cowtest"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -241,6 +320,10 @@ add_custom_command(
           "${ATTO_INIT_ELF}"
           "${ATTO_SH_ELF}"
           "${ATTO_HELLO_ELF}"
+          "${ATTO_PIPETEST_ELF}"
+          "${ATTO_DUPTEST_ELF}"
+          "${ATTO_SIGTEST_ELF}"
+          "${ATTO_COWTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM

@@ -59,13 +59,49 @@ ISR_NOERR 31
 .type isr_common, @function
 isr_common:
     cld
-    movq %rsp, %rdi
+    pushq %rax
+    pushq %rcx
+    pushq %rdx
+    pushq %rsi
+    pushq %rdi
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %rbx
+    pushq %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, %rbp
+    leaq 15*8(%rbp), %rdi
     andq $-16, %rsp
     call exception_handler
-1:
+    testb %al, %al
+    jz 2f
+    movq %rbp, %rsp
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rdi
+    popq %rsi
+    popq %rdx
+    popq %rcx
+    popq %rax
+    addq $16, %rsp
+    iretq
+2:
     cli
     hlt
-    jmp 1b
+    jmp 2b
 .size isr_common, . - isr_common
 
 .section .data.rel.ro

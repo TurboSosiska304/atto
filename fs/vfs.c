@@ -206,6 +206,55 @@ bool vfs_set_readonly_data(struct vfs_node *node, const void *data,
   return true;
 }
 
+bool vfs_stat(const char *path, struct atto_stat *result) {
+  const struct vfs_node *node;
+
+  if (result == NULL)
+    return false;
+
+  node = vfs_lookup(path);
+  if (node == NULL)
+    return false;
+
+  result->size = node->size;
+  result->mode = node->mode;
+  result->uid = node->uid;
+  result->gid = node->gid;
+  result->type = node->type == VFS_DIR ? ATTO_STAT_DIR : ATTO_STAT_FILE;
+  result->pad = 0;
+  return true;
+}
+
+int vfs_unlink(const char *path) {
+  struct vfs_node *node;
+  struct vfs_node **link;
+
+  if (path == NULL || path[0] != '/')
+    return -EINVAL;
+
+  node = vfs_lookup(path);
+  if (node == NULL)
+    return -ENOENT;
+  if (node == root)
+    return -EPERM;
+  if (node->read_only)
+    return -EROFS;
+  if (node->type == VFS_DIR && node->children != NULL)
+    return -ENOTEMPTY;
+
+  link = &node->parent->children;
+  while (*link != NULL && *link != node)
+    link = &(*link)->next;
+  if (*link != node)
+    return -ENOENT;
+  *link = node->next;
+
+  if (node->data != NULL)
+    kfree(node->data);
+  kfree(node);
+  return 0;
+}
+
 const void *vfs_data(const struct vfs_node *node) {
   if (node == NULL)
     return NULL;

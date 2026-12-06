@@ -4,23 +4,15 @@
 
 #pragma once
 
-#include <stdint.h>
-
 #include <atto/compiler.h>
 #include <atto/user_arch.h>
 
+#include <stdint.h>
+
 struct task;
-struct vfs_node;
+struct file;
 
 #define TASK_MAX_FDS 16
-#define TASK_FD_READ 1
-#define TASK_FD_WRITE 2
-
-struct task_file {
-  struct vfs_node *node;
-  uint64_t offset;
-  uint32_t flags;
-};
 
 void sched_init(void);
 struct task *task_create(const char *name, void (*entry)(void *), void *arg,
@@ -42,11 +34,17 @@ uint32_t task_current_pid(void);
 uint32_t task_current_uid(void);
 uint32_t task_current_gid(void);
 uint32_t task_pid(const struct task *task);
+const char *task_current_cwd(void);
+void task_set_cwd(const char *path);
 int task_current_setuid(uint32_t uid);
 
 int task_wait_for_child(int *status);
-struct task_file *task_get_file(int fd);
-int task_alloc_file(struct vfs_node *node, uint32_t flags);
+struct file *task_get_file(int fd);
+int task_alloc_file(struct file *file);
 int task_close_file(int fd);
+int task_dup_file(int oldfd);
+int task_dup2_file(int oldfd, int newfd);
+int task_send_signal(int pid, int sig);
+int64_t task_set_signal_handler(int sig, uint64_t handler);
 
 ATTO_NORETURN void task_exit(int status);

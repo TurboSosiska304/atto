@@ -8,8 +8,8 @@ independent pieces, each doing exactly one thing.
 
 ## Overview
 
-The project is at a very early stage. The repository currently contains only
-documentation — there is no code yet.
+The project is at an early stage: the kernel boots, runs user programs, and
+serves a small POSIX-like environment. It is not ready for general use.
 
 The goal is a compact Unix-like kernel that:
 
@@ -124,7 +124,12 @@ initramfs, and starts a first user-mode init in its own address space through
 `syscall`/`sysret`, with SMEP/SMAP, W^X, and KASLR where the CPU and
 bootloader support them. A user-space init execs a minimal `/bin/sh` that can
 fork and wait for external programs, read files through file descriptors, and
-drop from root to a regular user.
+drop from root to a regular user. File descriptors are shared through `dup` and
+`dup2`, anonymous pipes connect processes, the VFS supports directories with
+`mkdir`, `unlink`, `stat`, `chdir`, and `getcwd`, `execve` passes `argc`,
+`argv`, and `envp` to `main`, and a minimal signal interface delivers
+termination signals. `fork` uses copy-on-write user pages, and user address
+spaces are freed on `execve` and task exit.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
@@ -144,6 +149,11 @@ drop from root to a regular user.
 - [x] Process model: fork, wait, multiple processes
 - [x] File descriptors and open/close
 - [x] Basic privilege separation: root/admin and regular users
+- [x] Pipes, `dup`/`dup2`, and shared file descriptions
+- [x] Directory operations: `mkdir`, `unlink`, `stat`, `chdir`, `getcwd`
+- [x] `argc`/`argv`/`envp` passed to user `main`
+- [x] Minimal signals with `kill` and `signal`
+- [x] Copy-on-write `fork` and freed user address spaces
 - [ ] Networking
 - [ ] Ports to multiple architectures
 
@@ -185,7 +195,7 @@ Check that the kernel base changes across boots:
 ```
 
 Drive the user-space shell non-interactively, including fork/exec/wait, file
-descriptors, and the root-to-user transition:
+descriptors, pipes, directories, signals, and the root-to-user transition:
 
 ```sh
 ./tools/shell-check.sh build/x86_64-debug/atto.iso

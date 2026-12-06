@@ -6,6 +6,7 @@
 
 #include <atto/compiler.h>
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct interrupt_frame {
@@ -18,4 +19,4 @@ struct interrupt_frame {
   uint64_t ss;
 };
 
-ATTO_NORETURN void exception_handler(struct interrupt_frame *frame);
+bool exception_handler(struct interrupt_frame *frame);

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/page_ref.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -15,6 +16,8 @@
 
 static uint64_t kernel_cr3;
 static uint64_t current_cr3;
+
+static uint64_t *table_from_entry(uint64_t entry);
 
 static uint64_t read_cr3(void) {
   uint64_t value;
@@ -46,6 +49,10 @@ void paging_switch(uint64_t cr3) {
   current_cr3 = cr3;
 }
 
+void paging_flush_tlb(void) {
+  write_cr3(current_cr3);
+}
+
 static bool copy_table(uint64_t *parent, uint64_t *child, unsigned int level,
                        bool user_only) {
   size_t index;
@@ -59,23 +66,30 @@ static bool copy_table(uint64_t *parent, uint64_t *child, unsigned int level,
       continue;
     if (user_only && (entry & PAGING_USER) == 0)
       continue;
+    if ((entry & PAGING_USER) == 0)
+      continue;
     if (level > 1 && (entry & PAGING_HUGE) != 0)
       return false;
+
+    if (level == 1) {
+      page_ref_inc(entry & PAGING_ADDRESS_MASK);
+      if ((entry & PAGING_WRITABLE) != 0) {
+        entry = (entry & ~PAGING_WRITABLE) | PAGING_COW;
+        parent[index] = entry;
+      }
+      child[index] = entry;
+      continue;
+    }
 
     phys = phys_alloc_page();
     if (phys == 0)
       return false;
 
     next = phys_to_virt(phys);
-
-    if (level == 1) {
-      memcpy(next, phys_to_virt(entry & PAGING_ADDRESS_MASK), ATTO_PAGE_SIZE);
-    } else {
-      memset(next, 0, ATTO_PAGE_SIZE);
-      if (!copy_table(phys_to_virt(entry & PAGING_ADDRESS_MASK), next,
-                      level - 1, false))
-        return false;
-    }
+    memset(next, 0, ATTO_PAGE_SIZE);
+    if (!copy_table(phys_to_virt(entry & PAGING_ADDRESS_MASK), next, level - 1,
+                    false))
+      return false;
 
     child[index] = (entry & ~PAGING_ADDRESS_MASK) | phys;
   }
@@ -118,10 +132,99 @@ uint64_t paging_copy_address_space(uint64_t parent_cr3) {
   parent_pml4 = phys_to_virt(parent_cr3 & PAGING_ADDRESS_MASK);
   child_pml4 = phys_to_virt(child_cr3);
 
-  if (!copy_table(parent_pml4, child_pml4, 4, true))
+  if (!copy_table(parent_pml4, child_pml4, 4, true)) {
+    paging_destroy_address_space(child_cr3);
     return 0;
+  }
 
+  paging_flush_tlb();
   return child_cr3;
+}
+
+static void free_table(uint64_t *table, unsigned int level) {
+  size_t index;
+
+  for (index = 0; index < PAGING_ENTRIES; index++) {
+    uint64_t entry = table[index];
+
+    if ((entry & PAGING_PRESENT) == 0)
+      continue;
+    if ((entry & PAGING_USER) == 0)
+      continue;
+    if (level > 1 && (entry & PAGING_HUGE) != 0)
+      continue;
+
+    if (level == 1) {
+      uint64_t phys = entry & PAGING_ADDRESS_MASK;
+
+      if (page_ref_dec(phys))
+        phys_free_page(phys);
+    } else {
+      free_table(phys_to_virt(entry & PAGING_ADDRESS_MASK), level - 1);
+    }
+  }
+
+  phys_free_page(virt_to_phys(table));
+}
+
+void paging_destroy_address_space(uint64_t cr3) {
+  cr3 &= PAGING_ADDRESS_MASK;
+
+  if (cr3 == 0 || cr3 == kernel_cr3)
+    return;
+
+  free_table(phys_to_virt(cr3), 4);
+}
+
+bool paging_handle_cow(uint64_t virt) {
+  uint64_t *pml4 = phys_to_virt(current_cr3);
+  uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
+  uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
+  uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);
+  uint16_t pt_index = (uint16_t)((virt >> 12) & 0x1ff);
+  uint64_t entry = pml4[pml4_index];
+  uint64_t *pdpt;
+  uint64_t *pd;
+  uint64_t *pt;
+  uint64_t old_phys;
+  uint64_t new_phys;
+
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+
+  pdpt = table_from_entry(entry);
+  entry = pdpt[pdpt_index];
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+
+  pd = table_from_entry(entry);
+  entry = pd[pd_index];
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+  if ((entry & PAGING_HUGE) != 0)
+    return false;
+
+  pt = table_from_entry(entry);
+  entry = pt[pt_index];
+  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_USER) == 0 ||
+      (entry & PAGING_COW) == 0)
+    return false;
+
+  old_phys = entry & PAGING_ADDRESS_MASK;
+  new_phys = phys_alloc_page();
+  if (new_phys == 0)
+    return false;
+
+  memcpy(phys_to_virt(new_phys), phys_to_virt(old_phys), ATTO_PAGE_SIZE);
+  page_ref_set(new_phys, 1);
+  pt[pt_index] =
+      new_phys | (entry & ~PAGING_ADDRESS_MASK & ~PAGING_COW) | PAGING_WRITABLE;
+  __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+
+  if (page_ref_dec(old_phys))
+    phys_free_page(old_phys);
+
+  return true;
 }
 
 static uint64_t *table_from_entry(uint64_t entry) {

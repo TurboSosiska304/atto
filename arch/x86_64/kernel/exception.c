@@ -4,8 +4,11 @@
 
 #include <atto/compiler.h>
 #include <atto/exception.h>
+#include <atto/paging.h>
 #include <atto/panic.h>
 #include <atto/printk.h>
+#include <atto/sched.h>
+#include <atto/signal.h>
 
 #include <stdint.h>
 
@@ -51,14 +54,22 @@ static uint64_t read_cr2(void) {
   return value;
 }
 
-ATTO_NORETURN void exception_handler(struct interrupt_frame *frame) {
+bool exception_handler(struct interrupt_frame *frame) {
   const char *name;
   uint32_t vector = (uint32_t)frame->vector;
 
   name = vector < 32 ? exception_names[vector] : "unknown";
 
-  if (vector == 14)
-    printk("atto: page fault address=%p\n", (void *)read_cr2());
+  if (vector == 14) {
+    uint64_t address = read_cr2();
+
+    if (paging_handle_cow(address))
+      return true;
+
+    printk("atto: page fault address=%p\n", (void *)address);
+    if ((frame->cs & 3) == 3)
+      task_exit(SIGSEGV);
+  }
 
   panic("exception %u (%s) error=0x%x rip=%p", vector, name,
         (unsigned int)frame->error_code, (void *)frame->rip);

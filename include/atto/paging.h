@@ -16,6 +16,7 @@
 #define PAGING_DIRTY (1ULL << 6)
 #define PAGING_HUGE (1ULL << 7)
 #define PAGING_GLOBAL (1ULL << 8)
+#define PAGING_COW (1ULL << 9)
 #define PAGING_NO_EXECUTE (1ULL << 63)
 
 #define PAGING_ADDRESS_MASK 0x000ffffffffff000ULL
@@ -24,6 +25,9 @@ void paging_init(void);
 uint64_t paging_kernel_cr3(void);
 uint64_t paging_create_address_space(void);
 uint64_t paging_copy_address_space(uint64_t parent_cr3);
+void paging_destroy_address_space(uint64_t cr3);
+bool paging_handle_cow(uint64_t virt);
+void paging_flush_tlb(void);
 void paging_switch(uint64_t cr3);
 
 bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <atto/stat.h>
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -35,5 +37,7 @@ void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
                       uint32_t gid);
 bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
                 uint32_t flags);
+bool vfs_stat(const char *path, struct atto_stat *result);
+int vfs_unlink(const char *path);
 const void *vfs_data(const struct vfs_node *node);
 size_t vfs_size(const struct vfs_node *node);

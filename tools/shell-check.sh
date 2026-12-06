@@ -18,7 +18,29 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   sleep 2
   printf 'help\r'
   sleep 1
-  printf 'echo shell works\r'
+  printf 'pwd\r'
+  sleep 1
+  printf 'mkdir /tmp\r'
+  sleep 1
+  printf 'cd /tmp\r'
+  sleep 1
+  printf 'pwd\r'
+  sleep 1
+  printf 'stat /tmp\r'
+  sleep 1
+  printf 'cd /\r'
+  sleep 1
+  printf 'rm /tmp\r'
+  sleep 1
+  printf 'hello one two\r'
+  sleep 1
+  printf 'pipetest\r'
+  sleep 1
+  printf 'duptest\r'
+  sleep 1
+  printf 'sigtest\r'
+  sleep 1
+  printf 'cowtest\r'
   sleep 1
   printf 'id\r'
   sleep 1
@@ -30,20 +52,27 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   sleep 1
   printf 'cat /secret.txt\r'
   sleep 1
-  printf 'hello\r'
-  sleep 1
   printf 'exit\r'
-} | "$(dirname "$0")/run-qemu.sh" "$iso" 25 "$log" || true
+} | "$(dirname "$0")/run-qemu.sh" "$iso" 35 "$log" || true
 
 for marker in \
   "atto# " \
-  "built-ins: cat, drop, echo, exit, help, id" \
-  "shell works" \
+  "built-ins: cat, cd, drop, echo, exit, help, id, kill, mkdir, pwd, rm, stat" \
+  "/tmp" \
+  "type=dir mode=755 uid=0 gid=0 size=0" \
+  "hello args: one" \
+  "hello from /bin/hello" \
+  "pipe works" \
+  "hello from initramfs" \
+  "dup works" \
+  "dup2 works" \
+  "sigtest ok" \
+  "cow child ok" \
+  "cow parent ok" \
   "uid=0" \
   "root secret" \
   "uid=1000" \
   "sh: cannot open /secret.txt" \
-  "hello from /bin/hello" \
   "atto: halting"; do
   if ! grep -q "$marker" "$log"; then
     echo "shell-check: missing marker: $marker" >&2

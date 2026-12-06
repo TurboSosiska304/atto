@@ -1,0 +1,34 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#pragma once
+
+#include <stdint.h>
+
+struct vfs_node;
+struct pipe;
+
+#define FILE_READ 1
+#define FILE_WRITE 2
+
+enum file_type {
+  FILE_CONSOLE = 1,
+  FILE_VFS = 2,
+  FILE_PIPE = 3,
+};
+
+struct file {
+  enum file_type type;
+  uint32_t flags;
+  uint32_t refs;
+  uint64_t offset;
+  struct vfs_node *node;
+  struct pipe *pipe;
+};
+
+struct file *file_alloc_console(uint32_t flags);
+struct file *file_alloc_vfs(struct vfs_node *node, uint32_t flags);
+struct file *file_alloc_pipe(struct pipe *pipe, uint32_t flags);
+void file_ref(struct file *file);
+void file_unref(struct file *file);

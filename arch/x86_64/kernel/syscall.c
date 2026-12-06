@@ -6,9 +6,12 @@
 #include <atto/console.h>
 #include <atto/cpu.h>
 #include <atto/errno.h>
+#include <atto/file.h>
 #include <atto/gdt.h>
 #include <atto/paging.h>
+#include <atto/pipe.h>
 #include <atto/sched.h>
+#include <atto/stat.h>
 #include <atto/string.h>
 #include <atto/syscall.h>
 #include <atto/user.h>
@@ -32,6 +35,7 @@
 #define USER_O_ACCMODE 3
 #define USER_O_WRONLY 1
 #define USER_O_RDWR 2
+#define PATH_BUFFER_SIZE 256
 
 struct syscall_frame {
   uint64_t number;
@@ -117,17 +121,134 @@ static bool copy_user_string(char *destination, const char *source,
   return index > 0 && destination[index - 1] == '\0';
 }
 
+static bool normalize_path(const char *input, char *output, size_t size) {
+  const char *parts[32];
+  size_t lengths[32];
+  size_t count = 0;
+  const char *cursor = input;
+  size_t position = 0;
+  size_t index;
+
+  while (*cursor != '\0') {
+    const char *start;
+    size_t length;
+
+    while (*cursor == '/')
+      cursor++;
+    if (*cursor == '\0')
+      break;
+
+    start = cursor;
+    while (*cursor != '\0' && *cursor != '/')
+      cursor++;
+    length = (size_t)(cursor - start);
+
+    if (length == 1 && start[0] == '.')
+      continue;
+    if (length == 2 && start[0] == '.' && start[1] == '.') {
+      if (count != 0)
+        count--;
+      continue;
+    }
+    if (count == 32)
+      return false;
+    parts[count] = start;
+    lengths[count] = length;
+    count++;
+  }
+
+  if (size < 2)
+    return false;
+
+  output[position++] = '/';
+  for (index = 0; index < count; index++) {
+    if (position > 1) {
+      if (position + 1 >= size)
+        return false;
+      output[position++] = '/';
+    }
+    if (position + lengths[index] >= size)
+      return false;
+    memcpy(output + position, parts[index], lengths[index]);
+    position += lengths[index];
+  }
+  output[position] = '\0';
+  return true;
+}
+
+static bool resolve_path(const char *path, char *output, size_t size) {
+  char combined[PATH_BUFFER_SIZE];
+  const char *cwd = task_current_cwd();
+  size_t cwd_length;
+  size_t path_length;
+  size_t position;
+
+  if (path == NULL || path[0] == '\0')
+    return false;
+
+  path_length = strlen(path);
+  if (path[0] == '/') {
+    if (path_length + 1 > sizeof(combined))
+      return false;
+    memcpy(combined, path, path_length + 1);
+  } else {
+    cwd_length = strlen(cwd);
+    if (cwd_length + 1 + path_length + 1 > sizeof(combined))
+      return false;
+    memcpy(combined, cwd, cwd_length);
+    position = cwd_length;
+    if (position == 0 || combined[position - 1] != '/')
+      combined[position++] = '/';
+    memcpy(combined + position, path, path_length + 1);
+  }
+
+  return normalize_path(combined, output, size);
+}
+
+static bool split_parent(const char *path, char *parent, size_t parent_size,
+                         const char **name) {
+  const char *last = NULL;
+  const char *cursor;
+  size_t length;
+
+  for (cursor = path; *cursor != '\0'; cursor++) {
+    if (*cursor == '/')
+      last = cursor;
+  }
+
+  if (last == NULL || last[1] == '\0')
+    return false;
+
+  length = (size_t)(last - path);
+  if (length == 0) {
+    if (parent_size < 2)
+      return false;
+    parent[0] = '/';
+    parent[1] = '\0';
+  } else {
+    if (length + 1 > parent_size)
+      return false;
+    memcpy(parent, path, length);
+    parent[length] = '\0';
+  }
+
+  *name = last + 1;
+  return true;
+}
+
 static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
   uint8_t temporary[USER_BUFFER_SIZE];
   uint64_t total = 0;
-  struct task_file *file;
+  struct file *file = task_get_file((int)fd);
 
   if (!valid_user_pointer(buffer, count))
     return -EFAULT;
   if (count > USER_IO_LIMIT)
     return -EINVAL;
+  if (file == NULL || (file->flags & FILE_WRITE) == 0)
+    return -EBADF;
 
-  if (fd == 1 || fd == 2) {
+  if (file->type == FILE_CONSOLE) {
     uint64_t index;
 
     for (index = 0; index < count; index++) {
@@ -138,13 +259,8 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
       cpu_clac();
       console_putc(value);
     }
-
     return (int64_t)count;
   }
-
-  file = task_get_file((int)fd);
-  if (file == NULL || file->node == NULL || (file->flags & TASK_FD_WRITE) == 0)
-    return -EBADF;
 
   while (total < count) {
     uint64_t chunk = count - total;
@@ -157,8 +273,21 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
     memcpy(temporary, (const uint8_t *)buffer + total, (size_t)chunk);
     cpu_clac();
 
-    written =
-        vfs_write(file->node, temporary, (size_t)chunk, (size_t)file->offset);
+    if (file->type == FILE_VFS) {
+      written =
+          vfs_write(file->node, temporary, (size_t)chunk, (size_t)file->offset);
+    } else if (file->type == FILE_PIPE) {
+      written = pipe_write(file->pipe, temporary, (size_t)chunk);
+      if (written == -EAGAIN) {
+        cpu_enable_interrupts();
+        cpu_wait_for_interrupt();
+        cpu_disable_interrupts();
+        continue;
+      }
+    } else {
+      return -EBADF;
+    }
+
     if (written < 0)
       return written;
     if (written == 0)
@@ -167,7 +296,7 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
     file->offset += (uint64_t)written;
     total += (uint64_t)written;
 
-    if ((uint64_t)written < chunk)
+    if (file->type == FILE_VFS && (uint64_t)written < chunk)
       break;
   }
 
@@ -177,7 +306,7 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
 static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
   uint8_t temporary[USER_BUFFER_SIZE];
   uint64_t total = 0;
-  struct task_file *file;
+  struct file *file = task_get_file((int)fd);
 
   if (!valid_user_pointer(buffer, count))
     return -EFAULT;
@@ -185,8 +314,10 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     return 0;
   if (count > USER_IO_LIMIT)
     count = USER_IO_LIMIT;
+  if (file == NULL || (file->flags & FILE_READ) == 0)
+    return -EBADF;
 
-  if (fd == 0) {
+  if (file->type == FILE_CONSOLE) {
     char value;
 
     cpu_enable_interrupts();
@@ -197,13 +328,8 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     cpu_stac();
     *(char *)buffer = value;
     cpu_clac();
-
     return 1;
   }
-
-  file = task_get_file((int)fd);
-  if (file == NULL || file->node == NULL || (file->flags & TASK_FD_READ) == 0)
-    return -EBADF;
 
   while (total < count) {
     uint64_t chunk = count - total;
@@ -212,8 +338,21 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     if (chunk > sizeof(temporary))
       chunk = sizeof(temporary);
 
-    bytes =
-        vfs_read(file->node, temporary, (size_t)chunk, (size_t)file->offset);
+    if (file->type == FILE_VFS) {
+      bytes =
+          vfs_read(file->node, temporary, (size_t)chunk, (size_t)file->offset);
+    } else if (file->type == FILE_PIPE) {
+      bytes = pipe_read(file->pipe, temporary, (size_t)chunk);
+      if (bytes == -EAGAIN) {
+        cpu_enable_interrupts();
+        cpu_wait_for_interrupt();
+        cpu_disable_interrupts();
+        continue;
+      }
+    } else {
+      return -EBADF;
+    }
+
     if (bytes < 0)
       return bytes;
     if (bytes == 0)
@@ -223,10 +362,11 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     memcpy((uint8_t *)buffer + total, temporary, (size_t)bytes);
     cpu_clac();
 
-    file->offset += (uint64_t)bytes;
+    if (file->type == FILE_VFS)
+      file->offset += (uint64_t)bytes;
     total += (uint64_t)bytes;
 
-    if ((uint64_t)bytes < chunk)
+    if (file->type == FILE_VFS && (uint64_t)bytes < chunk)
       break;
   }
 
@@ -234,14 +374,19 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
 }
 
 static int64_t syscall_open(const char *path, uint64_t flags) {
-  char kernel_path[128];
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
   struct vfs_node *node;
+  struct file *file;
   uint32_t mode = (uint32_t)(flags & USER_O_ACCMODE);
   uint32_t access;
   uint32_t file_flags = 0;
+  int fd;
 
-  if (!copy_user_string(kernel_path, path, sizeof(kernel_path)))
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
     return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
 
   node = vfs_lookup(kernel_path);
   if (node == NULL)
@@ -260,11 +405,71 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
     return -EACCES;
 
   if ((access & VFS_ACCESS_READ) != 0)
-    file_flags |= TASK_FD_READ;
+    file_flags |= FILE_READ;
   if ((access & VFS_ACCESS_WRITE) != 0)
-    file_flags |= TASK_FD_WRITE;
+    file_flags |= FILE_WRITE;
 
-  return task_alloc_file(node, file_flags);
+  file = file_alloc_vfs(node, file_flags);
+  if (file == NULL)
+    return -ENOMEM;
+
+  fd = task_alloc_file(file);
+  if (fd < 0)
+    file_unref(file);
+  return fd;
+}
+
+static int64_t syscall_pipe(int *user_fds) {
+  struct pipe *pipe;
+  struct file *read_file;
+  struct file *write_file;
+  int read_fd;
+  int write_fd;
+
+  if (!valid_user_pointer(user_fds, 2 * sizeof(int)))
+    return -EFAULT;
+
+  pipe = pipe_alloc();
+  if (pipe == NULL)
+    return -ENOMEM;
+
+  read_file = file_alloc_pipe(pipe, FILE_READ);
+  write_file = file_alloc_pipe(pipe, FILE_WRITE);
+  if (read_file == NULL || write_file == NULL) {
+    file_unref(read_file);
+    file_unref(write_file);
+    if (read_file == NULL && write_file == NULL)
+      pipe_free(pipe);
+    return -ENOMEM;
+  }
+
+  read_fd = task_alloc_file(read_file);
+  if (read_fd < 0) {
+    file_unref(read_file);
+    file_unref(write_file);
+    return read_fd;
+  }
+
+  write_fd = task_alloc_file(write_file);
+  if (write_fd < 0) {
+    task_close_file(read_fd);
+    file_unref(write_file);
+    return write_fd;
+  }
+
+  cpu_stac();
+  user_fds[0] = read_fd;
+  user_fds[1] = write_fd;
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_dup(uint64_t oldfd) {
+  return task_dup_file((int)oldfd);
+}
+
+static int64_t syscall_dup2(uint64_t oldfd, uint64_t newfd) {
+  return task_dup2_file((int)oldfd, (int)newfd);
 }
 
 static int64_t syscall_close(uint64_t fd) {
@@ -317,15 +522,90 @@ static int64_t syscall_wait(int *status) {
   return pid;
 }
 
+static bool read_user_pointer(const char *const *array, int index,
+                              const char **result) {
+  const char *value;
+
+  if (array == NULL || (uintptr_t)array >= USER_ADDRESS_LIMIT)
+    return false;
+
+  cpu_stac();
+  value = array[index];
+  cpu_clac();
+  *result = value;
+  return true;
+}
+
+static bool fill_user_args(struct user_args *args, const char *path,
+                           const char *const *argv, const char *const *envp) {
+  size_t used = 0;
+  int index;
+
+  memset(args, 0, sizeof(*args));
+
+  if (argv != NULL) {
+    for (index = 0; index < USER_ARGS_MAX; index++) {
+      const char *source;
+
+      if (!read_user_pointer(argv, index, &source))
+        return false;
+      if (source == NULL)
+        break;
+      if (used + USER_ARG_STRING > sizeof(args->strings))
+        return false;
+      if (!copy_user_string(args->strings + used, source, USER_ARG_STRING))
+        return false;
+      args->argv[args->argc] = args->strings + used;
+      args->argc++;
+      used += strlen(args->strings + used) + 1;
+    }
+  }
+
+  if (args->argc == 0) {
+    if (strlen(path) + 1 > sizeof(args->strings))
+      return false;
+    memcpy(args->strings, path, strlen(path) + 1);
+    args->argv[0] = args->strings;
+    args->argc = 1;
+    used = strlen(path) + 1;
+  }
+
+  if (envp != NULL) {
+    for (index = 0; index < USER_ARGS_MAX; index++) {
+      const char *source;
+
+      if (!read_user_pointer(envp, index, &source))
+        return false;
+      if (source == NULL)
+        break;
+      if (used + USER_ARG_STRING > sizeof(args->strings))
+        return false;
+      if (!copy_user_string(args->strings + used, source, USER_ARG_STRING))
+        return false;
+      args->envp[args->envc] = args->strings + used;
+      args->envc++;
+      used += strlen(args->strings + used) + 1;
+    }
+  }
+
+  return true;
+}
+
 static int64_t syscall_execve(struct syscall_frame *frame) {
-  char path[128];
+  char user_path[128];
+  char path[PATH_BUFFER_SIZE];
+  struct user_args args;
   struct vfs_node *node;
+  uint64_t old_cr3;
   uint64_t cr3;
   uint64_t entry;
   uint64_t stack;
 
-  if (!copy_user_string(path, (const char *)frame->arg1, sizeof(path)))
+  if (!copy_user_string(user_path, (const char *)frame->arg1,
+                        sizeof(user_path)))
     return -EFAULT;
+  if (!resolve_path(user_path, path, sizeof(path)))
+    return -ENAMETOOLONG;
 
   node = vfs_lookup(path);
   if (node == NULL)
@@ -335,16 +615,132 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
                   VFS_ACCESS_EXEC))
     return -EACCES;
 
-  if (!user_load_program(path, &cr3, &entry, &stack))
+  if (!fill_user_args(&args, path, (const char *const *)frame->arg2,
+                      (const char *const *)frame->arg3))
+    return -E2BIG;
+  if (!user_load_program(path, &args, &cr3, &entry, &stack))
     return -ENOENT;
 
+  old_cr3 = task_current_cr3();
   task_set_current_cr3(cr3);
   paging_switch(cr3);
+  paging_destroy_address_space(old_cr3);
 
   frame->user_rip = entry;
   frame->user_rsp = stack;
   frame->user_rflags = 0x202;
   frame->number = 0;
+  return 0;
+}
+
+static int64_t syscall_chdir(const char *path) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct atto_stat info;
+
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!vfs_stat(kernel_path, &info))
+    return -ENOENT;
+  if (info.type != ATTO_STAT_DIR)
+    return -ENOTDIR;
+
+  task_set_cwd(kernel_path);
+  return 0;
+}
+
+static int64_t syscall_getcwd(char *buffer, uint64_t size) {
+  const char *cwd = task_current_cwd();
+  size_t length = strlen(cwd) + 1;
+
+  if (!valid_user_pointer(buffer, length))
+    return -EFAULT;
+  if (size < length)
+    return -ERANGE;
+
+  cpu_stac();
+  memcpy(buffer, cwd, length);
+  cpu_clac();
+
+  return (int64_t)(length - 1);
+}
+
+static int64_t syscall_mkdir(const char *path, uint64_t mode) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  char parent_path[PATH_BUFFER_SIZE];
+  const char *name;
+  struct vfs_node *parent;
+  struct vfs_node *node;
+
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!split_parent(kernel_path, parent_path, sizeof(parent_path), &name))
+    return -EINVAL;
+  (void)name;
+
+  parent = vfs_lookup(parent_path);
+  if (parent == NULL)
+    return -ENOENT;
+  if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
+    return -EACCES;
+
+  node = vfs_create(kernel_path, VFS_DIR);
+  if (node == NULL)
+    return -EEXIST;
+
+  vfs_set_metadata(node, (uint32_t)(mode & 0777), task_current_uid(),
+                   task_current_gid());
+  return 0;
+}
+
+static int64_t syscall_unlink(const char *path) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  char parent_path[PATH_BUFFER_SIZE];
+  const char *name;
+  struct vfs_node *parent;
+
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!split_parent(kernel_path, parent_path, sizeof(parent_path), &name))
+    return -EINVAL;
+  (void)name;
+
+  parent = vfs_lookup(parent_path);
+  if (parent == NULL)
+    return -ENOENT;
+  if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
+    return -EACCES;
+
+  return vfs_unlink(kernel_path);
+}
+
+static int64_t syscall_stat(const char *path, struct atto_stat *user_result) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct atto_stat result;
+
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!valid_user_pointer(user_result, sizeof(*user_result)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!vfs_stat(kernel_path, &result))
+    return -ENOENT;
+
+  cpu_stac();
+  memcpy(user_result, &result, sizeof(result));
+  cpu_clac();
   return 0;
 }
 
@@ -393,6 +789,40 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case 11:
     frame->number =
         (uint64_t)(int64_t)task_current_setuid((uint32_t)frame->arg1);
+    break;
+  case 12:
+    frame->number = (uint64_t)syscall_pipe((int *)frame->arg1);
+    break;
+  case 13:
+    frame->number = (uint64_t)syscall_dup(frame->arg1);
+    break;
+  case 14:
+    frame->number = (uint64_t)syscall_dup2(frame->arg1, frame->arg2);
+    break;
+  case 15:
+    frame->number = (uint64_t)syscall_chdir((const char *)frame->arg1);
+    break;
+  case 16:
+    frame->number = (uint64_t)syscall_getcwd((char *)frame->arg1, frame->arg2);
+    break;
+  case 17:
+    frame->number =
+        (uint64_t)syscall_mkdir((const char *)frame->arg1, frame->arg2);
+    break;
+  case 18:
+    frame->number = (uint64_t)syscall_unlink((const char *)frame->arg1);
+    break;
+  case 19:
+    frame->number = (uint64_t)syscall_stat((const char *)frame->arg1,
+                                           (struct atto_stat *)frame->arg2);
+    break;
+  case 20:
+    frame->number =
+        (uint64_t)task_send_signal((int)frame->arg1, (int)frame->arg2);
+    break;
+  case 21:
+    frame->number =
+        (uint64_t)task_set_signal_handler((int)frame->arg1, frame->arg2);
     break;
   default:
     frame->number = (uint64_t)(-ENOSYS);

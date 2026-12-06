@@ -7,8 +7,11 @@
 #define EPERM 1
 #define ENOENT 2
 #define EIO 5
+#define E2BIG 7
+#define ESRCH 3
 #define EBADF 9
 #define ECHILD 10
+#define EAGAIN 11
 #define EFAULT 14
 #define ENOMEM 12
 #define EACCES 13
@@ -19,4 +22,8 @@
 #define EMFILE 24
 #define ENOSPC 28
 #define EROFS 30
+#define EPIPE 32
+#define ERANGE 34
+#define ENAMETOOLONG 36
 #define ENOSYS 38
+#define ENOTEMPTY 39
