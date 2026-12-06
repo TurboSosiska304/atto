@@ -3,12 +3,12 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/compiler.h>
+#include <atto/gdt.h>
 #include <atto/idt.h>
 
 #include <stdint.h>
 
 #define IDT_ENTRIES 256
-#define IDT_KERNEL_CODE_SELECTOR 0x28
 #define IDT_INTERRUPT_GATE 0x8e
 
 struct idt_entry {
@@ -30,6 +30,7 @@ static struct idt_entry idt[IDT_ENTRIES];
 static struct idt_pointer idt_pointer;
 
 extern void (*const isr_stub_table[32])(void);
+extern void lapic_timer_stub(void);
 
 static void idt_set_gate(uint8_t vector, void (*handler)(void),
                          uint16_t selector, uint8_t type_attr) {
@@ -49,7 +50,10 @@ void idt_init(void) {
 
   for (vector = 0; vector < 32; vector++)
     idt_set_gate((uint8_t)vector, isr_stub_table[vector],
-                 IDT_KERNEL_CODE_SELECTOR, IDT_INTERRUPT_GATE);
+                 GDT_KERNEL_CODE_SELECTOR, IDT_INTERRUPT_GATE);
+
+  idt_set_gate(32, lapic_timer_stub, GDT_KERNEL_CODE_SELECTOR,
+               IDT_INTERRUPT_GATE);
 
   idt_pointer.limit = (uint16_t)(sizeof(idt) - 1);
   idt_pointer.base = (uint64_t)(uintptr_t)&idt;

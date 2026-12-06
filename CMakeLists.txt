@@ -35,7 +35,12 @@ add_executable(atto.elf
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
   arch/x86_64/kernel/exception_stubs.S
+  arch/x86_64/kernel/gdt.c
+  arch/x86_64/kernel/gdt_flush.S
   arch/x86_64/kernel/idt.c
+  arch/x86_64/kernel/lapic.c
+  arch/x86_64/kernel/lapic_stub.S
+  arch/x86_64/kernel/paging.c
   arch/x86_64/kernel/serial.c
   init/main.c
   kernel/panic.c

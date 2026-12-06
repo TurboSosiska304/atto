@@ -5,7 +5,9 @@
 #include <atto/boot.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
+#include <atto/gdt.h>
 #include <atto/idt.h>
+#include <atto/lapic.h>
 #include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -34,6 +36,9 @@ void kernel_main(const struct boot_info *info) {
   }
 #endif
 
+  gdt_init();
+  printk("atto: gdt loaded\n");
+
   idt_init();
   printk("atto: idt loaded\n");
 
@@ -56,6 +61,23 @@ void kernel_main(const struct boot_info *info) {
       panic("HHDM probe failed for page=%p", (void *)page);
 
     printk("atto: first page=%p\n", (void *)page);
+  }
+
+  if (lapic_init()) {
+    printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
+           (unsigned int)lapic_version());
+    lapic_timer_start(1000000);
+    printk("atto: lapic timer started\n");
+
+    cpu_enable_interrupts();
+    while (lapic_timer_ticks() < 10)
+      cpu_wait_for_interrupt();
+    cpu_disable_interrupts();
+    lapic_timer_stop();
+
+    printk("atto: lapic ticks=%u\n", (unsigned int)lapic_timer_ticks());
+  } else {
+    printk("atto: lapic unavailable\n");
   }
 
 #ifdef CONFIG_ATTO_TEST_PANIC

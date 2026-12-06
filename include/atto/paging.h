@@ -1,0 +1,24 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define PAGING_PRESENT (1ULL << 0)
+#define PAGING_WRITABLE (1ULL << 1)
+#define PAGING_USER (1ULL << 2)
+#define PAGING_WRITE_THROUGH (1ULL << 3)
+#define PAGING_CACHE_DISABLE (1ULL << 4)
+#define PAGING_ACCESSED (1ULL << 5)
+#define PAGING_DIRTY (1ULL << 6)
+#define PAGING_HUGE (1ULL << 7)
+#define PAGING_GLOBAL (1ULL << 8)
+#define PAGING_NO_EXECUTE (1ULL << 63)
+
+#define PAGING_ADDRESS_MASK 0x000ffffffffff000ULL
+
+bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
+uint64_t paging_virt_to_phys(uint64_t virt);

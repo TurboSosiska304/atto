@@ -5,10 +5,10 @@ landed. It is a working agreement, not a specification frozen forever.
 
 ## Status
 
-The first boot milestone and the early physical memory allocator are
-implemented: Limine entry, serial console, IDT, panic path, memory-map parsing,
-and a bump page allocator with an HHDM probe. Next are GDT/TSS, the LAPIC timer,
-keyboard input, and then paging with buddy and slab allocators.
+The first boot milestone, the early physical memory allocator, GDT/TSS, kernel
+page-table mapping, and the LAPIC timer are implemented. The boot path waits
+for ten timer ticks before halting. Next are a real virtual address space with
+W^X, buddy and slab allocators, and then the scheduler.
 
 ## Platform
 

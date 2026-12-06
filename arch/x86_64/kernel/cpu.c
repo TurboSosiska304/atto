@@ -12,6 +12,10 @@ void cpu_enable_interrupts(void) {
   __asm__ volatile("sti" : : : "memory");
 }
 
+void cpu_wait_for_interrupt(void) {
+  __asm__ volatile("hlt" : : : "memory");
+}
+
 ATTO_NORETURN void cpu_halt_forever(void) {
   for (;;) {
     __asm__ volatile("cli; hlt" : : : "memory");

@@ -121,8 +121,10 @@ console, loads an IDT, and can panic cleanly.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
-- [x] Boot memory map and early physical page allocator
-- [ ] Virtual memory and paging
+- [x] GDT/TSS and LAPIC timer interrupts
+- [x] Boot memory map, HHDM probe, and early physical page allocator
+- [x] Kernel page-table mapping helper for MMIO
+- [ ] Virtual address space management and W^X
 - [ ] Buddy and slab allocators
 - [ ] Scheduler and tasks
 - [ ] VFS and a first filesystem
