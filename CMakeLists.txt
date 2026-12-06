@@ -14,6 +14,7 @@ option(ATTO_TEST_EXCEPTION "Trigger a page fault during boot" OFF)
 option(ATTO_DEBUG_MEMMAP "Print the boot memory map" OFF)
 option(ATTO_DEBUG_MM "Print memory allocator state" OFF)
 option(ATTO_DEBUG_PAGING "Print page-table entries for user code" OFF)
+option(ATTO_TEST_USB_HID "Run USB HID parser self-test at boot" OFF)
 
 set(ATTO_LIMINE_DIR "${CMAKE_SOURCE_DIR}/external/limine" CACHE PATH
     "Directory containing the pinned Limine release")
@@ -54,6 +55,7 @@ add_executable(atto.elf
   block/block.c
   drivers/ata/ahci.c
   drivers/nvme/nvme.c
+  drivers/usb/hid.c
   drivers/usb/xhci.c
   fs/file.c
   fs/initramfs.c
@@ -115,6 +117,10 @@ endif()
 
 if(ATTO_DEBUG_PAGING)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_DEBUG_PAGING=1)
+endif()
+
+if(ATTO_TEST_USB_HID)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_USB_HID=1)
 endif()
 
 set_target_properties(atto.elf PROPERTIES
@@ -452,6 +458,12 @@ add_custom_target(nvme-check
 
 add_custom_target(usb-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(usb-hid-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-hid-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
