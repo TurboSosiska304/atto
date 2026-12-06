@@ -4,9 +4,24 @@
 
 #include "libc/atto.h"
 
-int main(void) {
-  static const char msg[] = "hello from /bin/hello\n";
+static void write_str(const char *s) {
+  write(1, s, strlen(s));
+}
 
+int main(int argc, char **argv, char **envp) {
+  static const char msg[] = "hello from /bin/hello\n";
+  int i;
+
+  (void)envp;
+  if (argc > 1) {
+    write_str("hello args:");
+    for (i = 1; i < argc; i++) {
+      write_str(" ");
+      if (argv[i] != NULL)
+        write_str(argv[i]);
+    }
+    write_str("\n");
+  }
   write(1, msg, sizeof(msg) - 1);
   return 0;
 }

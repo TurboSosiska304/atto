@@ -11,6 +11,27 @@
 #define O_WRONLY 1
 #define O_RDWR 2
 
+#define STAT_TYPE_DIR 1
+#define STAT_TYPE_FILE 2
+
+#define SIGINT 2
+#define SIGKILL 9
+#define SIGSEGV 11
+#define SIGTERM 15
+#define SIGCHLD 17
+
+#define SIG_DFL 0UL
+#define SIG_IGN 1UL
+
+struct stat {
+  uint64_t size;
+  uint32_t mode;
+  uint32_t uid;
+  uint32_t gid;
+  uint32_t type;
+  uint32_t pad;
+};
+
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
@@ -29,6 +50,16 @@ int wait(int *status);
 int getpid(void);
 int getuid(void);
 int setuid(unsigned int uid);
+int pipe(int fds[2]);
+int dup(int oldfd);
+int dup2(int oldfd, int newfd);
+int chdir(const char *path);
+long getcwd(char *buf, size_t size);
+int mkdir(const char *path, unsigned int mode);
+int unlink(const char *path);
+int stat(const char *path, struct stat *buf);
+int kill(int pid, int sig);
+unsigned long signal(int sig, unsigned long handler);
 
 int puts(const char *s);
 int putchar(int c);
