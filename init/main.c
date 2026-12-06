@@ -18,6 +18,7 @@
 #include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/ps2.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -39,6 +40,7 @@ static void worker(void *arg) {
 
 void kernel_main(const struct boot_info *info) {
   console_init();
+  ps2_init();
   paging_init();
   printk("atto: booted\n");
 
