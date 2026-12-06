@@ -22,6 +22,7 @@
 #include <atto/syscall.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
+#include <atto/xhci.h>
 
 #include <stdint.h>
 
@@ -209,6 +210,7 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: no pci devices\n");
 
   (void)ahci_init();
+  (void)xhci_init();
   block_publish_devices();
   block_print_devices();
 

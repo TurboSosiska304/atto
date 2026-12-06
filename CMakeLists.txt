@@ -53,6 +53,7 @@ add_executable(atto.elf
   arch/x86_64/kernel/user.c
   block/block.c
   drivers/ata/ahci.c
+  drivers/usb/xhci.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
@@ -139,6 +140,7 @@ set(ATTO_DUPTEST_ELF "${CMAKE_BINARY_DIR}/duptest.elf")
 set(ATTO_SIGTEST_ELF "${CMAKE_BINARY_DIR}/sigtest.elf")
 set(ATTO_COWTEST_ELF "${CMAKE_BINARY_DIR}/cowtest.elf")
 set(ATTO_DISKTEST_ELF "${CMAKE_BINARY_DIR}/disktest.elf")
+set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -284,6 +286,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_USBTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_USBTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/usbtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/usbtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user usbtest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -336,6 +353,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DISKTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/disktest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_USBTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/usbtest"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -349,6 +369,7 @@ add_custom_command(
           "${ATTO_SIGTEST_ELF}"
           "${ATTO_COWTEST_ELF}"
           "${ATTO_DISKTEST_ELF}"
+          "${ATTO_USBTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -398,6 +419,12 @@ add_custom_target(shell-check
 
 add_custom_target(disk-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/disk-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(usb-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
