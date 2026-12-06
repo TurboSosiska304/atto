@@ -6,7 +6,11 @@
 
 #include <atto/compiler.h>
 
+#include <stdint.h>
+
 ATTO_NORETURN void cpu_halt_forever(void);
 void cpu_disable_interrupts(void);
 void cpu_enable_interrupts(void);
 void cpu_wait_for_interrupt(void);
+uint64_t cpu_save_flags(void);
+void cpu_restore_flags(uint64_t flags);

@@ -11,9 +11,18 @@
 #include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/sched.h>
 #include <atto/slab.h>
 
 #include <stdint.h>
+
+static volatile unsigned int workers_done;
+
+static void worker(void *arg) {
+  printk("atto: worker %s\n", (const char *)arg);
+  workers_done++;
+  task_exit();
+}
 
 void kernel_main(const struct boot_info *info) {
   console_init();
@@ -101,19 +110,26 @@ void kernel_main(const struct boot_info *info) {
   }
   printk("atto: slab ready\n");
 
+  sched_init();
+  if (task_create("worker-a", worker, "a", 2) == NULL)
+    panic("failed to create worker a");
+  if (task_create("worker-b", worker, "b", 2) == NULL)
+    panic("failed to create worker b");
+
   if (lapic_init()) {
     printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
            (unsigned int)lapic_version());
     lapic_timer_start(1000000);
-    printk("atto: lapic timer started\n");
+    printk("atto: scheduler started\n");
 
     cpu_enable_interrupts();
-    while (lapic_timer_ticks() < 10)
+    while (workers_done < 2)
       cpu_wait_for_interrupt();
     cpu_disable_interrupts();
     lapic_timer_stop();
 
-    printk("atto: lapic ticks=%u\n", (unsigned int)lapic_timer_ticks());
+    printk("atto: scheduler done, ticks=%u\n",
+           (unsigned int)lapic_timer_ticks());
   } else {
     printk("atto: lapic unavailable\n");
   }

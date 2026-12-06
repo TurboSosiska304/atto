@@ -127,7 +127,7 @@ console, loads an IDT, and can panic cleanly.
 - [ ] Virtual address space management and W^X
 - [x] Buddy physical page allocator
 - [x] Slab allocator
-- [ ] Scheduler and tasks
+- [x] Preemptive round-robin scheduler and kernel threads
 - [ ] VFS and a first filesystem
 - [ ] Syscall interface
 - [ ] User space

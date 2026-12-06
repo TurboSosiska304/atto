@@ -5,6 +5,7 @@
 #include <atto/lapic.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
+#include <atto/sched.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -121,4 +122,5 @@ void lapic_eoi(void) {
 void lapic_timer_handler(void) {
   timer_ticks++;
   lapic_eoi();
+  sched_tick();
 }

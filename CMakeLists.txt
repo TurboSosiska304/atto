@@ -33,6 +33,7 @@ endif()
 add_executable(atto.elf
   arch/x86_64/boot/entry.S
   arch/x86_64/boot/limine.c
+  arch/x86_64/kernel/context_switch.S
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
   arch/x86_64/kernel/exception_stubs.S
@@ -45,6 +46,7 @@ add_executable(atto.elf
   arch/x86_64/kernel/serial.c
   init/main.c
   kernel/panic.c
+  kernel/sched.c
   kernel/printk.c
   lib/string.c
   mm/phys.c
