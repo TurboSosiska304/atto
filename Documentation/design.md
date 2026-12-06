@@ -17,8 +17,12 @@ minimal `/bin/sh` now run on top of an ELF loader and `execve`. The shell can
 `open`/`read`/`close`, and drop from root to a regular uid. Pipes, `dup`/`dup2`,
 directory operations (`mkdir`, `unlink`, `stat`, `chdir`, `getcwd`), `argc`/
 `argv`/`envp` passing, minimal signals, copy-on-write `fork`, and freed user
-address spaces are implemented too. Next are more POSIX syscalls, wait queues,
-and device drivers.
+address spaces are implemented too. PCI enumeration, uncached MMIO mappings,
+contiguous DMA buffers, a block layer, AHCI and NVMe block drivers, and an
+xHCI USB mass storage driver are implemented. The storage drivers poll their
+hardware and expose block devices under `/dev`. Next are partition tables,
+on-disk filesystems, interrupt-driven I/O, networking, and more POSIX
+syscalls.
 
 ## Platform
 
@@ -74,6 +78,10 @@ and device drivers.
   with a software COW bit, and copied lazily on a write fault. User address
   spaces are destroyed on `execve` and when a task is reaped, freeing data
   pages and page-table pages.
+- Device MMIO is mapped into a dedicated uncached kernel window before user
+  address spaces are created, so every process inherits the mapping.
+- DMA buffers are physically contiguous allocations from the buddy allocator,
+  zeroed before use and released with the matching size.
 - Stack canaries and W^X as soon as paging is active.
 - SMEP/SMAP when entering user mode.
 - KASLR once the kernel is relocatable.
@@ -123,10 +131,28 @@ Order of work:
 2. LAPIC timer;
 3. PS/2 keyboard;
 4. framebuffer text console;
-5. PCI and virtio devices.
+5. PCI enumeration and BAR mapping;
+6. AHCI and NVMe storage;
+7. xHCI and USB mass storage.
 
-The serial console is the primary debug output even after the framebuffer
-exists.
+The first storage drivers poll their hardware; MSI, MSI-X, and IOAPIC routing
+come later. The serial console remains the primary debug output even after
+the framebuffer exists.
+
+## Storage
+
+- Drivers register a `struct block_device` with a name, sector count, sector
+  size, and read/write operations. The block layer adds byte-oriented helpers
+  and publishes `/dev/<name>` nodes.
+- AHCI handles SATA HDD/SSD devices with READ/WRITE DMA EXT. NVMe uses one
+  admin queue and one I/O queue pair with PRP1 transfers. USB mass storage
+  uses the bulk-only transport with SCSI READ(10)/WRITE(10).
+- Device names are `sda`, `sdb`, ..., `nvme0n1`, and `usb0`, so transports can
+  coexist.
+- Polling is deliberate for the first milestone: it avoids interrupt routing
+  while the data path is being validated.
+- The whole device is exposed as one block node. Partition tables and
+  filesystems are separate work.
 
 ## Filesystems
 
@@ -135,7 +161,7 @@ exists.
   the user ELF loader.
 - VFS nodes carry `uid`, `gid`, and permission bits. Root bypasses checks;
   regular users use owner/group/other bits.
-- Block layer and ext2 later.
+- The block layer exists; partition tables and ext2/FAT are next.
 - The VFS interface should not assume a block device.
 
 ## Networking
