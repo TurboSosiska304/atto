@@ -126,7 +126,7 @@ console, loads an IDT, and can panic cleanly.
 - [x] Kernel page-table mapping helper for MMIO
 - [ ] Virtual address space management and W^X
 - [x] Buddy physical page allocator
-- [ ] Slab allocator
+- [x] Slab allocator
 - [ ] Scheduler and tasks
 - [ ] VFS and a first filesystem
 - [ ] Syscall interface

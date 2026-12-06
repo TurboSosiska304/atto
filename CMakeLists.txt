@@ -48,6 +48,7 @@ add_executable(atto.elf
   kernel/printk.c
   lib/string.c
   mm/phys.c
+  mm/slab.c
 )
 
 target_include_directories(atto.elf PRIVATE

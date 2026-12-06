@@ -11,6 +11,7 @@
 #include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/slab.h>
 
 #include <stdint.h>
 
@@ -79,6 +80,26 @@ void kernel_main(const struct boot_info *info) {
       phys_free_order(block, 2);
     }
   }
+
+  slab_init();
+  {
+    void *objects[300];
+    size_t index;
+
+    for (index = 0; index < 300; index++) {
+      objects[index] = kmalloc(32);
+      if (objects[index] == NULL)
+        panic("slab allocation failed");
+      *(uint64_t *)objects[index] = 0x5a5a5a5a5a5a5a5aULL;
+    }
+
+    for (index = 0; index < 300; index++) {
+      if (*(uint64_t *)objects[index] != 0x5a5a5a5a5a5a5a5aULL)
+        panic("slab pattern mismatch");
+      kfree(objects[index]);
+    }
+  }
+  printk("atto: slab ready\n");
 
   if (lapic_init()) {
     printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
