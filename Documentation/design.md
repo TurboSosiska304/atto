@@ -8,9 +8,9 @@ landed. It is a working agreement, not a specification frozen forever.
 The first boot milestone, GDT/TSS, kernel page-table mapping, the LAPIC
 timer, a buddy physical page allocator, a slab allocator, a preemptive
 round-robin scheduler with kernel threads, a small VFS, a cpio initramfs, and a
-first user-mode init are implemented. The init uses `syscall`/`sysret` for
-write and exit. Next are per-process address spaces with W^X and SMEP/SMAP, a
-small libc, and a shell.
+first user-mode init are implemented. The init runs in its own PML4 and uses
+`syscall`/`sysret` for write and exit. Next are W^X for all user mappings,
+SMEP/SMAP, a small libc, and a shell.
 
 ## Platform
 
@@ -44,6 +44,9 @@ small libc, and a shell.
   kernel objects.
 - Virtual memory: higher-half kernel, user space in the lower half, W^X once
   paging is under kernel control.
+- Each user process gets its own PML4. The kernel copies the higher-half and
+  HHDM entries into every process so the kernel can keep running after a CR3
+  switch. Kernel mappings added later must be propagated explicitly.
 - Stack canaries and W^X as soon as paging is active.
 - SMEP/SMAP when entering user mode.
 - KASLR once the kernel is relocatable.

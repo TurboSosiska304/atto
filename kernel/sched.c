@@ -4,6 +4,7 @@
 
 #include <atto/compiler.h>
 #include <atto/cpu.h>
+#include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
@@ -33,6 +34,7 @@ struct task {
   unsigned int quantum;
   unsigned int ticks;
   uint64_t stack_top;
+  uint64_t cr3;
   uint64_t user_entry;
   uint64_t user_stack;
   bool is_user;
@@ -78,6 +80,7 @@ void sched_init(void) {
   boot_task.state = TASK_RUNNING;
   boot_task.quantum = TASK_DEFAULT_QUANTUM;
   boot_task.ticks = 0;
+  boot_task.cr3 = paging_kernel_cr3();
 
   current_task = &boot_task;
   ready_head = NULL;
@@ -154,6 +157,7 @@ void schedule(void) {
   next->state = TASK_RUNNING;
   current_task = next;
   cpu_set_kernel_stack(next->stack_top);
+  paging_switch(next->cr3);
   context_switch(&previous->rsp, next->rsp);
   cpu_restore_flags(flags);
 }
@@ -205,6 +209,7 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
   task->state = TASK_READY;
   task->quantum = quantum != 0 ? quantum : TASK_DEFAULT_QUANTUM;
   task->ticks = 0;
+  task->cr3 = paging_kernel_cr3();
   task->user_entry = 0;
   task->user_stack = 0;
   task->is_user = false;
@@ -233,8 +238,8 @@ struct task *task_create(const char *name, void (*entry)(void *), void *arg,
   return task;
 }
 
-struct task *task_create_user(const char *name, uint64_t entry, uint64_t stack,
-                              unsigned int quantum) {
+struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
+                              uint64_t stack, unsigned int quantum) {
   struct task *task = task_alloc(name, quantum);
 
   if (task == NULL)
@@ -242,6 +247,7 @@ struct task *task_create_user(const char *name, uint64_t entry, uint64_t stack,
 
   task->entry = user_task_start;
   task->arg = task;
+  task->cr3 = cr3;
   task->user_entry = entry;
   task->user_stack = stack;
   task->is_user = true;

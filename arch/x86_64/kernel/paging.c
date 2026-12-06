@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/paging.h>
+#include <atto/printk.h>
 #include <atto/phys.h>
 #include <atto/string.h>
 
@@ -12,11 +13,60 @@
 
 #define PAGING_ENTRIES 512
 
+static uint64_t kernel_cr3;
+static uint64_t current_cr3;
+
 static uint64_t read_cr3(void) {
   uint64_t value;
 
   __asm__ volatile("mov %%cr3, %0" : "=r"(value));
   return value;
+}
+
+static void write_cr3(uint64_t value) {
+  __asm__ volatile("mov %0, %%cr3" : : "r"(value) : "memory");
+}
+
+void paging_init(void) {
+  kernel_cr3 = read_cr3() & PAGING_ADDRESS_MASK;
+  current_cr3 = kernel_cr3;
+}
+
+uint64_t paging_kernel_cr3(void) {
+  return kernel_cr3;
+}
+
+void paging_switch(uint64_t cr3) {
+  cr3 &= PAGING_ADDRESS_MASK;
+
+  if (cr3 == 0 || cr3 == current_cr3)
+    return;
+
+  write_cr3(cr3);
+  current_cr3 = cr3;
+}
+
+uint64_t paging_create_address_space(void) {
+  uint64_t *kernel_pml4;
+  uint64_t *pml4;
+  uint64_t cr3;
+  size_t index;
+
+  if (kernel_cr3 == 0)
+    return 0;
+
+  cr3 = phys_alloc_page();
+  if (cr3 == 0)
+    return 0;
+
+  pml4 = phys_to_virt(cr3);
+  kernel_pml4 = phys_to_virt(kernel_cr3);
+
+  memset(pml4, 0, ATTO_PAGE_SIZE);
+  for (index = 256; index < PAGING_ENTRIES; index++)
+    pml4[index] = kernel_pml4[index] & ~PAGING_USER;
+
+  return cr3;
 }
 
 static uint64_t *table_from_entry(uint64_t entry) {
@@ -50,8 +100,9 @@ static uint64_t *next_table(uint64_t *table, uint16_t index, bool *ok,
   return next;
 }
 
-bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
-  uint64_t *pml4 = phys_to_virt(read_cr3() & PAGING_ADDRESS_MASK);
+bool paging_map_page_in(uint64_t cr3, uint64_t virt, uint64_t phys,
+                        uint64_t flags) {
+  uint64_t *pml4 = phys_to_virt(cr3 & PAGING_ADDRESS_MASK);
   uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
   uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
   uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);
@@ -75,12 +126,27 @@ bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
     return false;
 
   pt[pt_index] = (phys & PAGING_ADDRESS_MASK) | flags | PAGING_PRESENT;
-  __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+
+#ifdef CONFIG_ATTO_DEBUG_PAGING
+  if (virt == 0x0000004000000000ULL) {
+    printk("atto: pml4e=%p pdpte=%p pde=%p pte=%p\n",
+           (void *)pml4[pml4_index], (void *)pdpt[pdpt_index],
+           (void *)pd[pd_index], (void *)pt[pt_index]);
+  }
+#endif
+
+  if ((cr3 & PAGING_ADDRESS_MASK) == current_cr3)
+    __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+
   return true;
 }
 
+bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
+  return paging_map_page_in(current_cr3, virt, phys, flags);
+}
+
 uint64_t paging_virt_to_phys(uint64_t virt) {
-  uint64_t *pml4 = phys_to_virt(read_cr3() & PAGING_ADDRESS_MASK);
+  uint64_t *pml4 = phys_to_virt(current_cr3);
   uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
   uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
   uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);

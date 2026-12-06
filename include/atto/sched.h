@@ -11,8 +11,8 @@ struct task;
 void sched_init(void);
 struct task *task_create(const char *name, void (*entry)(void *), void *arg,
                          unsigned int quantum);
-struct task *task_create_user(const char *name, uint64_t entry, uint64_t stack,
-                              unsigned int quantum);
+struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
+                              uint64_t stack, unsigned int quantum);
 void sched_enqueue(struct task *task);
 void sched_tick(void);
 void schedule(void);

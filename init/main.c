@@ -9,6 +9,7 @@
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
 #include <atto/lapic.h>
+#include <atto/paging.h>
 #include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -31,6 +32,7 @@ static void worker(void *arg) {
 
 void kernel_main(const struct boot_info *info) {
   console_init();
+  paging_init();
   printk("atto: booted\n");
 
   if (info->hhdm_available)
@@ -173,6 +175,12 @@ void kernel_main(const struct boot_info *info) {
   }
   printk("atto: initramfs ready\n");
 
+  bool lapic_available = lapic_init();
+
+  if (lapic_available)
+    printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
+           (unsigned int)lapic_version());
+
   sched_init();
   if (task_create("worker-a", worker, "a", 2) == NULL)
     panic("failed to create worker a");
@@ -180,18 +188,17 @@ void kernel_main(const struct boot_info *info) {
     panic("failed to create worker b");
 
   {
+    uint64_t user_cr3;
     uint64_t user_entry;
     uint64_t user_stack;
 
-    if (!user_load_init(&user_entry, &user_stack))
+    if (!user_load_init(&user_cr3, &user_entry, &user_stack))
       panic("failed to load /init");
-    if (task_create_user("init", user_entry, user_stack, 4) == NULL)
+    if (task_create_user("init", user_cr3, user_entry, user_stack, 4) == NULL)
       panic("failed to create init task");
   }
 
-  if (lapic_init()) {
-    printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
-           (unsigned int)lapic_version());
+  if (lapic_available) {
     lapic_timer_start(1000000);
     printk("atto: scheduler started\n");
 

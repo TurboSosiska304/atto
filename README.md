@@ -120,14 +120,16 @@ is architecture-independent and must not include architecture-private headers.
 
 Early development: the kernel boots on x86_64 via Limine, reaches the serial
 console, manages memory, runs a preemptive scheduler, serves a VFS and cpio
-initramfs, and starts a first user-mode init through `syscall`/`sysret`.
+initramfs, and starts a first user-mode init in its own address space through
+`syscall`/`sysret`.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
 - [x] GDT/TSS and LAPIC timer interrupts
 - [x] Boot memory map, HHDM probe, and early physical page allocator
 - [x] Kernel page-table mapping helper for MMIO
-- [ ] Virtual address space management and W^X
+- [x] Per-process address spaces
+- [ ] W^X for all user mappings, SMEP/SMAP, KASLR
 - [x] Buddy physical page allocator
 - [x] Slab allocator
 - [x] Preemptive round-robin scheduler and kernel threads

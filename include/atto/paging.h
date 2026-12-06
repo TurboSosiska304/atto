@@ -20,5 +20,12 @@
 
 #define PAGING_ADDRESS_MASK 0x000ffffffffff000ULL
 
+void paging_init(void);
+uint64_t paging_kernel_cr3(void);
+uint64_t paging_create_address_space(void);
+void paging_switch(uint64_t cr3);
+
 bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
+bool paging_map_page_in(uint64_t cr3, uint64_t virt, uint64_t phys,
+                        uint64_t flags);
 uint64_t paging_virt_to_phys(uint64_t virt);

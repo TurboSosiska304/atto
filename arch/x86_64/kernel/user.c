@@ -18,9 +18,10 @@
 
 static volatile bool init_exited;
 
-bool user_load_init(uint64_t *entry, uint64_t *stack) {
+bool user_load_init(uint64_t *cr3, uint64_t *entry, uint64_t *stack) {
   struct vfs_node *node = vfs_lookup("/init");
   uint8_t image[USER_MAX_IMAGE];
+  uint64_t address_space;
   int size;
   size_t pages;
   size_t copied = 0;
@@ -31,6 +32,10 @@ bool user_load_init(uint64_t *entry, uint64_t *stack) {
 
   size = vfs_read(node, image, sizeof(image), 0);
   if (size <= 0)
+    return false;
+
+  address_space = paging_create_address_space();
+  if (address_space == 0)
     return false;
 
   pages = ((size_t)size + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
@@ -53,7 +58,9 @@ bool user_load_init(uint64_t *entry, uint64_t *stack) {
     memcpy(page, image + copied, chunk);
     copied += chunk;
 
-    if (!paging_map_page(USER_BASE + index * ATTO_PAGE_SIZE, phys, PAGING_USER))
+    if (!paging_map_page_in(address_space,
+                            USER_BASE + index * ATTO_PAGE_SIZE, phys,
+                            PAGING_USER))
       return false;
   }
 
@@ -64,11 +71,12 @@ bool user_load_init(uint64_t *entry, uint64_t *stack) {
       return false;
 
     memset(phys_to_virt(stack_phys), 0, ATTO_PAGE_SIZE);
-    if (!paging_map_page(USER_STACK_TOP - ATTO_PAGE_SIZE, stack_phys,
-                         PAGING_USER | PAGING_WRITABLE))
+    if (!paging_map_page_in(address_space, USER_STACK_TOP - ATTO_PAGE_SIZE,
+                            stack_phys, PAGING_USER | PAGING_WRITABLE))
       return false;
   }
 
+  *cr3 = address_space;
   *entry = USER_BASE;
   *stack = USER_STACK_TOP;
   return true;
