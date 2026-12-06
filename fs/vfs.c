@@ -12,35 +12,78 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VFS_NAME_SIZE 32
 #define VFS_MAX_FILE_SIZE 2048
 #define VFS_MAX_PATH_SIZE 128
 
-struct vfs_node {
-  char name[VFS_NAME_SIZE];
-  enum vfs_type type;
-  size_t size;
-  void *data;
-  struct block_device *block;
-  struct vfs_node *parent;
-  struct vfs_node *children;
-  struct vfs_node *next;
-  bool read_only;
-  uint32_t mode;
-  uint32_t uid;
-  uint32_t gid;
-};
-
 static struct vfs_node *root;
+static const struct vfs_ops ram_ops;
 
-static struct vfs_node *find_child(struct vfs_node *parent, const char *name,
+static bool split_path(const char *path, char *parent_path, size_t parent_size,
+                       const char **name, size_t *name_length) {
+  const char *end;
+  const char *start;
+  size_t length;
+  size_t parent_length;
+
+  if (path == NULL || path[0] != '/')
+    return false;
+
+  end = path + strlen(path);
+  while (end > path && end[-1] == '/')
+    end--;
+
+  start = end;
+  while (start > path && start[-1] != '/')
+    start--;
+
+  length = (size_t)(end - start);
+  if (length == 0 || length >= VFS_NAME_SIZE)
+    return false;
+
+  parent_length = (size_t)(start - path);
+  if (parent_length == 0 || parent_length >= parent_size)
+    return false;
+
+  memcpy(parent_path, path, parent_length);
+  parent_path[parent_length] = '\0';
+
+  *name = start;
+  *name_length = length;
+  return true;
+}
+
+struct vfs_node *vfs_alloc_node(enum vfs_type type, const struct vfs_ops *ops,
+                                void *private_data) {
+  struct vfs_node *node = kmalloc(sizeof(*node));
+
+  if (node == NULL)
+    return NULL;
+
+  memset(node, 0, sizeof(*node));
+  node->type = type;
+  node->ops = ops;
+  node->private_data = private_data;
+  node->mode = type == VFS_DIR ? 0755 : 0644;
+  return node;
+}
+
+void vfs_free_node(struct vfs_node *node) {
+  if (node == NULL)
+    return;
+
+  if (node->ops != NULL && node->ops->destroy != NULL)
+    node->ops->destroy(node);
+  kfree(node);
+}
+
+static struct vfs_node *ram_lookup(struct vfs_node *dir, const char *name,
                                    size_t length) {
   struct vfs_node *child;
 
-  if (parent == NULL || parent->type != VFS_DIR)
+  if (dir == NULL || dir->type != VFS_DIR)
     return NULL;
 
-  for (child = parent->children; child != NULL; child = child->next) {
+  for (child = dir->children; child != NULL; child = child->next) {
     if (strlen(child->name) == length && memcmp(child->name, name, length) == 0)
       return child;
   }
@@ -48,18 +91,159 @@ static struct vfs_node *find_child(struct vfs_node *parent, const char *name,
   return NULL;
 }
 
+static int ram_read(struct vfs_node *node, void *buffer, size_t size,
+                    size_t offset) {
+  size_t available;
+
+  if (node->type != VFS_FILE)
+    return -EISDIR;
+  if (size == 0 || offset >= node->size)
+    return 0;
+  if (node->data == NULL)
+    return -EIO;
+
+  available = node->size - offset;
+  if (size > available)
+    size = available;
+
+  memcpy(buffer, (const uint8_t *)node->data + offset, size);
+  return (int)size;
+}
+
+static int ram_write(struct vfs_node *node, const void *buffer, size_t size,
+                     size_t offset) {
+  size_t new_size;
+
+  if (node->type != VFS_FILE)
+    return -EISDIR;
+  if (node->read_only)
+    return -EROFS;
+  if (size == 0)
+    return 0;
+  if (size > VFS_MAX_FILE_SIZE || offset > VFS_MAX_FILE_SIZE ||
+      size > VFS_MAX_FILE_SIZE - offset)
+    return -ENOSPC;
+
+  new_size = offset + size;
+
+  if (new_size > node->size) {
+    void *new_data = kmalloc(new_size);
+
+    if (new_data == NULL)
+      return -ENOMEM;
+
+    memset(new_data, 0, new_size);
+    if (node->data != NULL && node->size != 0)
+      memcpy(new_data, node->data, node->size);
+
+    if (node->data != NULL)
+      kfree(node->data);
+
+    node->data = new_data;
+    node->size = new_size;
+  }
+
+  memcpy((uint8_t *)node->data + offset, buffer, size);
+  return (int)size;
+}
+
+static int ram_create(struct vfs_node *dir, const char *name,
+                      enum vfs_type type, uint32_t mode,
+                      struct vfs_node **result) {
+  struct vfs_node *node;
+  size_t length;
+
+  if (dir == NULL || dir->type != VFS_DIR)
+    return -ENOTDIR;
+
+  length = strlen(name);
+  if (length == 0 || length >= VFS_NAME_SIZE)
+    return -EINVAL;
+  if (ram_lookup(dir, name, length) != NULL)
+    return -EEXIST;
+
+  node = vfs_alloc_node(type, &ram_ops, NULL);
+  if (node == NULL)
+    return -ENOMEM;
+
+  memcpy(node->name, name, length);
+  node->name[length] = '\0';
+  node->parent = dir;
+  node->mode = mode != 0 ? (mode & 07777) : (type == VFS_DIR ? 0755 : 0644);
+  node->next = dir->children;
+  dir->children = node;
+
+  if (result != NULL)
+    *result = node;
+  return 0;
+}
+
+static int ram_unlink(struct vfs_node *dir, const char *name) {
+  struct vfs_node *node;
+  struct vfs_node **link;
+  size_t length;
+
+  if (dir == NULL || dir->type != VFS_DIR)
+    return -ENOTDIR;
+
+  length = strlen(name);
+  node = ram_lookup(dir, name, length);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->read_only)
+    return -EROFS;
+  if (node->type == VFS_DIR && node->children != NULL)
+    return -ENOTEMPTY;
+
+  link = &dir->children;
+  while (*link != NULL && *link != node)
+    link = &(*link)->next;
+  if (*link != node)
+    return -ENOENT;
+  *link = node->next;
+
+  vfs_free_node(node);
+  return 0;
+}
+
+static bool ram_stat(struct vfs_node *node, struct atto_stat *result) {
+  result->size = node->size;
+  result->mode = node->mode;
+  result->uid = node->uid;
+  result->gid = node->gid;
+  result->type =
+      node->type == VFS_DIR
+          ? ATTO_STAT_DIR
+          : (node->type == VFS_BLOCK ? ATTO_STAT_BLOCK : ATTO_STAT_FILE);
+  result->pad = 0;
+  return true;
+}
+
+static void ram_destroy(struct vfs_node *node) {
+  if (!node->read_only && node->data != NULL) {
+    kfree(node->data);
+    node->data = NULL;
+  }
+}
+
+static const struct vfs_ops ram_ops = {
+    .lookup = ram_lookup,
+    .read = ram_read,
+    .write = ram_write,
+    .create = ram_create,
+    .unlink = ram_unlink,
+    .stat = ram_stat,
+    .destroy = ram_destroy,
+};
+
 bool vfs_init(void) {
-  root = kmalloc(sizeof(*root));
+  root = vfs_alloc_node(VFS_DIR, &ram_ops, NULL);
   if (root == NULL)
     return false;
 
-  memset(root, 0, sizeof(*root));
-  root->type = VFS_DIR;
   root->name[0] = '/';
   root->name[1] = '\0';
   root->mode = 0755;
-  root->uid = 0;
-  root->gid = 0;
   return true;
 }
 
@@ -84,7 +268,12 @@ struct vfs_node *vfs_lookup(const char *path) {
     while (cursor[length] != '\0' && cursor[length] != '/')
       length++;
 
-    node = find_child(node, start, length);
+    if (node->mount_root != NULL)
+      node = node->mount_root;
+    if (node->type != VFS_DIR || node->ops == NULL || node->ops->lookup == NULL)
+      return NULL;
+
+    node = node->ops->lookup(node, start, length);
     if (node == NULL)
       return NULL;
 
@@ -96,58 +285,39 @@ struct vfs_node *vfs_lookup(const char *path) {
   return node;
 }
 
-struct vfs_node *vfs_create(const char *path, enum vfs_type type) {
-  struct vfs_node *parent;
-  struct vfs_node *node;
+struct vfs_node *vfs_create_mode(const char *path, enum vfs_type type,
+                                 uint32_t mode) {
+  char parent_path[VFS_MAX_PATH_SIZE];
   const char *name;
   size_t name_length;
-  size_t parent_length;
+  struct vfs_node *parent;
+  struct vfs_node *node = NULL;
+  int result;
 
-  if (root == NULL || path == NULL || path[0] != '/')
+  if (root == NULL ||
+      !split_path(path, parent_path, sizeof(parent_path), &name, &name_length))
     return NULL;
 
-  name = path + strlen(path);
-  while (name > path && name[-1] != '/')
-    name--;
-
-  name_length = strlen(name);
-  if (name_length == 0 || name_length >= VFS_NAME_SIZE)
-    return NULL;
-
-  parent_length = (size_t)(name - path);
-  if (parent_length == 0 || parent_length >= VFS_MAX_PATH_SIZE)
-    return NULL;
-
-  {
-    char parent_path[VFS_MAX_PATH_SIZE];
-
-    memcpy(parent_path, path, parent_length);
-    parent_path[parent_length] = '\0';
-    parent = vfs_lookup(parent_path);
-  }
-
+  parent = vfs_lookup(parent_path);
   if (parent == NULL || parent->type != VFS_DIR)
     return NULL;
 
-  if (find_child(parent, name, name_length) != NULL)
+  if (parent->mount_root != NULL)
+    parent = parent->mount_root;
+  if (parent->ops == NULL || parent->ops->create == NULL)
     return NULL;
 
-  node = kmalloc(sizeof(*node));
-  if (node == NULL)
+  if (mode == 0)
+    mode = type == VFS_DIR ? 0755 : 0644;
+
+  result = parent->ops->create(parent, name, type, mode, &node);
+  if (result < 0)
     return NULL;
-
-  memset(node, 0, sizeof(*node));
-  memcpy(node->name, name, name_length);
-  node->name[name_length] = '\0';
-  node->type = type;
-  node->mode = type == VFS_DIR ? 0755 : 0644;
-  node->uid = 0;
-  node->gid = 0;
-  node->parent = parent;
-  node->next = parent->children;
-  parent->children = node;
-
   return node;
+}
+
+struct vfs_node *vfs_create(const char *path, enum vfs_type type) {
+  return vfs_create_mode(path, type, type == VFS_DIR ? 0755 : 0644);
 }
 
 struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
@@ -157,15 +327,29 @@ struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
   if (device == NULL)
     return NULL;
 
-  node = vfs_create(path, VFS_BLOCK);
+  node = vfs_create_mode(path, VFS_BLOCK, 0660);
   if (node == NULL)
     return NULL;
 
   node->block = device;
   node->size = (size > SIZE_MAX) ? SIZE_MAX : (size_t)size;
   node->read_only = true;
-  node->mode = 0660;
   return node;
+}
+
+bool vfs_mount(const char *path, struct vfs_node *new_root) {
+  struct vfs_node *node;
+
+  if (new_root == NULL)
+    return false;
+
+  node = vfs_lookup(path);
+  if (node == NULL || node->type != VFS_DIR || node->mount_root != NULL)
+    return false;
+
+  node->mount_root = new_root;
+  new_root->parent = node;
+  return true;
 }
 
 enum vfs_type vfs_type_of(const struct vfs_node *node) {
@@ -183,23 +367,32 @@ struct block_device *vfs_block_device(const struct vfs_node *node) {
 }
 
 int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset) {
-  size_t available;
-
   if (node == NULL)
     return -EINVAL;
   if (node->type == VFS_BLOCK)
     return block_read_bytes(node->block, offset, buffer, size);
   if (node->type != VFS_FILE)
     return -EISDIR;
-  if (size == 0 || offset >= node->size)
-    return 0;
+  if (node->ops == NULL || node->ops->read == NULL)
+    return -EIO;
 
-  available = node->size - offset;
-  if (size > available)
-    size = available;
+  return node->ops->read(node, buffer, size, offset);
+}
 
-  memcpy(buffer, (const uint8_t *)node->data + offset, size);
-  return (int)size;
+int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
+              size_t offset) {
+  if (node == NULL)
+    return -EINVAL;
+  if (node->type == VFS_BLOCK)
+    return block_write_bytes(node->block, offset, buffer, size);
+  if (node->type != VFS_FILE)
+    return -EISDIR;
+  if (node->read_only)
+    return -EROFS;
+  if (node->ops == NULL || node->ops->write == NULL)
+    return -EIO;
+
+  return node->ops->write(node, buffer, size, offset);
 }
 
 void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
@@ -243,7 +436,7 @@ bool vfs_set_readonly_data(struct vfs_node *node, const void *data,
 }
 
 bool vfs_stat(const char *path, struct atto_stat *result) {
-  const struct vfs_node *node;
+  struct vfs_node *node;
 
   if (result == NULL)
     return false;
@@ -252,21 +445,17 @@ bool vfs_stat(const char *path, struct atto_stat *result) {
   if (node == NULL)
     return false;
 
-  result->size = node->size;
-  result->mode = node->mode;
-  result->uid = node->uid;
-  result->gid = node->gid;
-  result->type =
-      node->type == VFS_DIR
-          ? ATTO_STAT_DIR
-          : (node->type == VFS_BLOCK ? ATTO_STAT_BLOCK : ATTO_STAT_FILE);
-  result->pad = 0;
-  return true;
+  if (node->ops == NULL || node->ops->stat == NULL)
+    return false;
+  return node->ops->stat(node, result);
 }
 
 int vfs_unlink(const char *path) {
+  char parent_path[VFS_MAX_PATH_SIZE];
+  const char *name;
+  size_t name_length;
   struct vfs_node *node;
-  struct vfs_node **link;
+  struct vfs_node *parent;
 
   if (path == NULL || path[0] != '/')
     return -EINVAL;
@@ -276,22 +465,23 @@ int vfs_unlink(const char *path) {
     return -ENOENT;
   if (node == root)
     return -EPERM;
+  if (node->mount_root != NULL)
+    return -EBUSY;
   if (node->read_only)
     return -EROFS;
-  if (node->type == VFS_DIR && node->children != NULL)
-    return -ENOTEMPTY;
 
-  link = &node->parent->children;
-  while (*link != NULL && *link != node)
-    link = &(*link)->next;
-  if (*link != node)
-    return -ENOENT;
-  *link = node->next;
+  if (!split_path(path, parent_path, sizeof(parent_path), &name, &name_length))
+    return -EINVAL;
 
-  if (node->data != NULL)
-    kfree(node->data);
-  kfree(node);
-  return 0;
+  parent = vfs_lookup(parent_path);
+  if (parent == NULL || parent->type != VFS_DIR)
+    return -ENOTDIR;
+  if (parent->mount_root != NULL)
+    parent = parent->mount_root;
+  if (parent->ops == NULL || parent->ops->unlink == NULL)
+    return -EIO;
+
+  return parent->ops->unlink(parent, name);
 }
 
 const void *vfs_data(const struct vfs_node *node) {
@@ -306,45 +496,4 @@ size_t vfs_size(const struct vfs_node *node) {
     return 0;
 
   return node->size;
-}
-
-int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
-              size_t offset) {
-  size_t new_size;
-
-  if (node == NULL)
-    return -EINVAL;
-  if (node->type == VFS_BLOCK)
-    return block_write_bytes(node->block, offset, buffer, size);
-  if (node->type != VFS_FILE)
-    return -EISDIR;
-  if (node->read_only)
-    return -EROFS;
-  if (size == 0)
-    return 0;
-  if (size > VFS_MAX_FILE_SIZE || offset > VFS_MAX_FILE_SIZE ||
-      size > VFS_MAX_FILE_SIZE - offset)
-    return -ENOSPC;
-
-  new_size = offset + size;
-
-  if (new_size > node->size) {
-    void *new_data = kmalloc(new_size);
-
-    if (new_data == NULL)
-      return -ENOMEM;
-
-    memset(new_data, 0, new_size);
-    if (node->data != NULL && node->size != 0)
-      memcpy(new_data, node->data, node->size);
-
-    if (node->data != NULL)
-      kfree(node->data);
-
-    node->data = new_data;
-    node->size = new_size;
-  }
-
-  memcpy((uint8_t *)node->data + offset, buffer, size);
-  return (int)size;
 }

@@ -11,6 +11,14 @@
 #include <stdint.h>
 
 struct block_device;
+struct vfs_node;
+struct vfs_ops;
+
+#define VFS_NAME_SIZE 32
+
+#define VFS_ACCESS_EXEC 1
+#define VFS_ACCESS_WRITE 2
+#define VFS_ACCESS_READ 4
 
 enum vfs_type {
   VFS_DIR = 1,
@@ -18,21 +26,62 @@ enum vfs_type {
   VFS_BLOCK = 3,
 };
 
-struct vfs_node;
+/**
+ * Filesystem operations for a VFS node.
+ *
+ * The in-memory root filesystem provides the default implementation. A
+ * mounted filesystem supplies its own table. Operations may be NULL when the
+ * node type does not support them.
+ */
+struct vfs_ops {
+  struct vfs_node *(*lookup)(struct vfs_node *dir, const char *name,
+                             size_t length);
+  int (*read)(struct vfs_node *node, void *buffer, size_t size, size_t offset);
+  int (*write)(struct vfs_node *node, const void *buffer, size_t size,
+               size_t offset);
+  int (*create)(struct vfs_node *dir, const char *name, enum vfs_type type,
+                uint32_t mode, struct vfs_node **result);
+  int (*unlink)(struct vfs_node *dir, const char *name);
+  bool (*stat)(struct vfs_node *node, struct atto_stat *result);
+  void (*destroy)(struct vfs_node *node);
+};
 
-#define VFS_ACCESS_EXEC 1
-#define VFS_ACCESS_WRITE 2
-#define VFS_ACCESS_READ 4
+struct vfs_node {
+  char name[VFS_NAME_SIZE];
+  enum vfs_type type;
+  size_t size;
+  void *data;
+  struct block_device *block;
+  const struct vfs_ops *ops;
+  void *private_data;
+  struct vfs_node *parent;
+  struct vfs_node *children;
+  struct vfs_node *next;
+  struct vfs_node *mount_root;
+  bool read_only;
+  uint32_t mode;
+  uint32_t uid;
+  uint32_t gid;
+};
 
 bool vfs_init(void);
 struct vfs_node *vfs_root(void);
 
 struct vfs_node *vfs_lookup(const char *path);
 struct vfs_node *vfs_create(const char *path, enum vfs_type type);
+struct vfs_node *vfs_create_mode(const char *path, enum vfs_type type,
+                                 uint32_t mode);
 struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
                                   uint64_t size);
 enum vfs_type vfs_type_of(const struct vfs_node *node);
 struct block_device *vfs_block_device(const struct vfs_node *node);
+
+struct vfs_node *vfs_alloc_node(enum vfs_type type, const struct vfs_ops *ops,
+                                void *private_data);
+void vfs_free_node(struct vfs_node *node);
+
+/** Mount a filesystem root on an existing directory node. */
+bool vfs_mount(const char *path, struct vfs_node *new_root);
 
 int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset);
 int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
