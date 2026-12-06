@@ -131,8 +131,10 @@ drop from root to a regular user. File descriptors are shared through `dup` and
 termination signals. `fork` uses copy-on-write user pages, and user address
 spaces are freed on `execve` and task exit. PCI devices are enumerated, and a
 block layer serves SATA disks through AHCI, NVMe namespaces, and USB flash
-drives through xHCI mass storage. All storage drivers poll their hardware and
-expose devices under `/dev`.
+drives through xHCI mass storage. AHCI and NVMe complete I/O through MSI or
+MSI-X interrupts, with a polling fallback. MBR and GPT partitions appear as
+`/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2 keyboards
+feed the console, and a read-write ext2 filesystem is mounted at `/mnt`.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
@@ -162,7 +164,10 @@ expose devices under `/dev`.
 - [x] AHCI driver for SATA HDD/SSD
 - [x] NVMe block driver
 - [x] xHCI host controller and USB mass storage
-- [ ] Partition tables and on-disk filesystems
+- [x] MSI/MSI-X and interrupt-driven AHCI/NVMe I/O
+- [x] MBR and GPT partition parsing
+- [x] USB HID boot keyboard and PS/2 keyboard
+- [x] Read-write ext2 mounted at `/mnt`
 - [ ] Networking
 - [ ] Ports to multiple architectures
 
@@ -216,6 +221,10 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/disk-check.sh build/x86_64-debug/atto.iso   # AHCI /dev/sda
 ./tools/nvme-check.sh build/x86_64-debug/atto.iso   # NVMe /dev/nvme0n1
 ./tools/usb-check.sh build/x86_64-debug/atto.iso    # USB /dev/usb0
+./tools/partition-check.sh build/x86_64-debug/atto.iso
+./tools/ext2-check.sh build/x86_64-debug/atto.iso   # /mnt ext2
+./tools/ps2-check.sh build/x86_64-debug/atto.iso
+./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
 ```
 
 See [Documentation/storage.md](Documentation/storage.md) for the driver and

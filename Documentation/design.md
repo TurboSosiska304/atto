@@ -19,10 +19,11 @@ directory operations (`mkdir`, `unlink`, `stat`, `chdir`, `getcwd`), `argc`/
 `argv`/`envp` passing, minimal signals, copy-on-write `fork`, and freed user
 address spaces are implemented too. PCI enumeration, uncached MMIO mappings,
 contiguous DMA buffers, a block layer, AHCI and NVMe block drivers, and an
-xHCI USB mass storage driver are implemented. The storage drivers poll their
-hardware and expose block devices under `/dev`. Next are partition tables,
-on-disk filesystems, interrupt-driven I/O, networking, and more POSIX
-syscalls.
+xHCI USB mass storage driver are implemented. MBR and GPT partition parsing,
+MSI/MSI-X interrupt-driven AHCI/NVMe I/O, USB HID and PS/2 keyboards, and a
+read-write ext2 filesystem mounted at `/mnt` are implemented as well. The xHCI
+event ring and the input devices are polled. Next is the framebuffer text
+console, then networking and more POSIX syscalls.
 
 ## Platform
 
@@ -118,8 +119,10 @@ syscalls.
 ## Interrupts and time
 
 - APIC/LAPIC from the start; BSP only until SMP.
-- IOAPIC for external interrupts.
+- IOAPIC for legacy INTx is future work.
 - LAPIC timer for scheduling ticks.
+- MSI and MSI-X route one device vector in the 48-63 range to the local APIC.
+  AHCI and NVMe use interrupt-driven completion, with polling as a fallback.
 - IDT with dedicated exception stubs and a double-fault path.
 - Interrupt handlers are short; deferred work runs in task context.
 
@@ -133,11 +136,21 @@ Order of work:
 4. framebuffer text console;
 5. PCI enumeration and BAR mapping;
 6. AHCI and NVMe storage;
-7. xHCI and USB mass storage.
+7. xHCI, USB mass storage, and USB HID.
 
-The first storage drivers poll their hardware; MSI, MSI-X, and IOAPIC routing
-come later. The serial console remains the primary debug output even after
-the framebuffer exists.
+Storage uses MSI/MSI-X. The xHCI event ring is still polled, and IOAPIC/legacy
+INTx routing remains future work. The serial console stays available as the
+primary debug output after the framebuffer exists.
+
+## Input
+
+- The PS/2 i8042 controller is polled from the console input path. Scancode
+  set 1 is decoded with Shift and Caps Lock into US-layout ASCII.
+- USB HID boot keyboards are enumerated over xHCI, configured with interrupt
+  IN endpoints, and translated from 8-byte boot reports.
+- Both inject characters into a small console input ring. Serial input is
+  read after the ring is empty, so all three sources coexist.
+- No keyboard layouts other than US, no mouse, and no PS/2 IRQ routing yet.
 
 ## Storage
 
@@ -147,12 +160,14 @@ the framebuffer exists.
 - AHCI handles SATA HDD/SSD devices with READ/WRITE DMA EXT. NVMe uses one
   admin queue and one I/O queue pair with PRP1 transfers. USB mass storage
   uses the bulk-only transport with SCSI READ(10)/WRITE(10).
+- AHCI and NVMe complete commands through MSI or MSI-X. If MSI programming
+  fails, both fall back to polling.
+- MBR and GPT partition tables are parsed at boot. Partitions are block
+  devices themselves: `sda1`, `sda2`, ..., `nvme0n1p1`, ... .
 - Device names are `sda`, `sdb`, ..., `nvme0n1`, and `usb0`, so transports can
   coexist.
-- Polling is deliberate for the first milestone: it avoids interrupt routing
-  while the data path is being validated.
-- The whole device is exposed as one block node. Partition tables and
-  filesystems are separate work.
+- The whole device and each partition are exposed as block nodes; an ext2
+  filesystem can be mounted from either.
 
 ## Filesystems
 
@@ -161,7 +176,13 @@ the framebuffer exists.
   the user ELF loader.
 - VFS nodes carry `uid`, `gid`, and permission bits. Root bypasses checks;
   regular users use owner/group/other bits.
-- The block layer exists; partition tables and ext2/FAT are next.
+- VFS nodes have an operations table for lookup, read, write, create, unlink,
+  stat, and destroy. Directories can carry a mounted filesystem root; path
+  lookup enters it after the mount point.
+- ext2 is read-write and mounts at `/mnt`. It supports 1/2/4 KiB blocks,
+  directory and inode allocation, direct and indirect block mapping, create,
+  unlink, stat, and file I/O. ext3/4 journals, extents, and 64-bit block
+  numbers are rejected.
 - The VFS interface should not assume a block device.
 
 ## Networking
