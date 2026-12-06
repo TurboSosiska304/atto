@@ -3,11 +3,18 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/console.h>
+#include <atto/xhci.h>
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define COM1_BASE 0x3f8
 #define SERIAL_TX_SPIN_LIMIT 1000000U
+#define CONSOLE_INPUT_RING 256U
+
+static char console_input_ring[CONSOLE_INPUT_RING];
+static uint32_t console_input_head;
+static uint32_t console_input_tail;
 
 static inline void outb(uint16_t port, uint8_t value) {
   __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -25,6 +32,27 @@ static void serial_wait_for_tx(void) {
 
   while ((inb(COM1_BASE + 5) & 0x20) == 0 && spins != 0)
     spins--;
+}
+
+static bool console_input_pop(char *c) {
+  if (console_input_head == console_input_tail)
+    return false;
+  *c = console_input_ring[console_input_tail % CONSOLE_INPUT_RING];
+  console_input_tail++;
+  return true;
+}
+
+void console_inject_char(char c) {
+  uint32_t next = console_input_head + 1;
+
+  if (next - console_input_tail > CONSOLE_INPUT_RING)
+    return;
+  console_input_ring[console_input_head % CONSOLE_INPUT_RING] = c;
+  console_input_head = next;
+}
+
+void console_poll_input(void) {
+  xhci_poll();
 }
 
 void console_init(void) {
@@ -55,6 +83,10 @@ void console_write(const char *text) {
 }
 
 bool console_try_read(char *c) {
+  console_poll_input();
+  if (console_input_pop(c))
+    return true;
+
   if ((inb(COM1_BASE + 5) & 0x01) == 0)
     return false;
 
