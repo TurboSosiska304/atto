@@ -86,33 +86,45 @@ right to submit it under the project's license.
 
 ## Coding style
 
-atto follows the Linux kernel coding style with small adjustments for a young
-codebase:
+atto uses an **LLVM-style layout** with **C/Unix naming**. The layout is
+enforced by the repository's `.clang-format`; the naming convention is enforced
+during review. See [Documentation/coding-style.md](Documentation/coding-style.md)
+for a complete example.
 
 - **Language:** C11. GNU extensions only where they provide a clear benefit and
   are supported by every target compiler.
-- **Indentation:** tabs, 8 columns. Do not mix tabs and spaces for indentation.
+- **Indentation:** two spaces per level. Never use tabs.
 - **Line length:** 80 columns where practical. Long strings and tables may
   exceed this.
-- **Braces:** opening brace on the same line for functions, `if`, `for`, and
-  `while`; closing brace on its own line. Single-statement bodies may omit
-  braces only when the statement fits on the same line.
+- **Braces:** attached, LLVM/K&R style: the opening brace stays on the same
+  line for functions and control statements, and the closing brace goes on its
+  own line.
+- **Single statements:** a single simple statement may omit braces and goes on
+  the next line. Use braces when the body contains more than one statement, a
+  declaration, or a comment. Never put a control statement and its body on the
+  same line.
 - **Naming:** `snake_case` for functions and variables, `UPPER_CASE` for
-  constants and macros. Types end in `_t` only when they are truly opaque
-  handles; prefer a descriptive struct name.
+  constants and macros. Types are lowercase `struct` names (`struct page`);
+  use `_t` only for truly opaque handles.
+- **Comments:** use `/* ... */` for ordinary comments and `/** ... */` for API
+  documentation in Doxygen style (`\param`, `\returns`). Explain *why*, not
+  *what*. Document invariants, locking rules, and ownership at the declaration
+  site.
+- **Include order:** the module's own header first, then other project headers
+  (`<atto/...>`), then system headers (`<stdbool.h>`, ...). Sort each group and
+  separate groups with a blank line.
+- **Headers:** include what you use. Every header must be self-contained and
+  guarded with `#pragma once` (or an include guard, consistently within a
+  subsystem).
 - **Functions:** keep them small and single-purpose. Declare internal helpers
   `static`. Use `bool` and `true`/`false` from `<stdbool.h>`.
 - **Errors:** return negative `errno` values from functions that can fail.
   Check every allocation and every error path; never ignore a failure silently.
-- **Headers:** include what you use. Every header must be self-contained and
-  guarded with `#pragma once` (or an include guard, consistently within a
-  subsystem).
-- **Comments:** explain *why*, not *what*. Document invariants, locking rules,
-  and ownership at the declaration site.
 - **No magic numbers.** Give constants a name and a comment.
-
-Formatting may be enforced by tooling once the build system exists. Until then,
-reviewers will point out style issues, and that is normal.
+- **Formatting:** run `clang-format -i` on the files you change and check them
+  with `clang-format --dry-run --Werror`. Do not reformat unrelated code in a
+  functional patch. CI will pin a clang-format version; use that version to
+  avoid formatting churn.
 
 ## License headers
 
@@ -139,6 +151,8 @@ There is no test harness yet. Once code lands, expect the following:
 - **Unit tests** for architecture-independent code such as allocators, data
   structures, and parsers.
 - **Static analysis** and warnings-as-errors builds.
+- **Formatting checks** with `clang-format --dry-run --Werror` for changed C
+  sources and headers.
 
 A change that cannot be tested must say so explicitly in the pull request.
 

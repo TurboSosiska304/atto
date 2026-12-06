@@ -1,0 +1,28 @@
+# Layout follows LLVM; names follow C/Unix conventions and are enforced in
+# review. Keep this file in sync with CONTRIBUTING.md and
+# Documentation/coding-style.md.
+BasedOnStyle: LLVM
+
+IndentWidth: 2
+TabWidth: 8
+UseTab: Never
+ColumnLimit: 80
+
+BreakBeforeBraces: Attach
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+
+PointerAlignment: Right
+DerivePointerAlignment: false
+
+SortIncludes: true
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<atto/'
+    Priority: 1
+  - Regex: '^"'
+    Priority: 2
+  - Regex: '^<'
+    Priority: 3
