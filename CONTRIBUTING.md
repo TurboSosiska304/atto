@@ -16,6 +16,7 @@ documentation — is in English.
   behavior changes belong in separate patches.
 - **Read the surrounding code.** Match the style and structure of the subsystem
   you are touching. When in doubt, ask.
+- **Be respectful.** Technical disagreement is fine; personal attacks are not.
 
 ## Workflow
 
@@ -123,7 +124,10 @@ Every new source and header file must start with the MPL-2.0 notice:
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 ```
 
-Do not remove or alter existing license and copyright notices.
+Do not remove or alter existing license and copyright notices. Do not copy code
+under a license that is incompatible with MPL-2.0; if you want to reuse
+third-party code, mention it in the pull request so the license can be checked
+before merging.
 
 ## Testing
 

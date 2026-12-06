@@ -45,6 +45,21 @@ atto is a **monolithic kernel**, organized like Linux: core subsystems share a
 single privileged address space and call each other directly through internal
 interfaces. The user/kernel boundary is a stable syscall interface.
 
+```text
+                  user space
+        ─── system call boundary ───
+                  kernel/
+        sched · time · signals · tasks
+                    │
+     fs/ ─ mm/ ─ net/ ─ ipc/ ─ security/
+                    │
+                 drivers/
+                    │
+                   arch/
+        ──────────────────────────
+                 hardware
+```
+
 | Subsystem | Directory | Responsibility |
 | --- | --- | --- |
 | Architecture | `arch/` | boot, traps and interrupts, MMU, context switching, SMP bring-up |
