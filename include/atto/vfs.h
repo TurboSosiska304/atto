@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 enum vfs_type {
   VFS_DIR = 1,
@@ -13,6 +14,10 @@ enum vfs_type {
 };
 
 struct vfs_node;
+
+#define VFS_ACCESS_EXEC 1
+#define VFS_ACCESS_WRITE 2
+#define VFS_ACCESS_READ 4
 
 bool vfs_init(void);
 struct vfs_node *vfs_root(void);
@@ -24,6 +29,11 @@ int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset);
 int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
               size_t offset);
 
-bool vfs_set_readonly_data(struct vfs_node *node, const void *data, size_t size);
+bool vfs_set_readonly_data(struct vfs_node *node, const void *data,
+                           size_t size);
+void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
+                      uint32_t gid);
+bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
+                uint32_t flags);
 const void *vfs_data(const struct vfs_node *node);
 size_t vfs_size(const struct vfs_node *node);

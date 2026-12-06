@@ -4,8 +4,21 @@
 
 #pragma once
 
-#include <atto/compiler.h>
-
 #include <stdint.h>
 
-ATTO_NORETURN void enter_user_mode(uint64_t entry, uint64_t stack);
+#include <atto/compiler.h>
+
+struct user_context {
+  uint64_t rip;
+  uint64_t rsp;
+  uint64_t rflags;
+  uint64_t rax;
+  uint64_t rbx;
+  uint64_t rbp;
+  uint64_t r12;
+  uint64_t r13;
+  uint64_t r14;
+  uint64_t r15;
+};
+
+ATTO_NORETURN void enter_user_context(const struct user_context *context);

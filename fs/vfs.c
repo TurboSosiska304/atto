@@ -24,6 +24,9 @@ struct vfs_node {
   struct vfs_node *children;
   struct vfs_node *next;
   bool read_only;
+  uint32_t mode;
+  uint32_t uid;
+  uint32_t gid;
 };
 
 static struct vfs_node *root;
@@ -52,6 +55,9 @@ bool vfs_init(void) {
   root->type = VFS_DIR;
   root->name[0] = '/';
   root->name[1] = '\0';
+  root->mode = 0755;
+  root->uid = 0;
+  root->gid = 0;
   return true;
 }
 
@@ -132,6 +138,9 @@ struct vfs_node *vfs_create(const char *path, enum vfs_type type) {
   memcpy(node->name, name, name_length);
   node->name[name_length] = '\0';
   node->type = type;
+  node->mode = type == VFS_DIR ? 0755 : 0644;
+  node->uid = 0;
+  node->gid = 0;
   node->parent = parent;
   node->next = parent->children;
   parent->children = node;
@@ -155,6 +164,35 @@ int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset) {
 
   memcpy(buffer, (const uint8_t *)node->data + offset, size);
   return (int)size;
+}
+
+void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
+                      uint32_t gid) {
+  if (node == NULL)
+    return;
+
+  node->mode = mode & 07777;
+  node->uid = uid;
+  node->gid = gid;
+}
+
+bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
+                uint32_t flags) {
+  uint32_t bits;
+
+  if (node == NULL)
+    return false;
+  if (uid == 0)
+    return true;
+
+  if (uid == node->uid)
+    bits = (node->mode >> 6) & 7;
+  else if (gid == node->gid)
+    bits = (node->mode >> 3) & 7;
+  else
+    bits = node->mode & 7;
+
+  return (bits & flags) == flags;
 }
 
 bool vfs_set_readonly_data(struct vfs_node *node, const void *data,

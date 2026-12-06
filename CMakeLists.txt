@@ -125,6 +125,7 @@ target_link_options(atto.elf PRIVATE
 
 set(ATTO_INIT_ELF "${CMAKE_BINARY_DIR}/init.elf")
 set(ATTO_SH_ELF "${CMAKE_BINARY_DIR}/sh.elf")
+set(ATTO_HELLO_ELF "${CMAKE_BINARY_DIR}/hello.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -180,6 +181,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_HELLO_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_HELLO_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/hello.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/hello.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user hello"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -214,12 +230,17 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/sh"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_HELLO_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/hello"
+  COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
           "${ATTO_INITRAMFS}"
   DEPENDS ${ATTO_INITRAMFS_FILES}
           "${ATTO_INIT_ELF}"
           "${ATTO_SH_ELF}"
+          "${ATTO_HELLO_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM

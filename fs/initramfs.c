@@ -110,6 +110,8 @@ static bool unpack_module(const struct boot_module *module, bool *found) {
     uint64_t mode;
     uint64_t filesize;
     uint64_t namesize;
+    uint64_t uid;
+    uint64_t gid;
     uintptr_t next;
     char path[CPIO_PATH_SIZE];
 
@@ -120,9 +122,12 @@ static bool unpack_module(const struct boot_module *module, bool *found) {
     mode = parse_hex(header->mode);
     filesize = parse_hex(header->filesize);
     namesize = parse_hex(header->namesize);
+    uid = parse_hex(header->uid);
+    gid = parse_hex(header->gid);
 
     if (mode == UINT64_MAX || filesize == UINT64_MAX ||
-        namesize == UINT64_MAX || namesize == 0)
+        namesize == UINT64_MAX || namesize == 0 || uid > UINT32_MAX ||
+        gid > UINT32_MAX)
       return false;
 
     if ((uintptr_t)name + namesize > (uintptr_t)end)
@@ -141,8 +146,15 @@ static bool unpack_module(const struct boot_module *module, bool *found) {
 
     if (make_path(name, namesize, path, sizeof(path))) {
       if ((mode & 0170000) == 0040000) {
-        if (vfs_lookup(path) == NULL && vfs_create(path, VFS_DIR) == NULL)
+        struct vfs_node *node = vfs_lookup(path);
+
+        if (node == NULL)
+          node = vfs_create(path, VFS_DIR);
+        if (node == NULL)
           return false;
+
+        vfs_set_metadata(node, (uint32_t)(mode & 07777), (uint32_t)uid,
+                         (uint32_t)gid);
       } else if ((mode & 0170000) == 0100000) {
         struct vfs_node *node = vfs_create(path, VFS_FILE);
 
@@ -169,6 +181,9 @@ static bool unpack_module(const struct boot_module *module, bool *found) {
         } else if (!vfs_set_readonly_data(node, NULL, 0)) {
           return false;
         }
+
+        vfs_set_metadata(node, (uint32_t)(mode & 07777), (uint32_t)uid,
+                         (uint32_t)gid);
       }
     }
 

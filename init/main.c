@@ -27,7 +27,7 @@ static volatile unsigned int workers_done;
 static void worker(void *arg) {
   printk("atto: worker %s\n", (const char *)arg);
   workers_done++;
-  task_exit();
+  task_exit(0);
 }
 
 void kernel_main(const struct boot_info *info) {
@@ -218,10 +218,14 @@ void kernel_main(const struct boot_info *info) {
     uint64_t user_entry;
     uint64_t user_stack;
 
+    struct task *init_task;
+
     if (!user_load_init(&user_cr3, &user_entry, &user_stack))
       panic("failed to load /init");
-    if (task_create_user("init", user_cr3, user_entry, user_stack, 4) == NULL)
+    init_task = task_create_user("init", user_cr3, user_entry, user_stack, 4);
+    if (init_task == NULL)
       panic("failed to create init task");
+    task_set_init(init_task);
   }
 
   if (lapic_available) {

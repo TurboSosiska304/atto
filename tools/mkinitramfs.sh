@@ -23,7 +23,7 @@ trap 'rm -f "$tmp"' EXIT HUP INT TERM
 
 (
   cd "$source_dir"
-  find . -print | LC_ALL=C sort | cpio -o -H newc --quiet > "$tmp"
+  find . -print | LC_ALL=C sort | cpio -o -H newc --owner=0:0 --quiet > "$tmp"
 )
 
 mv "$tmp" "$output"

@@ -46,6 +46,43 @@ void paging_switch(uint64_t cr3) {
   current_cr3 = cr3;
 }
 
+static bool copy_table(uint64_t *parent, uint64_t *child, unsigned int level,
+                       bool user_only) {
+  size_t index;
+
+  for (index = 0; index < PAGING_ENTRIES; index++) {
+    uint64_t entry = parent[index];
+    uint64_t phys;
+    uint64_t *next;
+
+    if ((entry & PAGING_PRESENT) == 0)
+      continue;
+    if (user_only && (entry & PAGING_USER) == 0)
+      continue;
+    if (level > 1 && (entry & PAGING_HUGE) != 0)
+      return false;
+
+    phys = phys_alloc_page();
+    if (phys == 0)
+      return false;
+
+    next = phys_to_virt(phys);
+
+    if (level == 1) {
+      memcpy(next, phys_to_virt(entry & PAGING_ADDRESS_MASK), ATTO_PAGE_SIZE);
+    } else {
+      memset(next, 0, ATTO_PAGE_SIZE);
+      if (!copy_table(phys_to_virt(entry & PAGING_ADDRESS_MASK), next,
+                      level - 1, false))
+        return false;
+    }
+
+    child[index] = (entry & ~PAGING_ADDRESS_MASK) | phys;
+  }
+
+  return true;
+}
+
 uint64_t paging_create_address_space(void) {
   uint64_t *kernel_pml4;
   uint64_t *pml4;
@@ -67,6 +104,24 @@ uint64_t paging_create_address_space(void) {
     pml4[index] = kernel_pml4[index] & ~PAGING_USER;
 
   return cr3;
+}
+
+uint64_t paging_copy_address_space(uint64_t parent_cr3) {
+  uint64_t *parent_pml4;
+  uint64_t *child_pml4;
+  uint64_t child_cr3;
+
+  child_cr3 = paging_create_address_space();
+  if (child_cr3 == 0)
+    return 0;
+
+  parent_pml4 = phys_to_virt(parent_cr3 & PAGING_ADDRESS_MASK);
+  child_pml4 = phys_to_virt(child_cr3);
+
+  if (!copy_table(parent_pml4, child_pml4, 4, true))
+    return 0;
+
+  return child_cr3;
 }
 
 static uint64_t *table_from_entry(uint64_t entry) {

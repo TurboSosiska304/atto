@@ -12,9 +12,10 @@ first user-mode init are implemented. The init runs in its own PML4 and uses
 `syscall`/`sysret` for write and exit. User code is read-only and executable,
 user stacks and MMIO are NX, SMEP/SMAP are enabled when CPUID reports them, and
 the kernel is a relocatable PIE with KASLR. A user-space libc, init, and a
-minimal `/bin/sh` now run on top of an ELF loader and `execve`. Next are a real
-process model (`fork`, `wait`, multiple processes), more POSIX syscalls, and
-device drivers.
+minimal `/bin/sh` now run on top of an ELF loader and `execve`. The shell can
+`fork`, `exec`, and `wait` for external programs, use file descriptors through
+`open`/`read`/`close`, and drop from root to a regular uid. Next are pipes,
+signals, directory operations, more POSIX syscalls, and device drivers.
 
 ## Platform
 
@@ -44,6 +45,10 @@ device drivers.
   a stack at `0x800000`. The kernel loads their `PT_LOAD` segments and starts
   them in a fresh address space.
 - The shell is a user-space `/bin/sh`; there is no kernel shell.
+- Processes have a pid, parent, exit status, a copied address space on `fork`,
+  and a small per-process file-descriptor table. `wait` reaps zombie children.
+- Initial user tasks run as root (uid 0); `setuid` lets root drop to a regular
+  uid, and the VFS enforces permission bits afterwards.
 - Uniprocessor first. SMP is a separate milestone using LAPIC/IOAPIC and AP
   bring-up.
 - Built-in kernel only. Loadable modules are not implemented, but subsystem
@@ -105,6 +110,8 @@ exists.
 - VFS first, with an initramfs/tmpfs as the root filesystem.
 - Initramfs files are page-backed and read-only; the VFS exposes raw data for
   the user ELF loader.
+- VFS nodes carry `uid`, `gid`, and permission bits. Root bypasses checks;
+  regular users use owner/group/other bits.
 - Block layer and ext2 later.
 - The VFS interface should not assume a block device.
 

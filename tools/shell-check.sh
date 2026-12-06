@@ -20,10 +20,31 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   sleep 1
   printf 'echo shell works\r'
   sleep 1
+  printf 'id\r'
+  sleep 1
+  printf 'cat /secret.txt\r'
+  sleep 1
+  printf 'drop\r'
+  sleep 1
+  printf 'id\r'
+  sleep 1
+  printf 'cat /secret.txt\r'
+  sleep 1
+  printf 'hello\r'
+  sleep 1
   printf 'exit\r'
-} | "$(dirname "$0")/run-qemu.sh" "$iso" 20 "$log" || true
+} | "$(dirname "$0")/run-qemu.sh" "$iso" 25 "$log" || true
 
-for marker in "atto# " "built-ins: echo, help, exit" "shell works" "atto: halting"; do
+for marker in \
+  "atto# " \
+  "built-ins: cat, drop, echo, exit, help, id" \
+  "shell works" \
+  "uid=0" \
+  "root secret" \
+  "uid=1000" \
+  "sh: cannot open /secret.txt" \
+  "hello from /bin/hello" \
+  "atto: halting"; do
   if ! grep -q "$marker" "$log"; then
     echo "shell-check: missing marker: $marker" >&2
     cat "$log" >&2

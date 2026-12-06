@@ -8,6 +8,12 @@
 syscall_entry:
     movq %rsp, syscall_user_rsp(%rip)
     movq syscall_kernel_stack(%rip), %rsp
+    pushq %r15
+    pushq %r14
+    pushq %r13
+    pushq %r12
+    pushq %rbp
+    pushq %rbx
     pushq %r11
     pushq %rcx
     pushq syscall_user_rsp(%rip)
@@ -20,6 +26,12 @@ syscall_entry:
     pushq %rax
     movq %rsp, %rdi
     call syscall_dispatch
+    movq 80(%rsp), %rbx
+    movq 88(%rsp), %rbp
+    movq 96(%rsp), %r12
+    movq 104(%rsp), %r13
+    movq 112(%rsp), %r14
+    movq 120(%rsp), %r15
     movq 8(%rsp), %rdi
     movq 16(%rsp), %rsi
     movq 24(%rsp), %rdx

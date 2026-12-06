@@ -23,6 +23,7 @@
 void paging_init(void);
 uint64_t paging_kernel_cr3(void);
 uint64_t paging_create_address_space(void);
+uint64_t paging_copy_address_space(uint64_t parent_cr3);
 void paging_switch(uint64_t cr3);
 
 bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
