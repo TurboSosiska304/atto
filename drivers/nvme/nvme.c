@@ -53,6 +53,9 @@
 #define NVME_ADMIN_OP_CREATE_SQ 0x01
 #define NVME_ADMIN_OP_CREATE_CQ 0x05
 #define NVME_ADMIN_OP_IDENTIFY 0x06
+#define NVME_ADMIN_OP_SET_FEATURES 0x09
+
+#define NVME_FEATURE_NUM_QUEUES 0x07
 
 #define NVME_NVM_OP_WRITE 0x01
 #define NVME_NVM_OP_READ 0x02
@@ -212,6 +215,7 @@ static int nvme_admin_cmd(struct nvme_controller *ctrl, struct nvme_sqe *cmd) {
   nvme_submit_cmd(ctrl, &ctrl->admin, cmd);
   return nvme_poll_cq(ctrl, &ctrl->admin, cid);
 }
+
 static int nvme_io_cmd(struct nvme_controller *ctrl, struct nvme_sqe *cmd) {
   uint16_t cid = ctrl->next_cid++;
 
@@ -332,6 +336,7 @@ static const struct block_ops nvme_ops = {
     .read = nvme_read,
     .write = nvme_write,
 };
+
 static void nvme_free_controller(struct nvme_controller *ctrl) {
   if (ctrl == NULL)
     return;
@@ -392,6 +397,15 @@ static bool nvme_enable_controller(struct nvme_controller *ctrl) {
 }
 
 static bool nvme_setup_io_queues(struct nvme_controller *ctrl) {
+  struct nvme_sqe cmd;
+
+  memset(&cmd, 0, sizeof(cmd));
+  cmd.cdw0 = NVME_ADMIN_OP_SET_FEATURES;
+  cmd.cdw10 = NVME_FEATURE_NUM_QUEUES;
+  cmd.cdw11 = 0; /* one submission and one completion queue */
+  if (nvme_admin_cmd(ctrl, &cmd) < 0)
+    return false;
+
   if (!nvme_setup_queue(&ctrl->io, 1, NVME_IO_Q_DEPTH))
     return false;
   if (nvme_create_cq(ctrl) < 0)
@@ -400,6 +414,7 @@ static bool nvme_setup_io_queues(struct nvme_controller *ctrl) {
     return false;
   return true;
 }
+
 static bool nvme_init_namespace(struct nvme_controller *ctrl, uint32_t nsid,
                                 const char *name) {
   struct nvme_namespace *ns;
@@ -453,7 +468,7 @@ static bool nvme_init_namespace(struct nvme_controller *ctrl, uint32_t nsid,
     return false;
   }
 
-  printk("atto: nvme %s nsid=%u sectors=%u size=%u\n", ns->block.name,
+  printk("atto: nvme %s nsid=%u sectors=%u sector_size=%u\n", ns->block.name,
          (unsigned int)nsid, (unsigned int)nsze, (unsigned int)sector_size);
   return true;
 }
