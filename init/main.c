@@ -7,6 +7,7 @@
 #include <atto/boot.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
+#include <atto/ext2.h>
 #include <atto/gdt.h>
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
@@ -240,6 +241,17 @@ void kernel_main(const struct boot_info *info) {
   partition_scan_all();
   block_publish_devices();
   block_print_devices();
+
+  if (vfs_lookup("/mnt") == NULL)
+    (void)vfs_create("/mnt", VFS_DIR);
+  {
+    struct block_device *device;
+
+    for (device = block_first(); device != NULL; device = block_next(device)) {
+      if (ext2_mount(device, "/mnt"))
+        break;
+    }
+  }
 
   sched_init();
   if (task_create("worker-a", worker, "a", 2) == NULL)

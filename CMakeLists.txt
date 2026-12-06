@@ -61,6 +61,7 @@ add_executable(atto.elf
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/xhci.c
+  fs/ext2.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
@@ -154,6 +155,7 @@ set(ATTO_DISKTEST_ELF "${CMAKE_BINARY_DIR}/disktest.elf")
 set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
 set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
+set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -344,6 +346,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_EXT2TEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_EXT2TEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/ext2test.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ext2test.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user ext2test"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -405,6 +422,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/partitiontest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_EXT2TEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -421,6 +441,7 @@ add_custom_command(
           "${ATTO_NVMETEST_ELF}"
           "${ATTO_USBTEST_ELF}"
           "${ATTO_PARTITIONTEST_ELF}"
+          "${ATTO_EXT2TEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -499,6 +520,12 @@ add_custom_target(usb-hid-check
 
 add_custom_target(ps2-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ps2-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(ext2-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ext2-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
