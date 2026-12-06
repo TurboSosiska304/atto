@@ -137,9 +137,13 @@ drop from root to a regular user.
 - [x] Buddy physical page allocator
 - [x] Slab allocator
 - [x] Preemptive round-robin scheduler and kernel threads
-- [ ] VFS and a first filesystem
-- [ ] Syscall interface
-- [ ] User space
+- [x] VFS and initramfs/tmpfs
+- [x] Syscall interface via syscall/sysret
+- [x] User-space libc, init, and /bin/sh
+- [x] User ELF loader and execve
+- [x] Process model: fork, wait, multiple processes
+- [x] File descriptors and open/close
+- [x] Basic privilege separation: root/admin and regular users
 - [ ] Networking
 - [ ] Ports to multiple architectures
 
