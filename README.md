@@ -137,9 +137,10 @@ as `/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2
 keyboards feed the console, a polled PS/2 AUX pointer provides basic mouse
 events, and Intel HDA plays a test tone. A read-write ext2 filesystem with
 timestamps and sync is mounted at `/mnt`.
-An IPv4 network stack provides Ethernet, ARP, ICMP, and UDP over virtio-net and
-e1000 devices, with a POSIX `AF_INET`/`SOCK_DGRAM` socket subset, loopback,
-`ping`, and a UDP echo program.
+An IPv4 network stack provides Ethernet, ARP, ICMP, UDP, and a first TCP
+implementation over virtio-net and e1000 devices, with a POSIX
+`AF_INET`/`SOCK_DGRAM`/`SOCK_STREAM` socket subset, loopback, `ping`, a UDP
+echo program, and a TCP echo test.
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
@@ -181,7 +182,8 @@ the serial port.
 - [x] Framebuffer text console with serial mirroring
 - [x] Networking: Ethernet, ARP, IPv4, ICMP, UDP, sockets, loopback
 - [x] virtio-net and e1000 drivers with QEMU user-mode and tap/bridge checks
-- [ ] TCP, DHCP, DNS, and IPv6
+- [x] TCP over IPv4 with listen/accept, loopback and host echo checks
+- [ ] DHCP, DNS, and IPv6
 - [ ] Ports to multiple architectures
 
 ## Building
@@ -244,6 +246,7 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/net-check.sh build/x86_64-debug/atto.iso        # loopback
 ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso # virtio-net
 ./tools/net-e1000-check.sh build/x86_64-debug/atto.iso  # e1000
+./tools/tcp-check.sh build/x86_64-debug/atto.iso        # TCP echo
 ```
 
 The network checks cover loopback UDP and ICMP, NIC detection, the gateway
@@ -257,8 +260,9 @@ ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
 See [Documentation/storage.md](Documentation/storage.md),
 [Documentation/framebuffer.md](Documentation/framebuffer.md),
 [Documentation/input.md](Documentation/input.md),
-[Documentation/audio.md](Documentation/audio.md), and
-[Documentation/network.md](Documentation/network.md) for details.
+[Documentation/audio.md](Documentation/audio.md),
+[Documentation/network.md](Documentation/network.md), and
+[Documentation/tcp.md](Documentation/tcp.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.
