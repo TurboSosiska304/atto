@@ -72,6 +72,11 @@ int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
 
   build_ipv4(packet, device->ipv4, destination, protocol, payload, length);
 
+  if (destination == device->ipv4) {
+    net_ipv4_input(device, packet, total);
+    return 0;
+  }
+
   if ((destination & device->netmask) == (device->ipv4 & device->netmask))
     next_hop = destination;
   else
