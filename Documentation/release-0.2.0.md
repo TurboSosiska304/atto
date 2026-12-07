@@ -9,7 +9,8 @@ of this document passes; it is not timeboxed.
 
 Status: the SMP foundation is merged in `mainline` (AP bring-up on all MADT
 CPUs, per-CPU state, IPIs, TLB shootdown, SMP scheduler, spinlocks, short
-stress). Wait queues and pthreads are the next active branches.
+stress). Wait queues/select/poll and pthreads/TLS are also merged; the next
+port step is the Linux-compatible ABI needed by musl and dash.
 
 - Parse the MADT and start every CPU listed there, including SMT siblings
   (8 logical CPUs on the ThinkPad X1 Carbon Gen6).
