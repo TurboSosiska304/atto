@@ -84,6 +84,37 @@ gateway: 10.0.2.2
 MAC:     from the NIC (or a fixed locally administered address)
 ```
 
+## File layout
+
+```text
+include/atto/net.h          net_device, net_buf, protocol entry points
+include/atto/socket.h       sockaddr_in, AF_INET, SOCK_*, IPPROTO_*
+net/net.c                   device registry and receive dispatch
+net/ethernet.c              Ethernet header and EtherType dispatch
+net/arp.c                   ARP table, requests/replies, pending queue
+net/ipv4.c                  IPv4 header, checksum, local delivery, routing
+net/icmp.c                  echo request/reply
+net/udp.c                   UDP header, checksum, socket queues
+net/socket.c                POSIX socket table and syscall helpers
+net/loopback.c              127.0.0.1/8 software device
+drivers/net/virtio_net.c    virtio-net PCI driver
+drivers/net/e1000.c         e1000 PCI driver
+user/ping.c                 ICMP echo utility
+user/udpecho.c              UDP echo server/client test
+tools/net-check.sh          QEMU network checks
+```
+
+## Implementation order
+
+1. `net_device`/`net_buf`, loopback, Ethernet, ARP, IPv4 and checksums.
+2. ICMP echo and a loopback ping path.
+3. UDP with a small socket table and loopback echo.
+4. POSIX socket syscalls, `struct file` integration, libc wrappers.
+5. virtio-net with MSI/MSI-X and QEMU user-mode tests.
+6. e1000 with MSI/MSI-X and the same tests.
+7. `ping` and `udpecho` programs, `tools/net-check.sh`.
+8. Only then: TCP, DHCP, DNS, IPv6, tap/bridge.
+
 ## Sockets
 
 The kernel socket table uses a new `struct file` type so `read`/`write` and
