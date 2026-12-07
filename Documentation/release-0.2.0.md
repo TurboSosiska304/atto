@@ -51,10 +51,10 @@ pthreads:
 
 - Port **musl** as the static libc.
 - Port **dash** as the shell.
-- Basic coreutils: `ls`, `cat`, `cp`, `mv`, `rm`, `grep`, `find`, `printf`,
-  `test`.
 - Keep the existing atto test programs working.
 - Static linking only; no dynamic linker in 0.2.0.
+- Coreutils are intentionally deferred; do not block 0.2.0 on `ls`/`cp`/
+  `grep` and friends.
 
 ## 4. Networking
 
@@ -133,7 +133,7 @@ v0.2.0 is cut when all of the following are true on one commit:
 2. Wait queues and `select`/`poll` have no busy-poll paths left in the
    covered subsystems.
 3. pthread create/join/exit/TLS, mutex, and cond tests pass.
-4. musl + dash + the listed coreutils boot and run from the image.
+4. musl + dash boot and run from the image; coreutils are not required.
 5. RX MSI works for virtio-net and e1000; DHCP renew/rebind passes.
 6. The X1 boots from USB to the shell, plays the Bach Minuet, and uses the
    USB mouse/hub and CDC-NCM tethering with the Pixel 7 Pro.
@@ -145,5 +145,6 @@ v0.2.0 is cut when all of the following are true on one commit:
 
 TCPv6, DNS AAAA, SLAAC, Wi-Fi, Intel i915, external monitors, I2C HID
 touchpads, fingerprint readers, GUI windows, ARM64/RISC-V, HDA recording,
-dynamic linking, Intel I219-V/e1000e, and RTL8153/AX88179 USB-Ethernet
-adapters.
+dynamic linking, Intel I219-V/e1000e, RTL8153/AX88179 USB-Ethernet
+adapters, and basic coreutils (`ls`, `cp`, `grep`, and the rest) are
+deferred.
