@@ -12,7 +12,52 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define NET_LOCAL_QUEUE 8
+
+struct net_local_packet {
+  struct net_device *device;
+  size_t length;
+  uint8_t data[NET_MAX_FRAME];
+};
+
 static uint16_t next_identifier;
+static struct net_local_packet local_queue[NET_LOCAL_QUEUE];
+static unsigned int local_head;
+static unsigned int local_tail;
+static unsigned int local_count;
+
+static int net_local_enqueue(struct net_device *device, const void *packet,
+                             size_t length) {
+  struct net_local_packet *entry;
+
+  if (length > NET_MAX_FRAME)
+    return -EMSGSIZE;
+  if (local_count >= NET_LOCAL_QUEUE)
+    return -EAGAIN;
+
+  entry = &local_queue[local_tail];
+  entry->device = device;
+  entry->length = length;
+  memcpy(entry->data, packet, length);
+  local_tail = (local_tail + 1U) % NET_LOCAL_QUEUE;
+  local_count++;
+  return 0;
+}
+
+/* Deliver locally generated packets from the poll loop, not from the send
+ * path. Delivering TCP segments synchronously recurses through ACK
+ * generation on loopback and can overflow the kernel stack. */
+void net_ipv4_poll(void) {
+  unsigned int budget = NET_LOCAL_QUEUE * 4U;
+
+  while (local_count != 0 && budget-- != 0U) {
+    struct net_local_packet *entry = &local_queue[local_head];
+
+    net_ipv4_input(entry->device, entry->data, entry->length);
+    local_head = (local_head + 1U) % NET_LOCAL_QUEUE;
+    local_count--;
+  }
+}
 
 uint16_t net_checksum(const void *data, size_t length) {
   const uint8_t *bytes = data;
@@ -104,8 +149,7 @@ int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
   if ((destination & NET_IPV4(255, 0, 0, 0)) == NET_IPV4(127, 0, 0, 0)) {
     device = net_loopback_device();
     build_ipv4(packet, device->ipv4, destination, protocol, payload, length);
-    net_ipv4_input(device, packet, total);
-    return 0;
+    return net_local_enqueue(device, packet, total);
   }
 
   device = net_default();
@@ -114,8 +158,7 @@ int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
 
   if (destination == device->ipv4) {
     build_ipv4(packet, device->ipv4, destination, protocol, payload, length);
-    net_ipv4_input(device, packet, total);
-    return 0;
+    return net_local_enqueue(device, packet, total);
   }
 
   return net_send_ipv4_from(device, device->ipv4, destination, NULL, protocol,
