@@ -76,13 +76,17 @@ static int run_loopback(void) {
   const char *message = "hello over tcp";
   struct sockaddr_in server_address;
   struct sockaddr_in client_address;
+  struct sockaddr_in peer;
+  unsigned int peer_len = sizeof(peer);
   char buffer[64];
   int server;
   int client;
-  int pid;
+  int conn;
+  int count;
 
   server = socket(AF_INET, SOCK_STREAM, 0);
-  if (server < 0) {
+  client = socket(AF_INET, SOCK_STREAM, 0);
+  if (server < 0 || client < 0) {
     print_err("tcpecho: socket failed\n");
     return 1;
   }
@@ -93,58 +97,13 @@ static int run_loopback(void) {
   server_address.sin_addr = IPV4(127, 0, 0, 1);
   if (bind(server, &server_address, sizeof(server_address)) < 0) {
     print_err("tcpecho: bind failed\n");
+    close(client);
     close(server);
     return 1;
   }
   if (listen(server, 4) < 0) {
     print_err("tcpecho: listen failed\n");
-    close(server);
-    return 1;
-  }
-
-  pid = fork();
-  if (pid < 0) {
-    print_err("tcpecho: fork failed\n");
-    close(server);
-    return 1;
-  }
-
-  if (pid == 0) {
-    struct sockaddr_in peer;
-    unsigned int peer_len = sizeof(peer);
-    int conn;
-    int count;
-
-    conn = accept(server, &peer, &peer_len);
-    if (conn < 0) {
-      print_err("tcpecho: accept failed\n");
-      close(server);
-      exit(1);
-    }
-
-    count = (int)recv(conn, buffer, sizeof(buffer), 0);
-    if (count <= 0) {
-      print_err("tcpecho: child recv failed\n");
-      close(conn);
-      close(server);
-      exit(1);
-    }
-
-    if (send_all(conn, buffer, (size_t)count) < 0) {
-      print_err("tcpecho: child send failed\n");
-      close(conn);
-      close(server);
-      exit(1);
-    }
-
-    close(conn);
-    close(server);
-    exit(0);
-  }
-
-  client = socket(AF_INET, SOCK_STREAM, 0);
-  if (client < 0) {
-    print_err("tcpecho: client socket failed\n");
+    close(client);
     close(server);
     return 1;
   }
@@ -160,28 +119,54 @@ static int run_loopback(void) {
     return 1;
   }
 
-  if (send_all(client, message, strlen(message)) < 0) {
-    print_err("tcpecho: send failed\n");
+  /* The kernel listener completes the handshake, so connect returns before
+   * userland accept(). A single process can therefore drive both ends. */
+  conn = accept(server, &peer, &peer_len);
+  if (conn < 0) {
+    print_err("tcpecho: accept failed\n");
     close(client);
     close(server);
     return 1;
   }
 
-  {
-    int count = recv_all(client, buffer, strlen(message));
-
-    if (count != (int)strlen(message) ||
-        memcmp(buffer, message, (size_t)count) != 0) {
-      print_err("tcpecho: verify failed\n");
-      close(client);
-      close(server);
-      return 1;
-    }
+  if (send_all(client, message, strlen(message)) < 0) {
+    print_err("tcpecho: send failed\n");
+    close(conn);
+    close(client);
+    close(server);
+    return 1;
   }
 
+  count = (int)recv(conn, buffer, sizeof(buffer), 0);
+  if (count <= 0) {
+    print_err("tcpecho: server recv failed\n");
+    close(conn);
+    close(client);
+    close(server);
+    return 1;
+  }
+
+  if (send_all(conn, buffer, (size_t)count) < 0) {
+    print_err("tcpecho: echo failed\n");
+    close(conn);
+    close(client);
+    close(server);
+    return 1;
+  }
+
+  count = recv_all(client, buffer, strlen(message));
+  if (count != (int)strlen(message) ||
+      memcmp(buffer, message, (size_t)count) != 0) {
+    print_err("tcpecho: verify failed\n");
+    close(conn);
+    close(client);
+    close(server);
+    return 1;
+  }
+
+  close(conn);
   close(client);
   close(server);
-  wait(NULL);
   print_err("tcp echo ok\n");
   return 0;
 }
