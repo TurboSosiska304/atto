@@ -100,8 +100,7 @@ int main(int argc, char **argv, char **envp) {
 
     if (sendto(fd, payload, strlen(payload), 0, &destination,
                sizeof(destination)) < 0) {
-      write(1, "ping: send failed\n", 18);
-      continue;
+      /* The first packet may only trigger ARP; keep polling below. */
     }
 
     for (spin = 0; spin < 200000 && !replied; spin++) {

@@ -585,3 +585,9 @@ add_custom_target(fb-check
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
+
+add_custom_target(net-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/net-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
