@@ -6,6 +6,7 @@ atto has three different kinds of verification. They must not be confused.
 
 - Debug build.
 - Boot smoke and the shell check.
+- SMP boot checks with 1 and 4 CPUs, plus the shell under 4 CPUs.
 - Unit tests.
 - Static analysis on changed files.
 - Fast network checks that do not require root.
