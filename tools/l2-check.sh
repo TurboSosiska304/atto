@@ -37,6 +37,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
+"$(dirname "$0")/l2-teardown.sh" >/dev/null 2>&1 || true
 "$(dirname "$0")/l2-setup.sh"
 python3 "$(dirname "$0")/udp-echo-server.py" 10.0.2.2 12345 >"$server_log" 2>&1 &
 server_pid=$!

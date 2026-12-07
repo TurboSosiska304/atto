@@ -226,6 +226,28 @@ The script must check serial markers and user-program output, and must not
 require external internet access. A second run uses the other NIC so both
 drivers are exercised.
 
+## L2 test harness
+
+`tools/l2-setup.sh` creates a dedicated `atto-br0` bridge with
+`10.0.2.2/24` and a user-owned `atto-tap0`; `tools/l2-teardown.sh` removes
+them. The bridge address is the guest's configured gateway, so the guest can
+ARP and ping the host directly.
+
+`tools/l2-check.sh <atto.iso> <virtio|e1000>` boots QEMU with the tap device,
+runs `ping 10.0.2.2` and `udpecho 10.0.2.2`, and verifies the driver, ARP,
+ICMP, and UDP echo. A small Python UDP echo server binds `10.0.2.2:12345`.
+
+The scripts do not store a password. For non-interactive runs, point
+`ATTO_SUDO_PASSWORD_FILE` at a file in `pass:...` format:
+
+```sh
+ATTO_SUDO_PASSWORD_FILE=/path/to/pass ./tools/l2-check.sh \
+  build/x86_64-debug/atto.iso virtio
+```
+
+Without that variable the scripts call `sudo` interactively. The bridge and
+tap names are atto-specific; cleanup is always attempted through a trap.
+
 ## Security and limitations
 
 - Sockets belong to the creating process; no ambient authority.
