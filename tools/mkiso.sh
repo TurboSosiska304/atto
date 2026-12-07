@@ -36,6 +36,7 @@ cp "$limine_dir/BOOTX64.EFI" "$iso_root/EFI/BOOT/BOOTX64.EFI"
 cat > "$iso_root/boot/limine.conf" <<'EOF'
 timeout: 0
 serial: yes
+resolution: 1024x768
 default_entry: 1
 
 /atto

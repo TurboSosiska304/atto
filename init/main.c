@@ -40,7 +40,7 @@ static void worker(void *arg) {
 }
 
 void kernel_main(const struct boot_info *info) {
-  console_init();
+  console_init(info);
   ps2_init();
   paging_init();
   printk("atto: booted\n");
