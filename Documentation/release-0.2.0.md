@@ -56,9 +56,11 @@ pthreads:
   fallback.
 - DHCP lease renewal and rebind, including NAK handling.
 - The POSIX socket options and `select`/`poll` integration above.
-- USB Ethernet on the real ThinkPad. The exact chipset is pending the
-  user's adapter/dock; the driver and test will target that chip (likely
-  RTL8153 or AX88179).
+- USB CDC-NCM tethering on the real ThinkPad. The target device is the
+  user's Pixel 7 Pro (`18d1:4eeb`), which Linux exposes as `cdc_ncm`; the
+  atto driver needs USB bulk endpoints, NCM descriptors, and the CDC-NCM
+  data path. RTL8153/AX88179 docks and the Intel I219-V are not part of the
+  0.2.0 gate.
 - Deferred to 0.3.0: Wi-Fi/Intel 8265, TCPv6, DNS AAAA/CNAME, SLAAC/router
   discovery, and IPv6 fragmentation.
 
@@ -75,7 +77,8 @@ Must work in 0.2.0:
 - Intel HDA output with a synthesized **Bach Minuet**, about 15 seconds,
   48 kHz/16-bit stereo, generated from a note table (no embedded recording).
 - USB mouse and USB hub.
-- USB Ethernet adapter/dock, chipset TBD from the user's hardware.
+- USB CDC-NCM tethering with the Pixel 7 Pro; no dock or USB-Ethernet
+  adapter is currently available.
 
 Not in 0.2.0:
 
@@ -121,7 +124,7 @@ v0.2.0 is cut when all of the following are true on one commit:
 4. musl + dash + the listed coreutils boot and run from the image.
 5. RX MSI works for virtio-net and e1000; DHCP renew/rebind passes.
 6. The X1 boots from USB to the shell, plays the Bach Minuet, and uses the
-   USB mouse/hub and USB Ethernet adapter.
+   USB mouse/hub and CDC-NCM tethering with the Pixel 7 Pro.
 7. virtio-gpu modeset and cursor pass the QEMU check.
 8. Per-push CI, nightly CI, unit tests, and static analysis are green.
 9. Documentation, `STATE.md`, and known limitations are current.
@@ -130,4 +133,5 @@ v0.2.0 is cut when all of the following are true on one commit:
 
 TCPv6, DNS AAAA, SLAAC, Wi-Fi, Intel i915, external monitors, I2C HID
 touchpads, fingerprint readers, GUI windows, ARM64/RISC-V, HDA recording,
-and dynamic linking.
+dynamic linking, Intel I219-V/e1000e, and RTL8153/AX88179 USB-Ethernet
+adapters.
