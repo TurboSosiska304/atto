@@ -20,7 +20,9 @@
 #include <stdint.h>
 
 #define TASK_NAME_SIZE 16
-#define TASK_STACK_PAGES 4
+/* 16 KiB is too tight once IPv4/TCP frame buffers nest; 32 KiB leaves room
+ * for the loopback and poll paths without spilling into page tables. */
+#define TASK_STACK_PAGES 8
 #define TASK_DEFAULT_QUANTUM 5
 #define TASK_CWD_SIZE 128
 
