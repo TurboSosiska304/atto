@@ -955,6 +955,7 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
   uint8_t temporary[NET_MAX_PAYLOAD];
   uint32_t address = 0;
   uint16_t port = 0;
+  uint32_t user_length = 0;
   int64_t result;
 
   if (file == NULL)
@@ -963,8 +964,15 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
     return -EINVAL;
   if (!valid_user_pointer(buffer, length))
     return -EFAULT;
-  if (user != NULL && address_length < sizeof(struct sockaddr_in))
-    return -EINVAL;
+  if (user != NULL) {
+    if (!valid_user_pointer((const void *)address_length, sizeof(user_length)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(&user_length, (const void *)address_length, sizeof(user_length));
+    cpu_clac();
+    if (user_length < sizeof(struct sockaddr_in))
+      return -EINVAL;
+  }
   if (length > NET_MAX_PAYLOAD)
     length = NET_MAX_PAYLOAD;
 
@@ -989,6 +997,15 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
 
   if (!write_sockaddr_in(user, address, port))
     return -EFAULT;
+
+  if (user != NULL) {
+    uint32_t result_length = sizeof(struct sockaddr_in);
+
+    cpu_stac();
+    memcpy((void *)address_length, &result_length, sizeof(result_length));
+    cpu_clac();
+  }
+
   return result;
 }
 
