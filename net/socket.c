@@ -93,14 +93,20 @@ struct net_socket *net_socket_alloc(int type, int protocol) {
 
 void net_socket_free(struct net_socket *socket) {
   struct net_socket **link;
+  unsigned int index;
 
   if (socket == NULL)
     return;
 
   if (socket->kind == NET_SOCKET_TCP) {
-    /* Best-effort: release TCP state without blocking. */
+    /* Best-effort: release TCP state without blocking. Pending connections
+     * belong to a listening socket and must not leak when it is closed. */
     socket->tcp.state = TCP_CLOSED;
     socket->tcp.tx_pending = false;
+    for (index = 0; index < socket->tcp.pending_count; index++) {
+      if (socket->tcp.pending[index] != NULL)
+        net_socket_free(socket->tcp.pending[index]);
+    }
     socket->tcp.pending_count = 0;
   }
 
