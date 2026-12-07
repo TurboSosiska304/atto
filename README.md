@@ -134,8 +134,9 @@ block layer serves SATA disks through AHCI, NVMe namespaces, and USB flash
 drives through xHCI mass storage. AHCI, NVMe, and xHCI complete I/O through
 MSI or MSI-X interrupts, with a polling fallback. MBR and GPT partitions appear
 as `/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2
-keyboards feed the console, and a read-write ext2 filesystem with timestamps
-and sync is mounted at `/mnt`.
+keyboards feed the console, a polled PS/2 AUX pointer provides basic mouse
+events, and Intel HDA plays a test tone. A read-write ext2 filesystem with
+timestamps and sync is mounted at `/mnt`.
 An IPv4 network stack provides Ethernet, ARP, ICMP, and UDP over virtio-net and
 e1000 devices, with a POSIX `AF_INET`/`SOCK_DGRAM` socket subset, loopback,
 `ping`, and a UDP echo program.
@@ -174,6 +175,8 @@ the serial port.
 - [x] xHCI MSI/MSI-X event ring
 - [x] MBR and GPT partition parsing
 - [x] USB HID boot keyboard and PS/2 keyboard
+- [x] Polled PS/2 AUX pointer, used as a basic touchpad stand-in
+- [x] Intel HDA output stream with a 440 Hz self-test tone
 - [x] Read-write ext2 with timestamps and sync mounted at `/mnt`
 - [x] Framebuffer text console with serial mirroring
 - [x] Networking: Ethernet, ARP, IPv4, ICMP, UDP, sockets, loopback
@@ -236,6 +239,8 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/ps2-check.sh build/x86_64-debug/atto.iso
 ./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
 ./tools/fb-check.sh build/x86_64-debug/atto.iso
+./tools/pointer-check.sh build/x86_64-debug/atto.iso
+./tools/audio-check.sh build/x86_64-debug/atto.iso
 ./tools/net-check.sh build/x86_64-debug/atto.iso        # loopback
 ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso # virtio-net
 ./tools/net-e1000-check.sh build/x86_64-debug/atto.iso  # e1000
@@ -250,7 +255,9 @@ ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
 ```
 
 See [Documentation/storage.md](Documentation/storage.md),
-[Documentation/framebuffer.md](Documentation/framebuffer.md), and
+[Documentation/framebuffer.md](Documentation/framebuffer.md),
+[Documentation/input.md](Documentation/input.md),
+[Documentation/audio.md](Documentation/audio.md), and
 [Documentation/network.md](Documentation/network.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
