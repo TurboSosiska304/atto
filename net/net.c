@@ -38,6 +38,7 @@ void net_write_be32(uint8_t *data, uint32_t value) {
 void net_init(void) {
   devices = NULL;
   net_arp_init();
+  net_nd_init();
   net_loopback_init();
 }
 
@@ -83,21 +84,45 @@ struct net_device *net_default(void) {
 }
 
 void net_configure_default(void) {
+  struct net_device *loopback = net_loopback_device();
   struct net_device *device = net_default();
 
-  if (device == NULL)
-    return;
+  if (loopback != NULL) {
+    struct net_ipv6 loopback_addr;
 
-  if (strcmp(device->name, "lo") == 0) {
-    device->ipv4 = NET_IPV4(127, 0, 0, 1);
-    device->netmask = NET_IPV4(255, 0, 0, 0);
-    device->gateway = 0;
-    return;
+    loopback->ipv4 = NET_IPV4(127, 0, 0, 1);
+    loopback->netmask = NET_IPV4(255, 0, 0, 0);
+    loopback->gateway = 0;
+    memset(loopback_addr.bytes, 0, sizeof(loopback_addr.bytes));
+    loopback_addr.bytes[15] = 1;
+    loopback->ipv6_link_local = loopback_addr;
+    loopback->ipv6_global = loopback_addr;
+    loopback->ipv6_prefix_len = 128;
+    memset(loopback->ipv6_gateway.bytes, 0,
+           sizeof(loopback->ipv6_gateway.bytes));
+    loopback->ipv6_enabled = true;
   }
+
+  if (device == NULL || strcmp(device->name, "lo") == 0)
+    return;
 
   device->ipv4 = NET_IPV4(10, 0, 2, 15);
   device->netmask = NET_IPV4(255, 255, 255, 0);
   device->gateway = NET_IPV4(10, 0, 2, 2);
+
+  net_ipv6_make_link_local(&device->ipv6_link_local, device->mac);
+  memset(device->ipv6_global.bytes, 0, sizeof(device->ipv6_global.bytes));
+  device->ipv6_global.bytes[0] = 0xfe;
+  device->ipv6_global.bytes[1] = 0xc0;
+  device->ipv6_global.bytes[6] = 0x00;
+  device->ipv6_global.bytes[7] = 0x15;
+  device->ipv6_prefix_len = 64;
+  memset(device->ipv6_gateway.bytes, 0, sizeof(device->ipv6_gateway.bytes));
+  device->ipv6_gateway.bytes[0] = 0xfe;
+  device->ipv6_gateway.bytes[1] = 0xc0;
+  device->ipv6_gateway.bytes[6] = 0x00;
+  device->ipv6_gateway.bytes[7] = 0x02;
+  device->ipv6_enabled = true;
 }
 
 void net_poll(void) {
@@ -124,6 +149,9 @@ void net_receive(struct net_device *device, const void *frame, size_t length) {
                   length - NET_ETHERNET_HEADER);
   else if (ethertype == NET_ETHERTYPE_IPV4)
     net_ipv4_input(device, bytes + NET_ETHERNET_HEADER,
+                   length - NET_ETHERNET_HEADER);
+  else if (ethertype == NET_ETHERTYPE_IPV6)
+    net_ipv6_input(device, bytes + NET_ETHERNET_HEADER,
                    length - NET_ETHERNET_HEADER);
 }
 
@@ -171,5 +199,13 @@ void net_print_devices(void) {
            (unsigned int)device->mac[1], (unsigned int)device->mac[2],
            (unsigned int)device->mac[3], (unsigned int)device->mac[4],
            (unsigned int)device->mac[5], address);
+    if (device->ipv6_enabled) {
+      char ipv6_text[64];
+
+      net_ipv6_format(&device->ipv6_link_local, ipv6_text, sizeof(ipv6_text));
+      printk("atto: net %s ipv6=%s\n", device->name, ipv6_text);
+      net_ipv6_format(&device->ipv6_global, ipv6_text, sizeof(ipv6_text));
+      printk("atto: net %s ipv6-global=%s\n", device->name, ipv6_text);
+    }
   }
 }

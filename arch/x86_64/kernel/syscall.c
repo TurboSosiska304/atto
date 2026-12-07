@@ -263,7 +263,8 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
     memcpy(temporary, buffer, (size_t)count);
     cpu_clac();
 
-    return net_socket_sendto(file->socket, 0, 0, temporary, (size_t)count);
+    return net_socket_sendto(file->socket, 0, NULL, 0, temporary,
+                             (size_t)count);
   }
 
   if (file->type == FILE_CONSOLE) {
@@ -340,8 +341,9 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
 
   if (file->type == FILE_SOCKET) {
     uint8_t temporary[NET_MAX_PAYLOAD];
-    uint32_t address;
-    uint16_t port;
+    uint8_t address[16];
+    int family = 0;
+    uint16_t port = 0;
     int64_t result;
 
     if (count > NET_MAX_PAYLOAD)
@@ -349,7 +351,7 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
 
     for (;;) {
       result = net_socket_recvfrom(file->socket, temporary, (size_t)count,
-                                   &address, &port);
+                                   &family, address, &port);
       if (result != -EAGAIN)
         break;
       cpu_enable_interrupts();
@@ -825,43 +827,92 @@ static struct file *socket_file(uint64_t fd) {
   return file;
 }
 
-static bool read_sockaddr_in(const struct sockaddr_in *user, uint32_t *address,
-                             uint16_t *port) {
-  struct sockaddr_in value;
+static bool read_sockaddr(const void *user, uint64_t length, int *family,
+                          void *address, uint16_t *port) {
+  uint16_t family_value;
 
-  if (user == NULL || !valid_user_pointer(user, sizeof(value)))
+  if (user == NULL || length < 2)
+    return false;
+  if (!valid_user_pointer(user, length))
     return false;
 
   cpu_stac();
-  memcpy(&value, user, sizeof(value));
+  memcpy(&family_value, user, sizeof(family_value));
   cpu_clac();
 
-  if (value.sin_family != AF_INET)
-    return false;
+  if (family_value == AF_INET) {
+    struct sockaddr_in value;
 
-  *address = value.sin_addr;
-  *port = net_ntohs(value.sin_port);
-  return true;
+    if (length < sizeof(value))
+      return false;
+    cpu_stac();
+    memcpy(&value, user, sizeof(value));
+    cpu_clac();
+    *family = AF_INET;
+    memcpy(address, &value.sin_addr, sizeof(value.sin_addr));
+    *port = net_ntohs(value.sin_port);
+    return true;
+  }
+
+  if (family_value == AF_INET6) {
+    struct sockaddr_in6 value;
+
+    if (length < sizeof(value))
+      return false;
+    cpu_stac();
+    memcpy(&value, user, sizeof(value));
+    cpu_clac();
+    *family = AF_INET6;
+    memcpy(address, value.sin6_addr, 16);
+    *port = net_ntohs(value.sin6_port);
+    return true;
+  }
+
+  return false;
 }
 
-static bool write_sockaddr_in(struct sockaddr_in *user, uint32_t address,
-                              uint16_t port) {
-  struct sockaddr_in value;
-
+static bool write_sockaddr(void *user, uint64_t user_length_ptr, int family,
+                           const void *address, uint16_t port) {
   if (user == NULL)
     return true;
-  if (!valid_user_pointer(user, sizeof(value)))
-    return false;
 
-  memset(&value, 0, sizeof(value));
-  value.sin_family = AF_INET;
-  value.sin_port = net_htons(port);
-  value.sin_addr = address;
+  if (family == AF_INET) {
+    struct sockaddr_in value;
+    uint32_t result_length = sizeof(value);
 
-  cpu_stac();
-  memcpy(user, &value, sizeof(value));
-  cpu_clac();
-  return true;
+    if (!valid_user_pointer(user, sizeof(value)))
+      return false;
+    memset(&value, 0, sizeof(value));
+    value.sin_family = AF_INET;
+    value.sin_port = net_htons(port);
+    memcpy(&value.sin_addr, address, sizeof(value.sin_addr));
+    cpu_stac();
+    memcpy(user, &value, sizeof(value));
+    if (user_length_ptr != 0)
+      memcpy((void *)user_length_ptr, &result_length, sizeof(result_length));
+    cpu_clac();
+    return true;
+  }
+
+  if (family == AF_INET6) {
+    struct sockaddr_in6 value;
+    uint32_t result_length = sizeof(value);
+
+    if (!valid_user_pointer(user, sizeof(value)))
+      return false;
+    memset(&value, 0, sizeof(value));
+    value.sin6_family = AF_INET6;
+    value.sin6_port = net_htons(port);
+    memcpy(value.sin6_addr, address, 16);
+    cpu_stac();
+    memcpy(user, &value, sizeof(value));
+    if (user_length_ptr != 0)
+      memcpy((void *)user_length_ptr, &result_length, sizeof(result_length));
+    cpu_clac();
+    return true;
+  }
+
+  return false;
 }
 
 static int64_t syscall_socket(uint64_t domain, uint64_t type,
@@ -870,12 +921,12 @@ static int64_t syscall_socket(uint64_t domain, uint64_t type,
   struct file *file;
   int fd;
 
-  if (domain != AF_INET)
+  if (domain != AF_INET && domain != AF_INET6)
     return -EAFNOSUPPORT;
   if (type != SOCK_DGRAM && type != SOCK_STREAM)
     return -EPROTONOSUPPORT;
 
-  socket = net_socket_alloc((int)type, (int)protocol);
+  socket = net_socket_alloc((int)domain, (int)type, (int)protocol);
   if (socket == NULL)
     return -EPROTONOSUPPORT;
 
@@ -891,44 +942,41 @@ static int64_t syscall_socket(uint64_t domain, uint64_t type,
   return fd;
 }
 
-static int64_t syscall_bind(uint64_t fd, const struct sockaddr_in *user,
-                            uint64_t length) {
+static int64_t syscall_bind(uint64_t fd, const void *user, uint64_t length) {
   struct file *file = socket_file(fd);
-  uint32_t address;
-  uint16_t port;
+  int family = 0;
+  uint8_t address[16];
+  uint16_t port = 0;
 
   if (file == NULL)
     return -ENOTSOCK;
-  if (length < sizeof(struct sockaddr_in))
+  if (!read_sockaddr(user, length, &family, address, &port))
     return -EINVAL;
-  if (!read_sockaddr_in(user, &address, &port))
-    return -EFAULT;
 
-  return net_socket_bind(file->socket, address, port);
+  return net_socket_bind(file->socket, family, address, port);
 }
 
-static int64_t syscall_connect(uint64_t fd, const struct sockaddr_in *user,
-                               uint64_t length) {
+static int64_t syscall_connect(uint64_t fd, const void *user, uint64_t length) {
   struct file *file = socket_file(fd);
-  uint32_t address;
-  uint16_t port;
+  int family = 0;
+  uint8_t address[16];
+  uint16_t port = 0;
 
   if (file == NULL)
     return -ENOTSOCK;
-  if (length < sizeof(struct sockaddr_in))
+  if (!read_sockaddr(user, length, &family, address, &port))
     return -EINVAL;
-  if (!read_sockaddr_in(user, &address, &port))
-    return -EFAULT;
 
-  return net_socket_connect(file->socket, address, port);
+  return net_socket_connect(file->socket, family, address, port);
 }
 
 static int64_t syscall_sendto(uint64_t fd, const void *buffer, uint64_t length,
-                              uint64_t flags, const struct sockaddr_in *user,
+                              uint64_t flags, const void *user,
                               uint64_t address_length) {
   struct file *file = socket_file(fd);
   uint8_t temporary[NET_MAX_PAYLOAD];
-  uint32_t address = 0;
+  int family = 0;
+  uint8_t address[16];
   uint16_t port = 0;
 
   if (file == NULL)
@@ -940,27 +988,27 @@ static int64_t syscall_sendto(uint64_t fd, const void *buffer, uint64_t length,
   if (length > NET_MAX_PAYLOAD)
     return -EMSGSIZE;
 
+  memset(address, 0, sizeof(address));
   if (user != NULL) {
-    if (address_length < sizeof(struct sockaddr_in))
+    if (!read_sockaddr(user, address_length, &family, address, &port))
       return -EINVAL;
-    if (!read_sockaddr_in(user, &address, &port))
-      return -EFAULT;
   }
 
   cpu_stac();
   memcpy(temporary, buffer, (size_t)length);
   cpu_clac();
 
-  return net_socket_sendto(file->socket, address, port, temporary,
-                           (size_t)length);
+  return net_socket_sendto(file->socket, family, user != NULL ? address : NULL,
+                           port, temporary, (size_t)length);
 }
 
 static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
-                                uint64_t flags, struct sockaddr_in *user,
+                                uint64_t flags, void *user,
                                 uint64_t address_length) {
   struct file *file = socket_file(fd);
   uint8_t temporary[NET_MAX_PAYLOAD];
-  uint32_t address = 0;
+  uint8_t address[16];
+  int family = AF_INET;
   uint16_t port = 0;
   uint32_t user_length = 0;
   int64_t result;
@@ -983,9 +1031,10 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
   if (length > NET_MAX_PAYLOAD)
     length = NET_MAX_PAYLOAD;
 
+  memset(address, 0, sizeof(address));
   for (;;) {
     result = net_socket_recvfrom(file->socket, temporary, (size_t)length,
-                                 &address, &port);
+                                 &family, address, &port);
     if (result != -EAGAIN)
       break;
     cpu_enable_interrupts();
@@ -1002,15 +1051,14 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
   memcpy(buffer, temporary, (size_t)result);
   cpu_clac();
 
-  if (!write_sockaddr_in(user, address, port))
-    return -EFAULT;
-
   if (user != NULL) {
-    uint32_t result_length = sizeof(struct sockaddr_in);
+    uint32_t needed = (family == AF_INET6) ? sizeof(struct sockaddr_in6)
+                                           : sizeof(struct sockaddr_in);
 
-    cpu_stac();
-    memcpy((void *)address_length, &result_length, sizeof(result_length));
-    cpu_clac();
+    if (user_length < needed)
+      return -EINVAL;
+    if (!write_sockaddr(user, address_length, family, address, port))
+      return -EFAULT;
   }
 
   return result;
@@ -1035,12 +1083,13 @@ static int64_t syscall_listen(uint64_t fd, uint64_t backlog) {
   return net_socket_listen(file->socket, (int)backlog);
 }
 
-static int64_t syscall_accept(uint64_t fd, struct sockaddr_in *user,
+static int64_t syscall_accept(uint64_t fd, void *user,
                               uint64_t address_length) {
   struct file *file = socket_file(fd);
   struct net_socket *accepted;
   struct file *accepted_file;
-  uint32_t address = 0;
+  uint8_t address[16];
+  int family = AF_INET;
   uint16_t port = 0;
   uint32_t user_length = 0;
   int new_fd;
@@ -1058,7 +1107,8 @@ static int64_t syscall_accept(uint64_t fd, struct sockaddr_in *user,
       return -EINVAL;
   }
 
-  accepted = net_socket_accept(file->socket, &address, &port);
+  memset(address, 0, sizeof(address));
+  accepted = net_socket_accept(file->socket, &family, address, &port);
   if (accepted == NULL)
     return -EINVAL;
 
@@ -1075,15 +1125,10 @@ static int64_t syscall_accept(uint64_t fd, struct sockaddr_in *user,
   }
 
   if (user != NULL) {
-    uint32_t result_length = sizeof(struct sockaddr_in);
-
-    if (!write_sockaddr_in(user, address, port)) {
+    if (!write_sockaddr(user, address_length, family, address, port)) {
       task_close_file(new_fd);
       return -EFAULT;
     }
-    cpu_stac();
-    memcpy((void *)address_length, &result_length, sizeof(result_length));
-    cpu_clac();
   }
 
   return new_fd;
@@ -1174,21 +1219,21 @@ void syscall_dispatch(struct syscall_frame *frame) {
     break;
   case 24:
     frame->number = (uint64_t)syscall_bind(
-        frame->arg1, (const struct sockaddr_in *)frame->arg2, frame->arg3);
+        frame->arg1, (const void *)frame->arg2, frame->arg3);
     break;
   case 25:
     frame->number = (uint64_t)syscall_connect(
-        frame->arg1, (const struct sockaddr_in *)frame->arg2, frame->arg3);
+        frame->arg1, (const void *)frame->arg2, frame->arg3);
     break;
   case 26:
     frame->number = (uint64_t)syscall_sendto(
         frame->arg1, (const void *)frame->arg2, frame->arg3, frame->arg4,
-        (const struct sockaddr_in *)frame->arg5, frame->arg6);
+        (const void *)frame->arg5, frame->arg6);
     break;
   case 27:
     frame->number = (uint64_t)syscall_recvfrom(
         frame->arg1, (void *)frame->arg2, frame->arg3, frame->arg4,
-        (struct sockaddr_in *)frame->arg5, frame->arg6);
+        (void *)frame->arg5, frame->arg6);
     break;
   case 28:
     frame->number = (uint64_t)syscall_send(
@@ -1202,8 +1247,8 @@ void syscall_dispatch(struct syscall_frame *frame) {
     frame->number = (uint64_t)syscall_listen(frame->arg1, frame->arg2);
     break;
   case 31:
-    frame->number = (uint64_t)syscall_accept(
-        frame->arg1, (struct sockaddr_in *)frame->arg2, frame->arg3);
+    frame->number =
+        (uint64_t)syscall_accept(frame->arg1, (void *)frame->arg2, frame->arg3);
     break;
   default:
     frame->number = (uint64_t)(-ENOSYS);
