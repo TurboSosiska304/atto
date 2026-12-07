@@ -693,22 +693,17 @@ int net_tcp_close(struct net_socket *socket) {
     socket->tcp.state = TCP_LAST_ACK;
   }
 
-  while (
-      socket->tcp.state == TCP_FIN_WAIT_1 ||
-      socket->tcp.state == TCP_FIN_WAIT_2 || socket->tcp.state == TCP_CLOSING ||
-      socket->tcp.state == TCP_LAST_ACK || socket->tcp.state == TCP_TIME_WAIT) {
+  /* Wait only for the ACK of our FIN. Waiting for the peer's FIN can
+   * deadlock a single-process loopback client that closes both ends. */
+  while (socket->tcp.state == TCP_FIN_WAIT_1 ||
+         socket->tcp.state == TCP_CLOSING ||
+         socket->tcp.state == TCP_LAST_ACK) {
     net_poll();
-    if (socket->tcp.state == TCP_CLOSED)
+    if (socket->tcp.state == TCP_CLOSED || socket->tcp.reset)
       break;
-    if (socket->tcp.state == TCP_TIME_WAIT) {
-      uint32_t now = tcp_ticks();
-      if ((uint32_t)(now - (uint32_t)socket->tcp.time_wait_ticks) >=
-          NET_TCP_TIME_WAIT_TICKS)
-        break;
-    }
-    if (socket->tcp.reset)
+    if (socket->tcp.state == TCP_FIN_WAIT_2)
       break;
-    if (++wait_loops > 2000)
+    if (++wait_loops > 50)
       break;
     tcp_poll_wait();
   }
