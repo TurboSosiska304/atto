@@ -1019,6 +1019,85 @@ static int64_t syscall_recv(uint64_t fd, void *buffer, uint64_t length,
   return syscall_recvfrom(fd, buffer, length, flags, NULL, 0);
 }
 
+static int64_t syscall_dhcp(void *user_ip, void *user_netmask,
+                            void *user_gateway, void *user_dns) {
+  uint32_t ip = 0;
+  uint32_t netmask = 0;
+  uint32_t gateway = 0;
+  uint32_t dns = 0;
+  int result;
+
+  if (user_ip != NULL && !valid_user_pointer(user_ip, sizeof(uint32_t)))
+    return -EFAULT;
+  if (user_netmask != NULL &&
+      !valid_user_pointer(user_netmask, sizeof(uint32_t)))
+    return -EFAULT;
+  if (user_gateway != NULL &&
+      !valid_user_pointer(user_gateway, sizeof(uint32_t)))
+    return -EFAULT;
+  if (user_dns != NULL && !valid_user_pointer(user_dns, sizeof(uint32_t)))
+    return -EFAULT;
+
+  result = net_dhcp_configure(NULL, &ip, &netmask, &gateway, &dns);
+  if (result < 0)
+    return result;
+
+  cpu_stac();
+  if (user_ip != NULL)
+    *(uint32_t *)user_ip = ip;
+  if (user_netmask != NULL)
+    *(uint32_t *)user_netmask = netmask;
+  if (user_gateway != NULL)
+    *(uint32_t *)user_gateway = gateway;
+  if (user_dns != NULL)
+    *(uint32_t *)user_dns = dns;
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_dns_resolve(const char *name, uint32_t *user_address) {
+  char kernel_name[256];
+  uint32_t address = 0;
+  int result;
+
+  if (!copy_user_string(kernel_name, name, sizeof(kernel_name)))
+    return -EFAULT;
+  if (user_address == NULL ||
+      !valid_user_pointer(user_address, sizeof(*user_address)))
+    return -EFAULT;
+
+  result = net_dns_resolve(kernel_name, &address);
+  if (result < 0)
+    return result;
+
+  cpu_stac();
+  *user_address = address;
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_dns_query(const char *name, uint32_t server,
+                                 uint32_t *user_address) {
+  char kernel_name[256];
+  uint32_t address = 0;
+  int result;
+
+  if (!copy_user_string(kernel_name, name, sizeof(kernel_name)))
+    return -EFAULT;
+  if (user_address == NULL ||
+      !valid_user_pointer(user_address, sizeof(*user_address)))
+    return -EFAULT;
+
+  result = net_dns_query(kernel_name, server, &address);
+  if (result < 0)
+    return result;
+
+  cpu_stac();
+  *user_address = address;
+  cpu_clac();
+  return 0;
+}
+
 void syscall_dispatch(struct syscall_frame *frame) {
   switch (frame->number) {
   case 1:
@@ -1127,6 +1206,20 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case 29:
     frame->number = (uint64_t)syscall_recv(frame->arg1, (void *)frame->arg2,
                                            frame->arg3, frame->arg4);
+    break;
+  case 30:
+    frame->number =
+        (uint64_t)syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
+                               (void *)frame->arg3, (void *)frame->arg4);
+    break;
+  case 31:
+    frame->number = (uint64_t)syscall_dns_resolve((const char *)frame->arg1,
+                                                  (uint32_t *)frame->arg2);
+    break;
+  case 32:
+    frame->number = (uint64_t)syscall_dns_query((const char *)frame->arg1,
+                                                (uint32_t)frame->arg2,
+                                                (uint32_t *)frame->arg3);
     break;
   default:
     frame->number = (uint64_t)(-ENOSYS);

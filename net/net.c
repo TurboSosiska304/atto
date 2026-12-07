@@ -82,24 +82,6 @@ struct net_device *net_default(void) {
   return net_loopback_device();
 }
 
-void net_configure_default(void) {
-  struct net_device *device = net_default();
-
-  if (device == NULL)
-    return;
-
-  if (strcmp(device->name, "lo") == 0) {
-    device->ipv4 = NET_IPV4(127, 0, 0, 1);
-    device->netmask = NET_IPV4(255, 0, 0, 0);
-    device->gateway = 0;
-    return;
-  }
-
-  device->ipv4 = NET_IPV4(10, 0, 2, 15);
-  device->netmask = NET_IPV4(255, 255, 255, 0);
-  device->gateway = NET_IPV4(10, 0, 2, 2);
-}
-
 void net_poll(void) {
   struct net_device *device;
 
@@ -157,17 +139,55 @@ static void format_ipv4(uint32_t address, char *buffer, size_t size) {
   buffer[position] = '\0';
 }
 
+void net_configure(struct net_device *device, uint32_t ipv4, uint32_t netmask,
+                   uint32_t gateway, uint32_t dns) {
+  char address[16];
+  char gateway_text[16];
+  char dns_text[16];
+
+  if (device == NULL)
+    return;
+
+  device->ipv4 = ipv4;
+  device->netmask = netmask;
+  device->gateway = gateway;
+  device->dns = dns;
+
+  format_ipv4(ipv4, address, sizeof(address));
+  format_ipv4(gateway, gateway_text, sizeof(gateway_text));
+  format_ipv4(dns, dns_text, sizeof(dns_text));
+  printk("atto: netcfg %s ip=%s gw=%s dns=%s\n", device->name, address,
+         gateway_text, dns_text);
+}
+
+void net_configure_default(void) {
+  struct net_device *device = net_default();
+
+  if (device == NULL)
+    return;
+
+  if (strcmp(device->name, "lo") == 0) {
+    net_configure(device, NET_IPV4(127, 0, 0, 1), NET_IPV4(255, 0, 0, 0), 0, 0);
+    return;
+  }
+
+  net_configure(device, NET_IPV4(10, 0, 2, 15), NET_IPV4(255, 255, 255, 0),
+                NET_IPV4(10, 0, 2, 2), NET_IPV4(10, 0, 2, 3));
+}
+
 void net_print_devices(void) {
   struct net_device *device;
 
   for (device = devices; device != NULL; device = device->next) {
     char address[16];
+    char dns[16];
 
     format_ipv4(device->ipv4, address, sizeof(address));
-    printk("atto: net %s mac=%02x:%02x:%02x:%02x:%02x:%02x ip=%s\n",
+    format_ipv4(device->dns, dns, sizeof(dns));
+    printk("atto: net %s mac=%02x:%02x:%02x:%02x:%02x:%02x ip=%s dns=%s\n",
            device->name, (unsigned int)device->mac[0],
            (unsigned int)device->mac[1], (unsigned int)device->mac[2],
            (unsigned int)device->mac[3], (unsigned int)device->mac[4],
-           (unsigned int)device->mac[5], address);
+           (unsigned int)device->mac[5], address, dns);
   }
 }

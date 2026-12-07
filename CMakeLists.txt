@@ -72,6 +72,8 @@ add_executable(atto.elf
   fs/pipe.c
   fs/vfs.c
   net/arp.c
+  net/dhcp.c
+  net/dns.c
   net/icmp.c
   net/ipv4.c
   net/loopback.c
@@ -170,6 +172,9 @@ set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
+set(ATTO_DHCP_ELF "${CMAKE_BINARY_DIR}/dhcp.elf")
+set(ATTO_NSLOOKUP_ELF "${CMAKE_BINARY_DIR}/nslookup.elf")
+set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -405,6 +410,51 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_DHCP_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_DHCP_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/dhcp.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/dhcp.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user dhcp"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_NSLOOKUP_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_NSLOOKUP_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/nslookup.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/nslookup.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user nslookup"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_DNSTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_DNSTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/dnstest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/dnstest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user dnstest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -475,6 +525,15 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/udpecho"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DHCP_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/dhcp"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_NSLOOKUP_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/nslookup"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DNSTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/dnstest"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -494,6 +553,9 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
+          "${ATTO_DHCP_ELF}"
+          "${ATTO_NSLOOKUP_ELF}"
+          "${ATTO_DNSTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -602,6 +664,18 @@ add_custom_target(net-e1000-check
 
 add_custom_target(net-virtio-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-virtio-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(dhcp-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/dhcp-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(dns-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/dns-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
