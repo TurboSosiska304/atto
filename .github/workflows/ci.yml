@@ -63,6 +63,14 @@ jobs:
       - name: Shell check
         run: ./tools/shell-check.sh build/x86_64-debug/atto.iso
 
+      - name: SMP 1 and 4 CPU check
+        run: |
+          ./tools/smp-check.sh build/x86_64-debug/atto.iso 1
+          ./tools/smp-check.sh build/x86_64-debug/atto.iso 4
+
+      - name: SMP shell check
+        run: ATTO_QEMU_SMP=4 ./tools/shell-check.sh build/x86_64-debug/atto.iso
+
       - name: Network loopback check
         run: ./tools/net-check.sh build/x86_64-debug/atto.iso
 
