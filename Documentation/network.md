@@ -57,6 +57,9 @@ TCPv6 remains the next network step. See `Documentation/ipv6.md`,
 - First tests use QEMU user-mode networking; a dedicated tap/bridge harness
   covers the real L2 path.
 
+This was the original first-stage scope. TCP, DHCP, DNS, and IPv6 were added
+later and are documented in `tcp.md`, `dhcp-dns.md`, and `ipv6.md`.
+
 TCP, DHCP, DNS, IPv6, and raw packet sockets are later milestones.
 
 ## Layers
