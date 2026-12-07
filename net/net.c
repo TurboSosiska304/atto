@@ -114,14 +114,14 @@ void net_configure_default(void) {
   memset(device->ipv6_global.bytes, 0, sizeof(device->ipv6_global.bytes));
   device->ipv6_global.bytes[0] = 0xfe;
   device->ipv6_global.bytes[1] = 0xc0;
-  device->ipv6_global.bytes[6] = 0x00;
-  device->ipv6_global.bytes[7] = 0x15;
+  device->ipv6_global.bytes[14] = 0x00;
+  device->ipv6_global.bytes[15] = 0x15;
   device->ipv6_prefix_len = 64;
   memset(device->ipv6_gateway.bytes, 0, sizeof(device->ipv6_gateway.bytes));
   device->ipv6_gateway.bytes[0] = 0xfe;
   device->ipv6_gateway.bytes[1] = 0xc0;
-  device->ipv6_gateway.bytes[6] = 0x00;
-  device->ipv6_gateway.bytes[7] = 0x02;
+  device->ipv6_gateway.bytes[14] = 0x00;
+  device->ipv6_gateway.bytes[15] = 0x02;
   device->ipv6_enabled = true;
 }
 
