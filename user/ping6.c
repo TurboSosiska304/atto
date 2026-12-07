@@ -96,35 +96,66 @@ static int parse_ipv6(const char *text, uint8_t out[16]) {
   return 1;
 }
 
+static void append_group(uint16_t group, char *text, size_t *position) {
+  char digits[4];
+  size_t count = 0;
+  size_t index;
+
+  if (group == 0) {
+    text[(*position)++] = '0';
+    return;
+  }
+  while (group != 0) {
+    uint16_t nibble = (uint16_t)(group & 0x0fU);
+
+    if (nibble < 10)
+      digits[count++] = (char)('0' + nibble);
+    else
+      digits[count++] = (char)('a' + (nibble - 10));
+    group = (uint16_t)(group >> 4);
+  }
+  for (index = 0; index < count; index++)
+    text[(*position)++] = digits[count - index - 1];
+}
+
 static void print_ipv6(const uint8_t address[16]) {
+  uint16_t groups[8];
+  size_t best_start = 0;
+  size_t best_len = 0;
   char text[64];
   size_t position = 0;
   size_t index;
 
   for (index = 0; index < 8; index++) {
-    uint16_t group = (uint16_t)((uint16_t)address[index * 2] << 8);
-    char digits[4];
-    size_t count = 0;
-    size_t j;
+    groups[index] = (uint16_t)((uint16_t)address[index * 2] << 8);
+    groups[index] = (uint16_t)(groups[index] | address[index * 2 + 1]);
+  }
+  for (index = 0; index < 8;) {
+    size_t start = index;
 
-    group = (uint16_t)(group | address[index * 2 + 1]);
-    if (group == 0) {
-      digits[count++] = '0';
-    } else {
-      while (group != 0) {
-        uint16_t nibble = (uint16_t)(group & 0x0fU);
-
-        if (nibble < 10)
-          digits[count++] = (char)('0' + nibble);
-        else
-          digits[count++] = (char)('a' + (nibble - 10));
-        group = (uint16_t)(group >> 4);
-      }
+    while (index < 8 && groups[index] == 0)
+      index++;
+    if (index - start > best_len) {
+      best_start = start;
+      best_len = index - start;
     }
-    for (j = 0; j < count && position + 2 < sizeof(text); j++)
-      text[position++] = digits[count - j - 1];
-    if (index != 7 && position + 2 < sizeof(text))
+    if (index == start)
+      index++;
+  }
+  if (best_len < 2)
+    best_len = 0;
+
+  for (index = 0; index < 8;) {
+    if (best_len != 0 && index == best_start) {
       text[position++] = ':';
+      text[position++] = ':';
+      index += best_len;
+      continue;
+    }
+    if (position != 0 && text[position - 1] != ':')
+      text[position++] = ':';
+    append_group(groups[index], text, &position);
+    index++;
   }
 
   write(1, text, position);

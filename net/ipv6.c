@@ -46,6 +46,12 @@ void net_ipv6_solicited_node(const struct net_ipv6 *address,
   multicast->bytes[15] = address->bytes[15];
 }
 
+static void append_char(char *buffer, size_t size, size_t *position,
+                        char value) {
+  if (*position + 1 < size)
+    buffer[(*position)++] = value;
+}
+
 static void format_group(uint16_t value, char *buffer, size_t size,
                          size_t *position) {
   char digits[4];
@@ -53,8 +59,7 @@ static void format_group(uint16_t value, char *buffer, size_t size,
   size_t index;
 
   if (value == 0) {
-    if (*position + 2 < size)
-      buffer[(*position)++] = '0';
+    append_char(buffer, size, position, '0');
     return;
   }
 
@@ -68,12 +73,15 @@ static void format_group(uint16_t value, char *buffer, size_t size,
     value = (uint16_t)(value >> 4);
   }
 
-  for (index = 0; index < count && *position + 2 < size; index++)
-    buffer[(*position)++] = digits[count - index - 1];
+  for (index = 0; index < count; index++)
+    append_char(buffer, size, position, digits[count - index - 1]);
 }
 
 void net_ipv6_format(const struct net_ipv6 *address, char *buffer,
                      size_t size) {
+  uint16_t groups[8];
+  size_t best_start = 0;
+  size_t best_len = 0;
   size_t index;
   size_t position = 0;
 
@@ -81,14 +89,41 @@ void net_ipv6_format(const struct net_ipv6 *address, char *buffer,
     return;
 
   for (index = 0; index < 8; index++) {
-    uint16_t group = (uint16_t)((uint16_t)address->bytes[index * 2] << 8);
-
-    group = (uint16_t)(group | address->bytes[index * 2 + 1]);
-    format_group(group, buffer, size, &position);
-    if (index != 7 && position + 2 < size)
-      buffer[position++] = ':';
+    groups[index] = (uint16_t)((uint16_t)address->bytes[index * 2] << 8);
+    groups[index] = (uint16_t)(groups[index] | address->bytes[index * 2 + 1]);
   }
 
+  /* Compress the longest run of at least two zero groups, as RFC 5952. */
+  for (index = 0; index < 8;) {
+    size_t start = index;
+
+    while (index < 8 && groups[index] == 0)
+      index++;
+    if (index - start > best_len) {
+      best_start = start;
+      best_len = index - start;
+    }
+    if (index == start)
+      index++;
+  }
+  if (best_len < 2)
+    best_len = 0;
+
+  for (index = 0; index < 8;) {
+    if (best_len != 0 && index == best_start) {
+      append_char(buffer, size, &position, ':');
+      append_char(buffer, size, &position, ':');
+      index += best_len;
+      continue;
+    }
+    if (position != 0 && buffer[position - 1] != ':')
+      append_char(buffer, size, &position, ':');
+    format_group(groups[index], buffer, size, &position);
+    index++;
+  }
+
+  if (position == 0)
+    append_char(buffer, size, &position, '0');
   if (position >= size)
     position = size - 1;
   buffer[position] = '\0';
@@ -270,6 +305,14 @@ int net_send_ipv6_from(struct net_device *device, const struct net_ipv6 *source,
   net_write_be16(ipv6 + 4, (uint16_t)length);
   ipv6[6] = next_header;
   ipv6[7] = 64;
+  /* RFC 4861: Neighbor Solicitation/Advertisement and Router messages must
+   * use hop limit 255; receivers silently discard them otherwise. */
+  if (next_header == NET_IPPROTO_ICMPV6 && payload != NULL && length != 0) {
+    uint8_t type = ((const uint8_t *)payload)[0];
+
+    if (type >= 133 && type <= 137)
+      ipv6[7] = 255;
+  }
   memcpy(ipv6 + 8, source->bytes, 16);
   memcpy(ipv6 + 24, destination->bytes, 16);
   if (length != 0)
