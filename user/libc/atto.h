@@ -91,6 +91,8 @@ long recvfrom(int fd, void *buffer, size_t length, int flags,
               struct sockaddr_in *address, unsigned int *address_length);
 long send(int fd, const void *buffer, size_t length, int flags);
 long recv(int fd, void *buffer, size_t length, int flags);
+int listen(int fd, int backlog);
+int accept(int fd, struct sockaddr_in *address, unsigned int *length);
 unsigned short htons(unsigned short value);
 unsigned short ntohs(unsigned short value);
 unsigned int htonl(unsigned int value);
