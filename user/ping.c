@@ -93,14 +93,30 @@ int main(int argc, char **argv, char **envp) {
 
   for (attempt = 0; attempt < 3; attempt++) {
     int replied = 0;
+    int send_tries;
 
     memset(&destination, 0, sizeof(destination));
     destination.sin_family = AF_INET;
     destination.sin_addr = address;
 
-    if (sendto(fd, payload, strlen(payload), 0, &destination,
-               sizeof(destination)) < 0) {
-      /* The first packet may only trigger ARP; keep polling below. */
+    for (send_tries = 0; send_tries < 3; send_tries++) {
+      if (sendto(fd, payload, strlen(payload), 0, &destination,
+                 sizeof(destination)) >= 0)
+        break;
+
+      for (spin = 0; spin < 100000; spin++) {
+        struct sockaddr_in source;
+        unsigned int source_length = sizeof(source);
+        char buffer[64];
+
+        (void)recvfrom(fd, buffer, sizeof(buffer), MSG_DONTWAIT, &source,
+                       &source_length);
+      }
+    }
+
+    if (send_tries >= 3) {
+      write(1, "ping: send failed\n", 18);
+      continue;
     }
 
     for (spin = 0; spin < 200000 && !replied; spin++) {
