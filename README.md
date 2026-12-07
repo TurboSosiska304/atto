@@ -169,7 +169,7 @@ the serial port.
 - [x] MSI/MSI-X and interrupt-driven AHCI/NVMe I/O
 - [x] MBR and GPT partition parsing
 - [x] USB HID boot keyboard and PS/2 keyboard
-- [x] Read-write ext2 mounted at `/mnt`
+- [x] Read-write ext2 with timestamps and sync mounted at `/mnt`
 - [x] Framebuffer text console with serial mirroring
 - [ ] Networking
 - [ ] Ports to multiple architectures
