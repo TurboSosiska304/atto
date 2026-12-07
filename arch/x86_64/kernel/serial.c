@@ -4,6 +4,7 @@
 
 #include <atto/boot.h>
 #include <atto/console.h>
+#include <atto/cpu.h>
 #include <atto/errno.h>
 #include <atto/fb.h>
 #include <atto/ps2.h>
@@ -116,19 +117,12 @@ int console_read(char *c, bool nonblock) {
     return -EINVAL;
 
   for (;;) {
-    if (console_try_read(c)) {
-      if (console_wait_ready)
-        wait_queue_wake_all(&console_wait);
+    if (console_try_read(c))
       return 1;
-    }
     if (nonblock)
       return -EAGAIN;
-    {
-      int result = wait_queue_wait(&console_wait, true, sched_ticks() + 1);
-
-      if (result == -EINTR)
-        return result;
-      /* Timeout just means poll again (serial is polled). */
-    }
+    cpu_enable_interrupts();
+    cpu_wait_for_interrupt();
+    cpu_disable_interrupts();
   }
 }
