@@ -1,0 +1,216 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 21 * * *' # 21:00 UTC = 00:00 MSK
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  nightly:
+    name: Nightly build, matrix, and dev release
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang lld clang-format cmake ninja-build \
+            qemu-system-x86 xorriso cpio curl tar make python3             netcat-openbsd iproute2
+
+      - name: Configure (x86_64-debug)
+        run: cmake --preset x86_64-debug
+
+      - name: Build (x86_64-debug)
+        run: cmake --build --preset x86_64-debug
+
+      - name: Configure (x86_64-release)
+        run: cmake --preset x86_64-release
+
+      - name: Build (x86_64-release)
+        run: cmake --build --preset x86_64-release
+
+      - name: Debug smoke
+        run: ./tools/smoke.sh build/x86_64-debug/atto.iso boot
+
+      - name: Debug KASLR check
+        run: ./tools/kaslr-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug shell check
+        run: ./tools/shell-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug disk check
+        run: ./tools/disk-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug partition check
+        run: ./tools/partition-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug NVMe check
+        run: ./tools/nvme-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug USB check
+        run: ./tools/usb-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug USB HID check
+        run: ./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug ext2 check
+        run: ./tools/ext2-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug PS/2 check
+        run: ./tools/ps2-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug framebuffer check
+        run: ./tools/fb-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug pointer check
+        run: ./tools/pointer-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug audio check
+        run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug network loopback check
+        run: ./tools/net-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug virtio-net check
+        run: ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug e1000 check
+        run: ./tools/net-e1000-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug TCP check
+        run: ./tools/tcp-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug DHCP check
+        run: ./tools/dhcp-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug DNS check
+        run: ./tools/dns-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug IPv6 virtio-net check
+        run: ./tools/net6-virtio-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug IPv6 e1000 check
+        run: ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
+
+      - name: L2 IPv4 virtio-net (tap/bridge, sudo)
+        run: sudo ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
+
+      - name: L2 IPv4 e1000 (tap/bridge, sudo)
+        run: sudo ./tools/l2-check.sh build/x86_64-debug/atto.iso e1000
+
+      - name: L2 IPv6 virtio-net (tap/bridge, sudo)
+        run: sudo ./tools/l2-check6.sh build/x86_64-debug/atto.iso virtio
+
+      - name: L2 IPv6 e1000 (tap/bridge, sudo)
+        run: sudo ./tools/l2-check6.sh build/x86_64-debug/atto.iso e1000
+
+      - name: Release smoke
+        run: ./tools/smoke.sh build/x86_64-release/atto.iso boot
+
+      - name: Release shell check
+        run: ./tools/shell-check.sh build/x86_64-release/atto.iso
+
+      - name: Release network loopback check
+        run: ./tools/net-check.sh build/x86_64-release/atto.iso
+
+      - name: Release virtio-net check
+        run: ./tools/net-virtio-check.sh build/x86_64-release/atto.iso
+
+      - name: Release e1000 check
+        run: ./tools/net-e1000-check.sh build/x86_64-release/atto.iso
+
+      - name: Release TCP check
+        run: ./tools/tcp-check.sh build/x86_64-release/atto.iso
+
+      - name: Release DHCP check
+        run: ./tools/dhcp-check.sh build/x86_64-release/atto.iso
+
+      - name: Release DNS check
+        run: ./tools/dns-check.sh build/x86_64-release/atto.iso
+
+      - name: Release IPv6 virtio-net check
+        run: ./tools/net6-virtio-check.sh build/x86_64-release/atto.iso
+
+      - name: Release IPv6 e1000 check
+        run: ./tools/net6-e1000-check.sh build/x86_64-release/atto.iso
+
+      - name: Panic smoke build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/x86_64-debug-panic -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/x86_64-toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DATTO_TEST_PANIC=ON
+          cmake --build build/x86_64-debug-panic
+          ./tools/smoke.sh build/x86_64-debug-panic/atto.iso panic
+
+      - name: Exception smoke build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/x86_64-debug-exception -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/x86_64-toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DATTO_TEST_EXCEPTION=ON
+          cmake --build build/x86_64-debug-exception
+          ./tools/smoke.sh build/x86_64-debug-exception/atto.iso exception
+
+      - name: SMP one-hour stress (when available)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -x tools/smp-check.sh ]; then
+            ./tools/smp-check.sh build/x86_64-debug/atto.iso --long
+          else
+            echo "smp-check: tools/smp-check.sh not present; skipping SMP one-hour stress."
+            echo "smp-check: this step will run automatically once the SMP branch is merged."
+          fi
+
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/nightly-assets
+          cp build/x86_64-debug/atto.iso build/nightly-assets/atto-x86_64-debug.iso
+          cp build/x86_64-release/atto.iso build/nightly-assets/atto-x86_64-release.iso
+
+      - name: Upload ISOs (workflow artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: atto-nightly-isos
+          path: |
+            build/nightly-assets/atto-x86_64-debug.iso
+            build/nightly-assets/atto-x86_64-release.iso
+          if-no-files-found: error
+
+      - name: Move dev tag and publish nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f dev "${GITHUB_SHA}"
+          git push origin "refs/tags/dev" --force
+
+          notes="Rolling nightly development build from ${GITHUB_SHA} (00:00 MSK schedule)."
+          if gh release view dev >/dev/null 2>&1; then
+            gh release edit dev --prerelease --title "dev" --notes "$notes" --target "${GITHUB_SHA}"
+          else
+            gh release create dev --prerelease --title "dev" --notes "$notes" --target "${GITHUB_SHA}"
+          fi
+          gh release upload dev \
+            build/nightly-assets/atto-x86_64-debug.iso \
+            build/nightly-assets/atto-x86_64-release.iso \
+            --clobber
