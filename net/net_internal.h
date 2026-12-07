@@ -47,7 +47,9 @@ enum net_socket_kind {
 };
 
 struct net_datagram {
+  int family;
   uint32_t address;
+  struct net_ipv6 address6;
   uint16_t port;
   size_t length;
   uint8_t data[NET_MAX_PAYLOAD];
@@ -87,10 +89,13 @@ struct net_tcp {
 
 struct net_socket {
   bool used;
+  int family;
   enum net_socket_kind kind;
   uint32_t local_address;
+  struct net_ipv6 local_address6;
   uint16_t local_port;
   uint32_t remote_address;
+  struct net_ipv6 remote_address6;
   uint16_t remote_port;
   bool connected;
   uint16_t icmp_id;
@@ -134,6 +139,48 @@ int net_send_ipv4_from(struct net_device *device, uint32_t source,
                        uint32_t destination,
                        const uint8_t dest_mac[NET_MAC_SIZE], uint8_t protocol,
                        const void *payload, size_t length);
+
+void net_ipv6_input(struct net_device *device, const uint8_t *packet,
+                    size_t length);
+int net_send_ipv6(const struct net_ipv6 *destination, uint8_t next_header,
+                  const void *payload, size_t length);
+int net_send_ipv6_from(struct net_device *device, const struct net_ipv6 *source,
+                       const struct net_ipv6 *destination, uint8_t next_header,
+                       const void *payload, size_t length);
+uint16_t net_checksum_parts(const void *first, size_t first_length,
+                            const void *second, size_t second_length);
+uint16_t net_ipv6_upper_checksum(const struct net_ipv6 *source,
+                                 const struct net_ipv6 *destination,
+                                 uint8_t next_header, const void *payload,
+                                 size_t length);
+bool net_ipv6_local(const struct net_ipv6 *address);
+
+void net_nd_init(void);
+void net_nd_input(struct net_device *device, const struct net_ipv6 *source,
+                  const struct net_ipv6 *destination, const uint8_t *packet,
+                  size_t length);
+bool net_nd_resolve(struct net_device *device, const struct net_ipv6 *address,
+                    uint8_t mac[NET_MAC_SIZE]);
+void net_nd_request(struct net_device *device, const struct net_ipv6 *address);
+
+void net_icmpv6_input(struct net_device *device, const struct net_ipv6 *source,
+                      const struct net_ipv6 *destination, const uint8_t *packet,
+                      size_t length);
+int net_icmpv6_send_echo(const struct net_ipv6 *destination, const void *data,
+                         size_t length, uint16_t identifier, uint16_t sequence);
+void net_icmpv6_receive(const struct net_ipv6 *source, const uint8_t *packet,
+                        size_t length);
+
+void net_udp6_input(const struct net_ipv6 *source,
+                    const struct net_ipv6 *destination, const uint8_t *packet,
+                    size_t length);
+int net_udp6_send(const struct net_ipv6 *source_address,
+                  const struct net_ipv6 *destination, uint16_t source_port,
+                  uint16_t destination_port, const void *data, size_t length);
+void net_udp6_receive(const struct net_ipv6 *source,
+                      const struct net_ipv6 *destination, uint16_t source_port,
+                      uint16_t destination_port, const uint8_t *data,
+                      size_t length);
 
 void net_tcp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
                    size_t length);

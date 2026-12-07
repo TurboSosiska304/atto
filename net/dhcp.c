@@ -202,11 +202,13 @@ static int dhcp_exchange(struct net_socket *socket, struct net_device *device,
     }
 
     for (;;) {
+      int family = 0;
       uint32_t source = 0;
       uint16_t source_port = 0;
-      int result = net_socket_recvfrom(socket, reply, sizeof(reply), &source,
-                                       &source_port);
+      int result = net_socket_recvfrom(socket, reply, sizeof(reply), &family,
+                                       &source, &source_port);
 
+      (void)family;
       (void)source;
       (void)source_port;
       if (result == -EAGAIN)
@@ -240,11 +242,11 @@ int net_dhcp_configure(struct net_device *device, uint32_t *ip,
   if (device == NULL || strcmp(device->name, "lo") == 0)
     return -ENODEV;
 
-  socket = net_socket_alloc(SOCK_DGRAM, IPPROTO_UDP);
+  socket = net_socket_alloc(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (socket == NULL)
     return -ENOMEM;
 
-  result = net_socket_bind(socket, 0, DHCP_CLIENT_PORT);
+  result = net_socket_bind(socket, AF_INET, NULL, DHCP_CLIENT_PORT);
   if (result < 0) {
     net_socket_free(socket);
     return result;
