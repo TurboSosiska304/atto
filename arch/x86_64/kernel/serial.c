@@ -4,8 +4,11 @@
 
 #include <atto/boot.h>
 #include <atto/console.h>
+#include <atto/errno.h>
 #include <atto/fb.h>
 #include <atto/ps2.h>
+#include <atto/sched.h>
+#include <atto/wait.h>
 #include <atto/xhci.h>
 
 #include <stdbool.h>
@@ -18,6 +21,8 @@
 static char console_input_ring[CONSOLE_INPUT_RING];
 static uint32_t console_input_head;
 static uint32_t console_input_tail;
+static struct wait_queue console_wait;
+static bool console_wait_ready;
 
 static inline void outb(uint16_t port, uint8_t value) {
   __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -52,6 +57,8 @@ void console_inject_char(char c) {
     return;
   console_input_ring[console_input_head % CONSOLE_INPUT_RING] = c;
   console_input_head = next;
+  if (console_wait_ready)
+    wait_queue_wake_all(&console_wait);
 }
 
 void console_poll_input(void) {
@@ -60,6 +67,8 @@ void console_poll_input(void) {
 }
 
 void console_init(const struct boot_info *info) {
+  wait_queue_init(&console_wait, "console");
+  console_wait_ready = true;
   outb(COM1_BASE + 1, 0x00);
   outb(COM1_BASE + 3, 0x80);
   outb(COM1_BASE + 0, 0x01);
@@ -100,4 +109,26 @@ bool console_try_read(char *c) {
 
   *c = (char)inb(COM1_BASE);
   return true;
+}
+
+int console_read(char *c, bool nonblock) {
+  if (c == NULL)
+    return -EINVAL;
+
+  for (;;) {
+    if (console_try_read(c)) {
+      if (console_wait_ready)
+        wait_queue_wake_all(&console_wait);
+      return 1;
+    }
+    if (nonblock)
+      return -EAGAIN;
+    {
+      int result = wait_queue_wait(&console_wait, true, sched_ticks() + 1);
+
+      if (result == -EINTR)
+        return result;
+      /* Timeout just means poll again (serial is polled). */
+    }
+  }
 }

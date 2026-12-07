@@ -6,6 +6,7 @@
 
 #include <atto/net.h>
 #include <atto/socket.h>
+#include <atto/wait.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -106,6 +107,12 @@ struct net_socket {
   struct net_datagram queue[4];
   struct net_tcp tcp;
   struct net_socket *next;
+  struct wait_queue wait;
+  bool nonblock;
+  bool reuseaddr;
+  int so_error;
+  uint64_t rcv_timeout_ticks;
+  uint64_t snd_timeout_ticks;
 };
 
 void net_loopback_init(void);

@@ -12,6 +12,7 @@ void console_init(const struct boot_info *info);
 void console_putc(char c);
 void console_write(const char *text);
 bool console_try_read(char *c);
+int console_read(char *c, bool nonblock);
 
 /** Inject a character into the console input queue. */
 void console_inject_char(char c);
