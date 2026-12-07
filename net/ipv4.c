@@ -44,15 +44,57 @@ static void build_ipv4(uint8_t *packet, uint32_t source, uint32_t destination,
   net_write_be16(packet + 10, net_checksum(packet, NET_IPV4_HEADER));
 }
 
-int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
-                  size_t length) {
-  struct net_device *device;
+int net_send_ipv4_from(struct net_device *device, uint32_t source,
+                       uint32_t destination,
+                       const uint8_t dest_mac[NET_MAC_SIZE], uint8_t protocol,
+                       const void *payload, size_t length) {
   uint8_t packet[NET_MAX_FRAME];
   uint8_t frame[NET_MAX_FRAME];
   uint8_t next_mac[NET_MAC_SIZE];
   uint32_t next_hop;
   size_t total;
   int result;
+
+  if (device == NULL || !device->up || device->ops == NULL)
+    return -ENETUNREACH;
+  if (length > NET_MAX_PAYLOAD)
+    return -EMSGSIZE;
+
+  total = NET_IPV4_HEADER + length;
+  build_ipv4(packet, source, destination, protocol, payload, length);
+
+  if (dest_mac != NULL) {
+    memcpy(next_mac, dest_mac, NET_MAC_SIZE);
+  } else {
+    if ((destination & device->netmask) == (source & device->netmask))
+      next_hop = destination;
+    else
+      next_hop = device->gateway;
+
+    if (next_hop == 0)
+      return -ENETUNREACH;
+    if (!net_arp_resolve(device, next_hop, next_mac)) {
+      net_arp_request(device, next_hop);
+      return -EAGAIN;
+    }
+  }
+
+  memcpy(frame, next_mac, NET_MAC_SIZE);
+  memcpy(frame + 6, device->mac, NET_MAC_SIZE);
+  net_write_be16(frame + 12, NET_ETHERTYPE_IPV4);
+  memcpy(frame + NET_ETHERNET_HEADER, packet, total);
+
+  result = device->ops->transmit(device, frame, NET_ETHERNET_HEADER + total);
+  if (result < 0)
+    return result;
+  return 0;
+}
+
+int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
+                  size_t length) {
+  struct net_device *device;
+  uint8_t packet[NET_MAX_FRAME];
+  size_t total;
 
   if (length > NET_MAX_PAYLOAD)
     return -EMSGSIZE;
@@ -70,35 +112,14 @@ int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
   if (device == NULL || !device->up || device->ipv4 == 0)
     return -ENETUNREACH;
 
-  build_ipv4(packet, device->ipv4, destination, protocol, payload, length);
-
   if (destination == device->ipv4) {
+    build_ipv4(packet, device->ipv4, destination, protocol, payload, length);
     net_ipv4_input(device, packet, total);
     return 0;
   }
 
-  if ((destination & device->netmask) == (device->ipv4 & device->netmask))
-    next_hop = destination;
-  else
-    next_hop = device->gateway;
-
-  if (next_hop == 0)
-    return -ENETUNREACH;
-
-  if (!net_arp_resolve(device, next_hop, next_mac)) {
-    net_arp_request(device, next_hop);
-    return -EAGAIN;
-  }
-
-  memcpy(frame, next_mac, NET_MAC_SIZE);
-  memcpy(frame + 6, device->mac, NET_MAC_SIZE);
-  net_write_be16(frame + 12, NET_ETHERTYPE_IPV4);
-  memcpy(frame + NET_ETHERNET_HEADER, packet, total);
-
-  result = device->ops->transmit(device, frame, NET_ETHERNET_HEADER + total);
-  if (result < 0)
-    return result;
-  return 0;
+  return net_send_ipv4_from(device, device->ipv4, destination, NULL, protocol,
+                            payload, length);
 }
 
 void net_ipv4_input(struct net_device *device, const uint8_t *packet,
@@ -122,7 +143,7 @@ void net_ipv4_input(struct net_device *device, const uint8_t *packet,
 
   memcpy(&source, packet + 12, 4);
   memcpy(&destination, packet + 16, 4);
-  if (destination != device->ipv4 &&
+  if (device->ipv4 != 0 && destination != device->ipv4 &&
       destination != NET_IPV4(255, 255, 255, 255))
     return;
 

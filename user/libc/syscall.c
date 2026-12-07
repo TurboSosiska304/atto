@@ -204,3 +204,15 @@ unsigned int htonl(unsigned int value) {
 unsigned int ntohl(unsigned int value) {
   return __builtin_bswap32(value);
 }
+
+int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns) {
+  return (int)syscall4(30, (long)ip, (long)netmask, (long)gateway, (long)dns);
+}
+
+int dns_resolve(const char *name, uint32_t *address) {
+  return (int)syscall2(31, (long)name, (long)address);
+}
+
+int dns_query(const char *name, uint32_t server, uint32_t *address) {
+  return (int)syscall3(32, (long)name, (long)server, (long)address);
+}
