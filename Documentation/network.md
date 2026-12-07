@@ -188,6 +188,29 @@ Every driver and protocol test must run in the existing QEMU harness, and the
 serial log plus user-program markers are checked. No network test may depend
 on external internet access.
 
+## Test matrix
+
+`tools/net-check.sh` should accept a driver name and boot one NIC at a time:
+
+```text
+virtio: -netdev user,id=net0 -device virtio-net-pci,netdev=net0
+e1000:  -netdev user,id=net0 -device e1000,netdev=net0
+```
+
+Checks:
+
+- the kernel reports the NIC and its MAC;
+- ARP resolves the QEMU gateway `10.0.2.2`;
+- `ping 10.0.2.2` reports replies;
+- `udpecho` exchanges datagrams over loopback (`127.0.0.1`);
+- a UDP echo over the emulated NIC is attempted; if QEMU user-mode cannot
+  forward it, the loopback result is still required and the NIC UDP path is
+  covered by a host-side test later with tap/bridge.
+
+The script must check serial markers and user-program output, and must not
+require external internet access. A second run uses the other NIC so both
+drivers are exercised.
+
 ## Security and limitations
 
 - Sockets belong to the creating process; no ambient authority.
