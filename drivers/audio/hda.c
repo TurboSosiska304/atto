@@ -65,6 +65,10 @@
 #define HDA_PIN_OUT_CAP 0x10U
 
 #define HDA_TIMEOUT 1000000U
+/* Codec detection and tone draining are wall-clock bounded: an absent codec
+ * or a stalled stream must not hang boot for a million 100 us delays. */
+#define HDA_CODEC_TRIES 500U
+#define HDA_TONE_TRIES 5000U
 #define HDA_TONE_HZ 48000U
 #define HDA_TONE_MS 200U
 #define HDA_TONE_FRAMES ((HDA_TONE_HZ * HDA_TONE_MS) / 1000U)
@@ -200,7 +204,7 @@ static bool hda_reset_controller(void) {
 
 static bool hda_find_codec(void) {
   uint16_t stat;
-  uint32_t timeout = HDA_TIMEOUT;
+  uint32_t timeout = HDA_CODEC_TRIES;
 
   while (timeout-- != 0U) {
     stat = hda_read16(HDA_REG_STATESTS);
@@ -424,7 +428,7 @@ static void hda_fill_tone(void) {
 
 bool hda_play_test_tone(void) {
   uint32_t ctl;
-  uint32_t timeout = HDA_TIMEOUT;
+  uint32_t timeout = HDA_TONE_TRIES;
   uint32_t start_lpib;
 
   if (!hda.ready || hda.stream == NULL || hda.pcm == NULL)
