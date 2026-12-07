@@ -110,6 +110,12 @@ unsigned int ntohl(unsigned int value);
 int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns);
 int dns_resolve(const char *name, uint32_t *address);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
+long clone_thread(void (*entry)(void *), void *stack_top, void *arg,
+                  unsigned long tls_base, uint32_t *ctid);
+int futex_wait(volatile uint32_t *uaddr, uint32_t expected);
+int futex_wake(volatile uint32_t *uaddr, uint32_t count);
+void thread_exit(int status) __attribute__((noreturn));
+int set_fs_base(unsigned long base);
 
 int puts(const char *s);
 int putchar(int c);

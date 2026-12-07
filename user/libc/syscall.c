@@ -224,3 +224,34 @@ int dns_resolve(const char *name, uint32_t *address) {
 int dns_query(const char *name, uint32_t server, uint32_t *address) {
   return (int)syscall3(34, (long)name, (long)server, (long)address);
 }
+
+long clone_thread(void (*entry)(void *), void *stack_top, void *arg,
+                  unsigned long tls_base, uint32_t *ctid) {
+  register long r10 __asm__("r10") = (long)tls_base;
+  register long r8 __asm__("r8") = (long)ctid;
+  long ret;
+
+  __asm__ volatile("syscall"
+                   : "=a"(ret)
+                   : "a"(44), "D"((long)entry), "S"((long)stack_top),
+                     "d"((long)arg), "r"(r10), "r"(r8)
+                   : "rcx", "r11", "memory");
+  return ret;
+}
+
+int futex_wait(volatile uint32_t *uaddr, uint32_t expected) {
+  return (int)syscall3(45, (long)uaddr, 0, (long)expected);
+}
+
+int futex_wake(volatile uint32_t *uaddr, uint32_t count) {
+  return (int)syscall3(45, (long)uaddr, 1, (long)count);
+}
+
+void thread_exit(int status) {
+  (void)syscall1(46, (long)status);
+  __builtin_unreachable();
+}
+
+int set_fs_base(unsigned long base) {
+  return (int)syscall1(47, (long)base);
+}
