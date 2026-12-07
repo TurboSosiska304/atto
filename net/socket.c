@@ -271,7 +271,7 @@ void net_icmp_receive(uint32_t source, const uint8_t *packet, size_t length) {
   if (packet == NULL || length < NET_ICMP_HEADER)
     return;
 
-  identifier = net_ntohs(net_read_be16(packet + 4));
+  identifier = net_read_be16(packet + 4);
 
   for (socket = socket_list; socket != NULL; socket = socket->next) {
     struct net_datagram *datagram;

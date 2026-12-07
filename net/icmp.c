@@ -21,8 +21,8 @@ int net_icmp_send(uint32_t destination, const void *data, size_t length,
   memset(packet, 0, NET_ICMP_HEADER);
   packet[0] = 8;
   packet[1] = 0;
-  net_write_be16(packet + 4, net_htons(identifier));
-  net_write_be16(packet + 6, net_htons(sequence));
+  net_write_be16(packet + 4, identifier);
+  net_write_be16(packet + 6, sequence);
   memcpy(packet + NET_ICMP_HEADER, data, length);
   net_write_be16(packet + 2, net_checksum(packet, NET_ICMP_HEADER + length));
 
