@@ -19,6 +19,17 @@
 #define IPPROTO_UDP 17
 #define IPPROTO_ICMPV6 58
 
+#define SOL_SOCKET 1
+#define SO_REUSEADDR 2
+#define SO_ERROR 4
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
+
+#define O_NONBLOCK 00004000
+
+#define F_GETFL 3
+#define F_SETFL 4
+
 struct sockaddr_in {
   uint16_t sin_family;
   uint16_t sin_port; /* network byte order */
@@ -52,3 +63,17 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
                         int *family, void *address, uint16_t *port);
 bool net_socket_is_connected(const struct net_socket *socket);
 int net_socket_close(struct net_socket *socket);
+int net_socket_set_nonblock(struct net_socket *socket, bool nonblock);
+bool net_socket_get_nonblock(const struct net_socket *socket);
+int net_socket_setsockopt(struct net_socket *socket, int level, int option,
+                          const void *value, size_t length);
+int net_socket_getsockopt(struct net_socket *socket, int level, int option,
+                          void *value, size_t *length);
+int net_socket_getsockname(struct net_socket *socket, int *family,
+                           void *address, uint16_t *port);
+int net_socket_getpeername(struct net_socket *socket, int *family,
+                           void *address, uint16_t *port);
+int net_socket_poll(struct net_socket *socket, uint32_t events,
+                    uint32_t *revents);
+int net_socket_wait_readable(struct net_socket *socket, uint64_t deadline);
+int net_socket_wait_writable(struct net_socket *socket, uint64_t deadline);

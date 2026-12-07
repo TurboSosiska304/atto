@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 struct vfs_node;
@@ -31,6 +32,7 @@ struct file {
   struct pipe *pipe;
   struct block_device *block;
   struct net_socket *socket;
+  bool nonblock;
 };
 
 struct file *file_alloc_console(uint32_t flags);

@@ -6,6 +6,7 @@
 #include <atto/cpu.h>
 #include <atto/errno.h>
 #include <atto/file.h>
+#include <atto/lapic.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/sched.h>
@@ -16,6 +17,7 @@
 #include <atto/string.h>
 #include <atto/user.h>
 #include <atto/user_arch.h>
+#include <atto/wait.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,6 +31,7 @@
 enum task_state {
   TASK_READY,
   TASK_RUNNING,
+  TASK_BLOCKED,
   TASK_ZOMBIE,
 };
 
@@ -59,6 +62,11 @@ struct task {
   struct task *all_next;
   struct file *files[TASK_MAX_FDS];
   struct user_context user_context;
+  struct task *wait_next;
+  struct wait_queue *waiting_on;
+  uint64_t wake_tick;
+  bool wait_timed_out;
+  bool wait_interrupted;
 };
 
 static struct task boot_task;
@@ -68,6 +76,9 @@ static struct task *all_tasks;
 static struct task *init_task;
 static uint32_t next_pid = 1;
 static struct spinlock sched_lock = SPINLOCK_INIT("sched");
+static struct wait_queue child_wait_queue;
+
+static void wake_task_locked(struct task *task);
 
 extern void context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 void task_start(void);
@@ -172,6 +183,11 @@ void sched_init(void) {
   copy_name(boot_task.cwd, "/", sizeof(boot_task.cwd));
   boot_task.parent = NULL;
   boot_task.all_next = NULL;
+  boot_task.wait_next = NULL;
+  boot_task.waiting_on = NULL;
+  boot_task.wake_tick = 0;
+  boot_task.wait_timed_out = false;
+  boot_task.wait_interrupted = false;
   (void)task_clear_files(&boot_task);
 
   ready_head = NULL;
@@ -179,6 +195,7 @@ void sched_init(void) {
   all_tasks = NULL;
   init_task = NULL;
   next_pid = 1;
+  wait_queue_init(&child_wait_queue, "child");
   set_current_task_local(&boot_task);
 }
 
@@ -347,6 +364,10 @@ int task_send_signal(int pid, int sig) {
   }
 
   task->pending_signal = sig;
+  if (task->state == TASK_BLOCKED) {
+    task->wait_interrupted = true;
+    wake_task_locked(task);
+  }
   spin_unlock_irqrestore(&sched_lock, flags);
   return 0;
 }
@@ -409,10 +430,167 @@ int task_wait_for_child(int *status) {
     if (!has_child)
       return -ECHILD;
 
-    cpu_enable_interrupts();
-    cpu_wait_for_interrupt();
-    cpu_disable_interrupts();
+    (void)wait_queue_wait(&child_wait_queue, true, 0);
   }
+}
+
+void wait_queue_init(struct wait_queue *queue, const char *name) {
+  spinlock_init(&queue->lock, name);
+  queue->head = NULL;
+  queue->tail = NULL;
+}
+
+bool wait_queue_empty(struct wait_queue *queue) {
+  uint64_t flags;
+  bool empty;
+
+  if (queue == NULL)
+    return true;
+  flags = spin_lock_irqsave(&queue->lock);
+  empty = queue->head == NULL;
+  spin_unlock_irqrestore(&queue->lock, flags);
+  return empty;
+}
+
+static void wait_queue_enqueue_locked(struct wait_queue *queue,
+                                      struct task *task) {
+  task->wait_next = NULL;
+  task->waiting_on = queue;
+  if (queue->tail != NULL)
+    queue->tail->wait_next = task;
+  else
+    queue->head = task;
+  queue->tail = task;
+}
+
+static void wait_queue_detach_locked(struct wait_queue *queue,
+                                     struct task *task) {
+  struct task **link;
+
+  if (queue == NULL || task == NULL)
+    return;
+  link = &queue->head;
+  while (*link != NULL && *link != task)
+    link = &(*link)->wait_next;
+  if (*link == task)
+    *link = task->wait_next;
+  if (queue->tail == task) {
+    struct task *cursor = queue->head;
+    struct task *last = NULL;
+
+    while (cursor != NULL) {
+      last = cursor;
+      cursor = cursor->wait_next;
+    }
+    queue->tail = last;
+  }
+  task->wait_next = NULL;
+  task->waiting_on = NULL;
+}
+
+static void wake_one_queue(struct wait_queue *queue) {
+  for (;;) {
+    uint64_t flags = spin_lock_irqsave(&queue->lock);
+    struct task *task = queue->head;
+
+    if (task != NULL) {
+      queue->head = task->wait_next;
+      if (queue->head == NULL)
+        queue->tail = NULL;
+      task->wait_next = NULL;
+      task->waiting_on = NULL;
+    }
+    spin_unlock_irqrestore(&queue->lock, flags);
+
+    if (task == NULL)
+      return;
+
+    {
+      uint64_t sflags = spin_lock_irqsave(&sched_lock);
+      if (task->state == TASK_BLOCKED) {
+        task->state = TASK_READY;
+        enqueue_locked(task);
+        spin_unlock_irqrestore(&sched_lock, sflags);
+        return;
+      }
+      spin_unlock_irqrestore(&sched_lock, sflags);
+    }
+    /* Task was already woken by timeout/signal; try next. */
+  }
+}
+
+void wait_queue_wake_one(struct wait_queue *queue) {
+  if (queue != NULL)
+    wake_one_queue(queue);
+}
+
+void wait_queue_wake_all(struct wait_queue *queue) {
+  uint64_t flags;
+  struct task *list;
+
+  if (queue == NULL)
+    return;
+
+  flags = spin_lock_irqsave(&queue->lock);
+  list = queue->head;
+  queue->head = NULL;
+  queue->tail = NULL;
+  while (list != NULL) {
+    struct task *next = list->wait_next;
+
+    list->wait_next = NULL;
+    list->waiting_on = NULL;
+    {
+      uint64_t sflags = spin_lock_irqsave(&sched_lock);
+      if (list->state == TASK_BLOCKED) {
+        list->state = TASK_READY;
+        enqueue_locked(list);
+      }
+      spin_unlock_irqrestore(&sched_lock, sflags);
+    }
+    list = next;
+  }
+  spin_unlock_irqrestore(&queue->lock, flags);
+}
+
+int wait_queue_wait(struct wait_queue *queue, bool interruptible,
+                    uint64_t deadline_ticks) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+
+  if (queue == NULL || current == NULL)
+    return -EINVAL;
+
+  if (interruptible && current->pending_signal != 0)
+    return -EINTR;
+
+  flags = spin_lock_irqsave(&queue->lock);
+  {
+    uint64_t sflags = spin_lock_irqsave(&sched_lock);
+
+    current->wait_timed_out = false;
+    current->wait_interrupted = false;
+    current->wake_tick = deadline_ticks;
+    wait_queue_enqueue_locked(queue, current);
+    current->state = TASK_BLOCKED;
+    spin_unlock_irqrestore(&sched_lock, sflags);
+  }
+  spin_unlock_irqrestore(&queue->lock, flags);
+
+  schedule();
+
+  flags = spin_lock_irqsave(&queue->lock);
+  if (current->waiting_on == queue)
+    wait_queue_detach_locked(queue, current);
+  spin_unlock_irqrestore(&queue->lock, flags);
+
+  if (current->wait_timed_out)
+    return -ETIMEDOUT;
+  if (interruptible && current->wait_interrupted)
+    return -EINTR;
+  if (interruptible && current->pending_signal != 0)
+    return -EINTR;
+  return 0;
 }
 
 static void sched_switch(struct task *previous, struct task *next,
@@ -462,6 +640,41 @@ void schedule(void) {
   sched_switch(previous, next, flags);
 }
 
+uint64_t sched_ticks(void) {
+  return lapic_timer_ticks();
+}
+
+int sched_sleep_until(uint64_t deadline_ticks) {
+  struct wait_queue queue;
+  int result;
+
+  wait_queue_init(&queue, "sleep");
+  result = wait_queue_wait(&queue, true, deadline_ticks);
+  if (result == -ETIMEDOUT)
+    return 0;
+  return result;
+}
+
+static void wake_task_locked(struct task *task) {
+  if (task == NULL || task->state != TASK_BLOCKED)
+    return;
+  task->state = TASK_READY;
+  enqueue_locked(task);
+}
+
+static void wake_timeouts_locked(uint64_t now) {
+  struct task *task = all_tasks;
+
+  while (task != NULL) {
+    if (task->state == TASK_BLOCKED && task->wake_tick != 0 &&
+        (int64_t)(now - task->wake_tick) >= 0) {
+      task->wait_timed_out = true;
+      wake_task_locked(task);
+    }
+    task = task->all_next;
+  }
+}
+
 void sched_tick(void) {
   struct task *current = current_task_local();
 
@@ -473,6 +686,12 @@ void sched_tick(void) {
 
     current->pending_signal = 0;
     task_exit(sig);
+  }
+
+  {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    wake_timeouts_locked(lapic_timer_ticks());
+    spin_unlock_irqrestore(&sched_lock, flags);
   }
 
   current->ticks++;
@@ -536,6 +755,11 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
   task->parent = NULL;
   memset(&task->user_context, 0, sizeof(task->user_context));
   copy_name(task->name, name, sizeof(task->name));
+  task->wait_next = NULL;
+  task->waiting_on = NULL;
+  task->wake_tick = 0;
+  task->wait_timed_out = false;
+  task->wait_interrupted = false;
 
   if (!task_clear_files(task)) {
     phys_free_pages(stack_phys, TASK_STACK_PAGES);
@@ -733,6 +957,7 @@ ATTO_NORETURN void task_exit(int status) {
     current->state = TASK_ZOMBIE;
     spin_unlock_irqrestore(&sched_lock, flags);
   }
+  wait_queue_wake_all(&child_wait_queue);
 
   schedule();
 

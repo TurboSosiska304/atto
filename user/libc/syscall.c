@@ -224,3 +224,45 @@ int dns_resolve(const char *name, uint32_t *address) {
 int dns_query(const char *name, uint32_t server, uint32_t *address) {
   return (int)syscall3(34, (long)name, (long)server, (long)address);
 }
+
+int fcntl(int fd, int cmd, long arg) {
+  return (int)syscall3(37, (long)fd, (long)cmd, arg);
+}
+
+int select(int nfds, uint64_t *readfds, uint64_t *writefds, uint64_t *exceptfds,
+           struct timeval *timeout) {
+  return (int)syscall6(35, (long)nfds, (long)readfds, (long)writefds,
+                       (long)exceptfds, (long)timeout, 0);
+}
+
+int poll(struct pollfd *fds, unsigned int nfds, int timeout) {
+  return (int)syscall3(36, (long)fds, (long)nfds, (long)timeout);
+}
+
+int nanosleep(const struct timespec *req, struct timespec *rem) {
+  return (int)syscall2(38, (long)req, (long)rem);
+}
+
+int clock_gettime(int clock_id, struct timespec *tp) {
+  return (int)syscall2(39, (long)clock_id, (long)tp);
+}
+
+int setsockopt(int fd, int level, int option, const void *value,
+               unsigned int length) {
+  return (int)syscall6(40, (long)fd, (long)level, (long)option, (long)value,
+                       (long)length, 0);
+}
+
+int getsockopt(int fd, int level, int option, void *value,
+               unsigned int *length) {
+  return (int)syscall6(41, (long)fd, (long)level, (long)option, (long)value,
+                       (long)length, 0);
+}
+
+int getsockname(int fd, void *address, unsigned int *length) {
+  return (int)syscall3(42, (long)fd, (long)address, (long)length);
+}
+
+int getpeername(int fd, void *address, unsigned int *length) {
+  return (int)syscall3(43, (long)fd, (long)address, (long)length);
+}
