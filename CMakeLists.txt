@@ -16,6 +16,8 @@ option(ATTO_DEBUG_MM "Print memory allocator state" OFF)
 option(ATTO_DEBUG_PAGING "Print page-table entries for user code" OFF)
 option(ATTO_TEST_USB_HID "Run USB HID parser self-test at boot" OFF)
 
+option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
+
 set(ATTO_LIMINE_DIR "${CMAKE_SOURCE_DIR}/external/limine" CACHE PATH
     "Directory containing the pinned Limine release")
 
@@ -58,7 +60,9 @@ add_executable(atto.elf
   block/block.c
   block/partition.c
   drivers/ata/ahci.c
+  drivers/audio/hda.c
   drivers/input/ps2.c
+  drivers/input/ps2_mouse.c
   drivers/net/e1000.c
   drivers/net/virtio_net.c
   drivers/nvme/nvme.c
@@ -138,6 +142,10 @@ endif()
 
 if(ATTO_TEST_USB_HID)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_USB_HID=1)
+endif()
+
+if(ATTO_TEST_AUDIO)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_AUDIO=1)
 endif()
 
 set_target_properties(atto.elf PROPERTIES
@@ -572,6 +580,18 @@ add_custom_target(usb-hid-check
 
 add_custom_target(ps2-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ps2-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(pointer-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/pointer-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(audio-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/audio-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
