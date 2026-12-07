@@ -7,6 +7,7 @@
 #include <atto/boot.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
+#include <atto/e1000.h>
 #include <atto/ext2.h>
 #include <atto/gdt.h>
 #include <atto/initramfs.h>
@@ -240,6 +241,7 @@ void kernel_main(const struct boot_info *info) {
   (void)ahci_init();
   (void)nvme_init();
   (void)xhci_init();
+  (void)e1000_init();
   net_configure_default();
   net_print_devices();
   partition_scan_all();
