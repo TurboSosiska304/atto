@@ -605,3 +605,15 @@ add_custom_target(net-virtio-check
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
+
+add_custom_target(l2-check-virtio
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/l2-check.sh" "${ATTO_ISO}" virtio
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(l2-check-e1000
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/l2-check.sh" "${ATTO_ISO}" e1000
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)

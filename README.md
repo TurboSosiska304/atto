@@ -136,6 +136,9 @@ MSI or MSI-X interrupts, with a polling fallback. MBR and GPT partitions appear
 as `/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2
 keyboards feed the console, and a read-write ext2 filesystem with timestamps
 and sync is mounted at `/mnt`.
+An IPv4 network stack provides Ethernet, ARP, ICMP, and UDP over virtio-net and
+e1000 devices, with a POSIX `AF_INET`/`SOCK_DGRAM` socket subset, loopback,
+`ping`, and a UDP echo program.
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
@@ -173,7 +176,9 @@ the serial port.
 - [x] USB HID boot keyboard and PS/2 keyboard
 - [x] Read-write ext2 with timestamps and sync mounted at `/mnt`
 - [x] Framebuffer text console with serial mirroring
-- [ ] Networking
+- [x] Networking: Ethernet, ARP, IPv4, ICMP, UDP, sockets, loopback
+- [x] virtio-net and e1000 drivers with QEMU user-mode and tap/bridge checks
+- [ ] TCP, DHCP, DNS, and IPv6
 - [ ] Ports to multiple architectures
 
 ## Building
@@ -231,11 +236,18 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/ps2-check.sh build/x86_64-debug/atto.iso
 ./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
 ./tools/fb-check.sh build/x86_64-debug/atto.iso
-./tools/net-check.sh build/x86_64-debug/atto.iso
+./tools/net-check.sh build/x86_64-debug/atto.iso        # loopback
+./tools/net-virtio-check.sh build/x86_64-debug/atto.iso # virtio-net
+./tools/net-e1000-check.sh build/x86_64-debug/atto.iso  # e1000
 ```
 
-`net-check` currently exercises the loopback UDP and ICMP paths. The
-virtio-net and e1000 checks are added with their drivers.
+The network checks cover loopback UDP and ICMP, NIC detection, the gateway
+ARP/ICMP path, and host UDP echo. An optional tap/bridge L2 check needs root:
+
+```sh
+ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
+  ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
+```
 
 See [Documentation/storage.md](Documentation/storage.md),
 [Documentation/framebuffer.md](Documentation/framebuffer.md), and
