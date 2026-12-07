@@ -5,6 +5,7 @@
 #include <atto/file.h>
 #include <atto/pipe.h>
 #include <atto/slab.h>
+#include <atto/socket.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +23,7 @@ static struct file *file_alloc(enum file_type type, uint32_t flags) {
   file->node = NULL;
   file->pipe = NULL;
   file->block = NULL;
+  file->socket = NULL;
   return file;
 }
 
@@ -67,6 +69,18 @@ struct file *file_alloc_block(struct block_device *device, uint32_t flags) {
   return file;
 }
 
+struct file *file_alloc_socket(struct net_socket *socket, uint32_t flags) {
+  struct file *file;
+
+  if (socket == NULL)
+    return NULL;
+
+  file = file_alloc(FILE_SOCKET, flags);
+  if (file != NULL)
+    file->socket = socket;
+  return file;
+}
+
 void file_ref(struct file *file) {
   if (file != NULL)
     file->refs++;
@@ -88,6 +102,9 @@ void file_unref(struct file *file) {
     if (pipe->readers == 0 && pipe->writers == 0)
       pipe_free(pipe);
   }
+
+  if (file->type == FILE_SOCKET && file->socket != NULL)
+    net_socket_free(file->socket);
 
   kfree(file);
 }

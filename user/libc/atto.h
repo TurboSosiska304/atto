@@ -12,6 +12,24 @@
 #define O_RDWR 2
 #define O_CREAT 0x40
 
+#define AF_INET 2
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
+#define IPPROTO_ICMP 1
+#define IPPROTO_UDP 17
+#define MSG_DONTWAIT 0x40
+
+struct sockaddr_in {
+  uint16_t sin_family;
+  uint16_t sin_port;
+  uint32_t sin_addr;
+  uint8_t sin_zero[8];
+};
+
+#define IPV4(a, b, c, d)                                                       \
+  ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) |              \
+   ((uint32_t)(d) << 24))
+
 #define STAT_TYPE_DIR 1
 #define STAT_TYPE_FILE 2
 #define STAT_TYPE_BLOCK 3
@@ -37,6 +55,7 @@ struct stat {
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
+int memcmp(const void *left, const void *right, size_t count);
 void *memcpy(void *dst, const void *src, size_t n);
 void *memset(void *dst, int c, size_t n);
 char *strchr(const char *s, int c);
@@ -63,6 +82,19 @@ int stat(const char *path, struct stat *buf);
 int kill(int pid, int sig);
 unsigned long signal(int sig, unsigned long handler);
 int sync(void);
+int socket(int domain, int type, int protocol);
+int bind(int fd, const struct sockaddr_in *address, unsigned int length);
+int connect(int fd, const struct sockaddr_in *address, unsigned int length);
+long sendto(int fd, const void *buffer, size_t length, int flags,
+            const struct sockaddr_in *address, unsigned int address_length);
+long recvfrom(int fd, void *buffer, size_t length, int flags,
+              struct sockaddr_in *address, unsigned int *address_length);
+long send(int fd, const void *buffer, size_t length, int flags);
+long recv(int fd, void *buffer, size_t length, int flags);
+unsigned short htons(unsigned short value);
+unsigned short ntohs(unsigned short value);
+unsigned int htonl(unsigned int value);
+unsigned int ntohl(unsigned int value);
 
 int puts(const char *s);
 int putchar(int c);

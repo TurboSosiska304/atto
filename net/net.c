@@ -1,0 +1,173 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include <atto/errno.h>
+#include <atto/printk.h>
+#include <atto/string.h>
+
+#include "net_internal.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+static struct net_device *devices;
+
+uint16_t net_read_be16(const uint8_t *data) {
+  return (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
+}
+
+uint32_t net_read_be32(const uint8_t *data) {
+  return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
+         ((uint32_t)data[2] << 8) | data[3];
+}
+
+void net_write_be16(uint8_t *data, uint16_t value) {
+  data[0] = (uint8_t)(value >> 8);
+  data[1] = (uint8_t)value;
+}
+
+void net_write_be32(uint8_t *data, uint32_t value) {
+  data[0] = (uint8_t)(value >> 24);
+  data[1] = (uint8_t)(value >> 16);
+  data[2] = (uint8_t)(value >> 8);
+  data[3] = (uint8_t)value;
+}
+
+void net_init(void) {
+  devices = NULL;
+  net_arp_init();
+  net_loopback_init();
+}
+
+bool net_register(struct net_device *device) {
+  struct net_device *cursor;
+
+  if (device == NULL || device->ops == NULL || device->ops->transmit == NULL)
+    return false;
+
+  for (cursor = devices; cursor != NULL; cursor = cursor->next) {
+    if (strcmp(cursor->name, device->name) == 0)
+      return false;
+  }
+
+  if (device->mtu == 0)
+    device->mtu = NET_MAX_PAYLOAD;
+  device->up = true;
+  device->next = devices;
+  devices = device;
+  return true;
+}
+
+struct net_device *net_first(void) {
+  return devices;
+}
+
+struct net_device *net_next(const struct net_device *device) {
+  if (device == NULL)
+    return devices;
+
+  return device->next;
+}
+
+struct net_device *net_default(void) {
+  struct net_device *device;
+
+  for (device = devices; device != NULL; device = device->next) {
+    if (device->up && strcmp(device->name, "lo") != 0)
+      return device;
+  }
+
+  return net_loopback_device();
+}
+
+void net_configure_default(void) {
+  struct net_device *device = net_default();
+
+  if (device == NULL)
+    return;
+
+  if (strcmp(device->name, "lo") == 0) {
+    device->ipv4 = NET_IPV4(127, 0, 0, 1);
+    device->netmask = NET_IPV4(255, 0, 0, 0);
+    device->gateway = 0;
+    return;
+  }
+
+  device->ipv4 = NET_IPV4(10, 0, 2, 15);
+  device->netmask = NET_IPV4(255, 255, 255, 0);
+  device->gateway = NET_IPV4(10, 0, 2, 2);
+}
+
+void net_poll(void) {
+  struct net_device *device;
+
+  for (device = devices; device != NULL; device = device->next) {
+    if (device->up && device->ops != NULL && device->ops->poll != NULL)
+      device->ops->poll(device);
+  }
+}
+
+void net_receive(struct net_device *device, const void *frame, size_t length) {
+  const uint8_t *bytes = frame;
+  uint16_t ethertype;
+
+  if (device == NULL || frame == NULL || length < NET_ETHERNET_HEADER)
+    return;
+
+  ethertype = net_read_be16(bytes + 12);
+  if (ethertype == NET_ETHERTYPE_ARP)
+    net_arp_input(device, bytes + NET_ETHERNET_HEADER,
+                  length - NET_ETHERNET_HEADER);
+  else if (ethertype == NET_ETHERTYPE_IPV4)
+    net_ipv4_input(device, bytes + NET_ETHERNET_HEADER,
+                   length - NET_ETHERNET_HEADER);
+}
+
+static void format_ipv4(uint32_t address, char *buffer, size_t size) {
+  unsigned int a = (unsigned int)(address & 0xffU);
+  unsigned int b = (unsigned int)((address >> 8) & 0xffU);
+  unsigned int c = (unsigned int)((address >> 16) & 0xffU);
+  unsigned int d = (unsigned int)((address >> 24) & 0xffU);
+  size_t position = 0;
+  unsigned int values[4] = {a, b, c, d};
+  size_t index;
+
+  for (index = 0; index < 4; index++) {
+    unsigned int value = values[index];
+    char digits[4];
+    size_t count = 0;
+
+    if (position + 4 >= size)
+      break;
+    if (value == 0) {
+      buffer[position++] = '0';
+    } else {
+      while (value != 0 && count < sizeof(digits)) {
+        digits[count++] = (char)('0' + (value % 10U));
+        value /= 10U;
+      }
+      while (count > 0)
+        buffer[position++] = digits[--count];
+    }
+    if (index != 3)
+      buffer[position++] = '.';
+  }
+  buffer[position] = '\0';
+}
+
+void net_print_devices(void) {
+  struct net_device *device;
+
+  for (device = devices; device != NULL; device = device->next) {
+    char address[16];
+
+    format_ipv4(device->ipv4, address, sizeof(address));
+    printk("atto: net %s mac=%02x:%02x:%02x:%02x:%02x:%02x ip=%s\n",
+           device->name, (unsigned int)device->mac[0],
+           (unsigned int)device->mac[1], (unsigned int)device->mac[2],
+           (unsigned int)device->mac[3], (unsigned int)device->mac[4],
+           (unsigned int)device->mac[5], address);
+  }
+}
