@@ -15,7 +15,6 @@
 #define PAGING_ENTRIES 512
 
 static uint64_t kernel_cr3;
-static uint64_t current_cr3;
 
 static uint64_t *table_from_entry(uint64_t entry);
 
@@ -32,7 +31,6 @@ static void write_cr3(uint64_t value) {
 
 void paging_init(void) {
   kernel_cr3 = read_cr3() & PAGING_ADDRESS_MASK;
-  current_cr3 = kernel_cr3;
 }
 
 uint64_t paging_kernel_cr3(void) {
@@ -42,15 +40,14 @@ uint64_t paging_kernel_cr3(void) {
 void paging_switch(uint64_t cr3) {
   cr3 &= PAGING_ADDRESS_MASK;
 
-  if (cr3 == 0 || cr3 == current_cr3)
+  if (cr3 == 0)
     return;
 
   write_cr3(cr3);
-  current_cr3 = cr3;
 }
 
 void paging_flush_tlb(void) {
-  write_cr3(current_cr3);
+  write_cr3(read_cr3() & PAGING_ADDRESS_MASK);
 }
 
 static bool copy_table(uint64_t *parent, uint64_t *child, unsigned int level,
@@ -177,7 +174,8 @@ void paging_destroy_address_space(uint64_t cr3) {
 }
 
 bool paging_handle_cow(uint64_t virt) {
-  uint64_t *pml4 = phys_to_virt(current_cr3);
+  uint64_t current = read_cr3() & PAGING_ADDRESS_MASK;
+  uint64_t *pml4 = phys_to_virt(current);
   uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
   uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
   uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);
@@ -293,18 +291,19 @@ bool paging_map_page_in(uint64_t cr3, uint64_t virt, uint64_t phys,
   }
 #endif
 
-  if ((cr3 & PAGING_ADDRESS_MASK) == current_cr3)
+  if ((cr3 & PAGING_ADDRESS_MASK) == (read_cr3() & PAGING_ADDRESS_MASK))
     __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
 
   return true;
 }
 
 bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
-  return paging_map_page_in(current_cr3, virt, phys, flags);
+  return paging_map_page_in(read_cr3() & PAGING_ADDRESS_MASK, virt, phys,
+                            flags);
 }
 
 uint64_t paging_virt_to_phys(uint64_t virt) {
-  uint64_t *pml4 = phys_to_virt(current_cr3);
+  uint64_t *pml4 = phys_to_virt(read_cr3() & PAGING_ADDRESS_MASK);
   uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
   uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
   uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);

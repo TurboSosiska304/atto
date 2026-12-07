@@ -5,6 +5,7 @@
 #include <atto/block.h>
 #include <atto/errno.h>
 #include <atto/slab.h>
+#include <atto/spinlock.h>
 #include <atto/string.h>
 #include <atto/vfs.h>
 
@@ -16,6 +17,7 @@
 #define VFS_MAX_PATH_SIZE 128
 
 static struct vfs_node *root;
+static struct spinlock vfs_lock = SPINLOCK_INIT("vfs");
 
 struct vfs_mount {
   struct vfs_node *root;
@@ -258,7 +260,7 @@ struct vfs_node *vfs_root(void) {
   return root;
 }
 
-struct vfs_node *vfs_lookup(const char *path) {
+static struct vfs_node *vfs_lookup_unlocked(const char *path) {
   struct vfs_node *node = root;
   const char *cursor = path;
 
@@ -292,6 +294,13 @@ struct vfs_node *vfs_lookup(const char *path) {
   return node;
 }
 
+struct vfs_node *vfs_lookup(const char *path) {
+  uint64_t flags = spin_lock_irqsave(&vfs_lock);
+  struct vfs_node *node = vfs_lookup_unlocked(path);
+  spin_unlock_irqrestore(&vfs_lock, flags);
+  return node;
+}
+
 struct vfs_node *vfs_create_mode(const char *path, enum vfs_type type,
                                  uint32_t mode) {
   char parent_path[VFS_MAX_PATH_SIZE];
@@ -300,24 +309,31 @@ struct vfs_node *vfs_create_mode(const char *path, enum vfs_type type,
   struct vfs_node *parent;
   struct vfs_node *node = NULL;
   int result;
+  uint64_t flags;
 
   if (root == NULL ||
       !split_path(path, parent_path, sizeof(parent_path), &name, &name_length))
     return NULL;
 
-  parent = vfs_lookup(parent_path);
-  if (parent == NULL || parent->type != VFS_DIR)
+  flags = spin_lock_irqsave(&vfs_lock);
+  parent = vfs_lookup_unlocked(parent_path);
+  if (parent == NULL || parent->type != VFS_DIR) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return NULL;
+  }
 
   if (parent->mount_root != NULL)
     parent = parent->mount_root;
-  if (parent->ops == NULL || parent->ops->create == NULL)
+  if (parent->ops == NULL || parent->ops->create == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return NULL;
+  }
 
   if (mode == 0)
     mode = type == VFS_DIR ? 0755 : 0644;
 
   result = parent->ops->create(parent, name, type, mode, &node);
+  spin_unlock_irqrestore(&vfs_lock, flags);
   if (result < 0)
     return NULL;
   return node;
@@ -347,17 +363,23 @@ struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
 bool vfs_mount(const char *path, struct vfs_node *new_root) {
   struct vfs_node *node;
   struct vfs_mount *mount;
+  uint64_t flags;
 
   if (new_root == NULL)
     return false;
 
-  node = vfs_lookup(path);
-  if (node == NULL || node->type != VFS_DIR || node->mount_root != NULL)
+  flags = spin_lock_irqsave(&vfs_lock);
+  node = vfs_lookup_unlocked(path);
+  if (node == NULL || node->type != VFS_DIR || node->mount_root != NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return false;
+  }
 
   mount = kmalloc(sizeof(*mount));
-  if (mount == NULL)
+  if (mount == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return false;
+  }
 
   mount->root = new_root;
   mount->next = mounts;
@@ -365,6 +387,7 @@ bool vfs_mount(const char *path, struct vfs_node *new_root) {
 
   node->mount_root = new_root;
   new_root->parent = node;
+  spin_unlock_irqrestore(&vfs_lock, flags);
   return true;
 }
 
@@ -472,17 +495,21 @@ bool vfs_set_readonly_data(struct vfs_node *node, const void *data,
 
 bool vfs_stat(const char *path, struct atto_stat *result) {
   struct vfs_node *node;
+  uint64_t flags;
+  bool ok;
 
   if (result == NULL)
     return false;
 
-  node = vfs_lookup(path);
-  if (node == NULL)
+  flags = spin_lock_irqsave(&vfs_lock);
+  node = vfs_lookup_unlocked(path);
+  if (node == NULL || node->ops == NULL || node->ops->stat == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return false;
-
-  if (node->ops == NULL || node->ops->stat == NULL)
-    return false;
-  return node->ops->stat(node, result);
+  }
+  ok = node->ops->stat(node, result);
+  spin_unlock_irqrestore(&vfs_lock, flags);
+  return ok;
 }
 
 int vfs_unlink(const char *path) {
@@ -491,32 +518,49 @@ int vfs_unlink(const char *path) {
   size_t name_length;
   struct vfs_node *node;
   struct vfs_node *parent;
+  uint64_t flags;
+  int result;
 
   if (path == NULL || path[0] != '/')
     return -EINVAL;
 
-  node = vfs_lookup(path);
-  if (node == NULL)
-    return -ENOENT;
-  if (node == root)
-    return -EPERM;
-  if (node->mount_root != NULL)
-    return -EBUSY;
-  if (node->read_only)
-    return -EROFS;
-
   if (!split_path(path, parent_path, sizeof(parent_path), &name, &name_length))
     return -EINVAL;
 
-  parent = vfs_lookup(parent_path);
-  if (parent == NULL || parent->type != VFS_DIR)
+  flags = spin_lock_irqsave(&vfs_lock);
+  node = vfs_lookup_unlocked(path);
+  if (node == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -ENOENT;
+  }
+  if (node == root) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -EPERM;
+  }
+  if (node->mount_root != NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -EBUSY;
+  }
+  if (node->read_only) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -EROFS;
+  }
+
+  parent = vfs_lookup_unlocked(parent_path);
+  if (parent == NULL || parent->type != VFS_DIR) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return -ENOTDIR;
+  }
   if (parent->mount_root != NULL)
     parent = parent->mount_root;
-  if (parent->ops == NULL || parent->ops->unlink == NULL)
+  if (parent->ops == NULL || parent->ops->unlink == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
     return -EIO;
+  }
 
-  return parent->ops->unlink(parent, name);
+  result = parent->ops->unlink(parent, name);
+  spin_unlock_irqrestore(&vfs_lock, flags);
+  return result;
 }
 
 const void *vfs_data(const struct vfs_node *node) {

@@ -13,6 +13,7 @@ fi
 iso=$1
 timeout_seconds=${2:-10}
 log=${3:-}
+smp=${ATTO_QEMU_SMP:-1}
 
 if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
   echo "run-qemu: qemu-system-x86_64 not found" >&2
@@ -27,6 +28,7 @@ exec timeout "$timeout_seconds" qemu-system-x86_64 \
   -M q35 \
   -accel tcg \
   -cpu max \
+  -smp "$smp" \
   -m 2G \
   -cdrom "$iso" \
   -boot d \

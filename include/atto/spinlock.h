@@ -1,0 +1,49 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#pragma once
+
+#include <atto/cpu.h>
+
+#include <stdbool.h>
+#include <stdint.h>
+
+struct spinlock {
+  volatile uint32_t value;
+  const char *name;
+};
+
+#define SPINLOCK_INIT(lock_name) {0, (lock_name)}
+
+static inline void spinlock_init(struct spinlock *lock, const char *name) {
+  lock->value = 0;
+  lock->name = name;
+}
+
+static inline void spin_lock(struct spinlock *lock) {
+  for (;;) {
+    if (__atomic_test_and_set(&lock->value, __ATOMIC_ACQUIRE) == false)
+      return;
+    while (__atomic_load_n(&lock->value, __ATOMIC_RELAXED) != 0)
+      cpu_relax();
+  }
+}
+
+static inline void spin_unlock(struct spinlock *lock) {
+  __atomic_clear(&lock->value, __ATOMIC_RELEASE);
+}
+
+static inline uint64_t spin_lock_irqsave(struct spinlock *lock) {
+  uint64_t flags = cpu_save_flags();
+
+  cpu_disable_interrupts();
+  spin_lock(lock);
+  return flags;
+}
+
+static inline void spin_unlock_irqrestore(struct spinlock *lock,
+                                          uint64_t flags) {
+  spin_unlock(lock);
+  cpu_restore_flags(flags);
+}
