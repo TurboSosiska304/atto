@@ -841,6 +841,9 @@ void syscall_dispatch(struct syscall_frame *frame) {
     frame->number =
         (uint64_t)task_set_signal_handler((int)frame->arg1, frame->arg2);
     break;
+  case 22:
+    frame->number = (uint64_t)vfs_sync();
+    break;
   default:
     frame->number = (uint64_t)(-ENOSYS);
     break;

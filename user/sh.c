@@ -225,7 +225,7 @@ static void run_line(char *line) {
     exit(0);
   } else if (strcmp(cmd, "help") == 0) {
     write_str("built-ins: cat, cd, drop, echo, exit, help, id, kill, mkdir, "
-              "pwd, rm, stat\n");
+              "pwd, rm, stat, sync\n");
   } else if (strcmp(cmd, "echo") == 0) {
     write_str(arg);
     write_str("\n");
@@ -255,6 +255,9 @@ static void run_line(char *line) {
     cmd_stat(arg);
   } else if (strcmp(cmd, "kill") == 0) {
     cmd_kill(arg, arg2);
+  } else if (strcmp(cmd, "sync") == 0) {
+    if (sync() < 0)
+      write_str("sh: sync failed\n");
   } else {
     run_external(cmd, arg);
   }

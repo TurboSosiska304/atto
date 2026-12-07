@@ -53,6 +53,7 @@ add_executable(atto.elf
   arch/x86_64/kernel/serial.c
   arch/x86_64/kernel/syscall.c
   arch/x86_64/kernel/syscall_entry.S
+  arch/x86_64/kernel/time.c
   arch/x86_64/kernel/user.c
   block/block.c
   block/partition.c

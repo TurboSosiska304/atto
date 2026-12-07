@@ -16,6 +16,13 @@
 #define VFS_MAX_PATH_SIZE 128
 
 static struct vfs_node *root;
+
+struct vfs_mount {
+  struct vfs_node *root;
+  struct vfs_mount *next;
+};
+
+static struct vfs_mount *mounts;
 static const struct vfs_ops ram_ops;
 
 static bool split_path(const char *path, char *parent_path, size_t parent_size,
@@ -339,6 +346,7 @@ struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
 
 bool vfs_mount(const char *path, struct vfs_node *new_root) {
   struct vfs_node *node;
+  struct vfs_mount *mount;
 
   if (new_root == NULL)
     return false;
@@ -347,9 +355,36 @@ bool vfs_mount(const char *path, struct vfs_node *new_root) {
   if (node == NULL || node->type != VFS_DIR || node->mount_root != NULL)
     return false;
 
+  mount = kmalloc(sizeof(*mount));
+  if (mount == NULL)
+    return false;
+
+  mount->root = new_root;
+  mount->next = mounts;
+  mounts = mount;
+
   node->mount_root = new_root;
   new_root->parent = node;
   return true;
+}
+
+int vfs_sync(void) {
+  struct vfs_mount *mount;
+  int result = 0;
+
+  for (mount = mounts; mount != NULL; mount = mount->next) {
+    if (mount->root->ops == NULL || mount->root->ops->sync == NULL)
+      continue;
+
+    {
+      int status = mount->root->ops->sync(mount->root);
+
+      if (status < 0 && result == 0)
+        result = status;
+    }
+  }
+
+  return result;
 }
 
 enum vfs_type vfs_type_of(const struct vfs_node *node) {

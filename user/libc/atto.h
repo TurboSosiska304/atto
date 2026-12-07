@@ -62,6 +62,7 @@ int unlink(const char *path);
 int stat(const char *path, struct stat *buf);
 int kill(int pid, int sig);
 unsigned long signal(int sig, unsigned long handler);
+int sync(void);
 
 int puts(const char *s);
 int putchar(int c);

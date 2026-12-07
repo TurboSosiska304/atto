@@ -137,3 +137,7 @@ int kill(int pid, int sig) {
 unsigned long signal(int sig, unsigned long handler) {
   return (unsigned long)syscall2(21, (long)sig, (long)handler);
 }
+
+int sync(void) {
+  return (int)syscall0(22);
+}
