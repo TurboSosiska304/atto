@@ -27,6 +27,7 @@
 #include <atto/syscall.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
+#include <atto/virtio_net.h>
 #include <atto/xhci.h>
 
 #include <stddef.h>
@@ -240,6 +241,7 @@ void kernel_main(const struct boot_info *info) {
   (void)ahci_init();
   (void)nvme_init();
   (void)xhci_init();
+  (void)virtio_net_init();
   net_configure_default();
   net_print_devices();
   partition_scan_all();
