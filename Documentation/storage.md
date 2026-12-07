@@ -178,10 +178,12 @@ The VFS operations implement:
 - read and write through direct, single-indirect, and double-indirect block
   mapping;
 - block and inode allocation with bitmap, group descriptor, and superblock
-  free-count updates.
+  free-count updates;
+- atime/mtime/ctime/dtime updates from the CMOS RTC;
+- a `sync` operation that rewrites the group descriptors and superblock.
 
-New blocks are zeroed. File timestamps are not updated, and there is no
-unmount or sync API.
+New blocks are zeroed. The VFS exposes a `sync()` syscall and the shell has a
+`sync` builtin. There is no unmount API.
 
 ## Testing
 

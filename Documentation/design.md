@@ -197,8 +197,9 @@ primary debug output after the framebuffer exists.
   lookup enters it after the mount point.
 - ext2 is read-write and mounts at `/mnt`. It supports 1/2/4 KiB blocks,
   directory and inode allocation, direct and indirect block mapping, create,
-  unlink, stat, and file I/O. ext3/4 journals, extents, and 64-bit block
-  numbers are rejected.
+  unlink, stat, file I/O, RTC-backed timestamps, and a `sync` operation
+  exposed through a `sync()` syscall and shell builtin. ext3/4 journals,
+  extents, and 64-bit block numbers are rejected.
 - The VFS interface should not assume a block device.
 
 ## Networking
