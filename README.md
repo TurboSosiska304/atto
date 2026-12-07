@@ -275,8 +275,9 @@ See [Documentation/storage.md](Documentation/storage.md),
 [Documentation/network.md](Documentation/network.md),
 [Documentation/tcp.md](Documentation/tcp.md),
 [Documentation/dhcp-dns.md](Documentation/dhcp-dns.md),
-[Documentation/ipv6.md](Documentation/ipv6.md), and
-[Documentation/release.md](Documentation/release.md) for details.
+[Documentation/ipv6.md](Documentation/ipv6.md),
+[Documentation/release.md](Documentation/release.md), and
+[Documentation/ci.md](Documentation/ci.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.
