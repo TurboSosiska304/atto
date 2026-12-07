@@ -231,11 +231,15 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/ps2-check.sh build/x86_64-debug/atto.iso
 ./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
 ./tools/fb-check.sh build/x86_64-debug/atto.iso
+./tools/net-check.sh build/x86_64-debug/atto.iso
 ```
 
-See [Documentation/storage.md](Documentation/storage.md) and
-[Documentation/framebuffer.md](Documentation/framebuffer.md) for the driver
-and test details.
+`net-check` currently exercises the loopback UDP and ICMP paths. The
+virtio-net and e1000 checks are added with their drivers.
+
+See [Documentation/storage.md](Documentation/storage.md),
+[Documentation/framebuffer.md](Documentation/framebuffer.md), and
+[Documentation/network.md](Documentation/network.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.

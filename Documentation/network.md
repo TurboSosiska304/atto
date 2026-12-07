@@ -3,6 +3,21 @@
 This document records the agreed first network milestone. The code will be
 added incrementally; this is the design and test plan.
 
+## Current status
+
+Implemented:
+
+- `net_device` registry, Ethernet receive dispatch, loopback;
+- ARP, IPv4 with checksums and local delivery, ICMP echo, UDP;
+- POSIX subset syscalls 23-29 (`socket`, `bind`, `connect`, `sendto`,
+  `recvfrom`, `send`, `recv`), `FILE_SOCKET`, libc wrappers;
+- static configuration 10.0.2.15/24 with gateway 10.0.2.2;
+- `ping` and `udpecho`, passing over loopback;
+- `tools/net-check.sh` for the loopback path.
+
+In progress: virtio-net and e1000 drivers. After they are merged, the QEMU
+user-mode checks exercise ARP, gateway ICMP, and driver RX/TX.
+
 ## Agreed scope
 
 - Drivers: **virtio-net** and **e1000** from the start.
