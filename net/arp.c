@@ -47,6 +47,7 @@ static struct arp_entry *entry_for(uint32_t address) {
 }
 
 static void send_arp(struct net_device *device, uint16_t operation,
+                     const uint8_t ethernet_destination[NET_MAC_SIZE],
                      const uint8_t target_mac[NET_MAC_SIZE],
                      uint32_t target_address) {
   uint8_t frame[NET_ETHERNET_HEADER + ARP_PACKET_SIZE];
@@ -54,7 +55,7 @@ static void send_arp(struct net_device *device, uint16_t operation,
   uint32_t source_address = device->ipv4;
 
   memset(frame, 0, sizeof(frame));
-  memcpy(frame, target_mac, NET_MAC_SIZE);
+  memcpy(frame, ethernet_destination, NET_MAC_SIZE);
   memcpy(frame + 6, device->mac, NET_MAC_SIZE);
   net_write_be16(frame + 12, NET_ETHERTYPE_ARP);
 
@@ -74,10 +75,11 @@ static void send_arp(struct net_device *device, uint16_t operation,
 void net_arp_request(struct net_device *device, uint32_t address) {
   static const uint8_t broadcast[NET_MAC_SIZE] = {0xff, 0xff, 0xff,
                                                   0xff, 0xff, 0xff};
+  static const uint8_t zero[NET_MAC_SIZE] = {0, 0, 0, 0, 0, 0};
 
   if (device == NULL || device->ops == NULL)
     return;
-  send_arp(device, 1, broadcast, address);
+  send_arp(device, 1, broadcast, zero, address);
 }
 
 bool net_arp_resolve(struct net_device *device, uint32_t address,
@@ -118,7 +120,7 @@ void net_arp_input(struct net_device *device, const uint8_t *packet,
   memcpy(&target_address, packet + 24, 4);
 
   if (operation == 1 && target_address == device->ipv4) {
-    send_arp(device, 2, source_mac, source_address);
+    send_arp(device, 2, source_mac, source_mac, source_address);
     return;
   }
 
