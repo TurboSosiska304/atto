@@ -13,6 +13,7 @@
 #include <atto/paging.h>
 #include <atto/pipe.h>
 #include <atto/sched.h>
+#include <atto/smp.h>
 #include <atto/socket.h>
 #include <atto/stat.h>
 #include <atto/string.h>

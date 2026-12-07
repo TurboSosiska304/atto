@@ -20,7 +20,6 @@ enter_user_context:
     movw %r10w, %ds
     movw %r10w, %es
     movw %r10w, %fs
-    movw %r10w, %gs
     pushq $0x1b
     pushq %rdx
     pushq %r8

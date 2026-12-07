@@ -6,8 +6,9 @@
 .global syscall_entry
 .type syscall_entry, @function
 syscall_entry:
-    movq %rsp, syscall_user_rsp(%rip)
-    movq syscall_kernel_stack(%rip), %rsp
+    /* cpu_local.kernel_stack is offset 0, user_rsp is offset 8. */
+    movq %rsp, %gs:8
+    movq %gs:0, %rsp
     pushq %r15
     pushq %r14
     pushq %r13
@@ -16,7 +17,7 @@ syscall_entry:
     pushq %rbx
     pushq %r11
     pushq %rcx
-    pushq syscall_user_rsp(%rip)
+    pushq %gs:8
     pushq %r9
     pushq %r8
     pushq %r10
