@@ -4,9 +4,9 @@
 
 #pragma once
 
-#include <stdint.h>
-
 #include <atto/compiler.h>
+
+#include <stdint.h>
 
 struct user_context {
   uint64_t rip;
@@ -19,6 +19,8 @@ struct user_context {
   uint64_t r13;
   uint64_t r14;
   uint64_t r15;
+  uint64_t rdi;
 };
 
-ATTO_NORETURN void enter_user_context(const struct user_context *context);
+ATTO_NORETURN void enter_user_context(const struct user_context *context,
+                                      uint64_t fs_base);

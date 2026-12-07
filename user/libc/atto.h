@@ -157,6 +157,12 @@ int getsockopt(int fd, int level, int option, void *value,
                unsigned int *length);
 int getsockname(int fd, void *address, unsigned int *length);
 int getpeername(int fd, void *address, unsigned int *length);
+long clone_thread(void (*entry)(void *), void *stack_top, void *arg,
+                  unsigned long tls_base, uint32_t *ctid);
+int futex_wait(volatile uint32_t *uaddr, uint32_t expected);
+int futex_wake(volatile uint32_t *uaddr, uint32_t count);
+void thread_exit(int status) __attribute__((noreturn));
+int set_fs_base(unsigned long base);
 
 int puts(const char *s);
 int putchar(int c);

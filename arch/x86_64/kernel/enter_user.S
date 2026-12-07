@@ -6,6 +6,7 @@
 .global enter_user_context
 .type enter_user_context, @function
 enter_user_context:
+    movq %rsi, %r11
     movq 0(%rdi), %rcx
     movq 8(%rdi), %rdx
     movq 16(%rdi), %r8
@@ -16,15 +17,29 @@ enter_user_context:
     movq 56(%rdi), %r13
     movq 64(%rdi), %r14
     movq 72(%rdi), %r15
+    movq 80(%rdi), %r9
     movw $0x1b, %r10w
     movw %r10w, %ds
     movw %r10w, %es
     movw %r10w, %fs
+    /* Restore FS base after loading FS selector (selector load clears it). */
+    pushq %rax
+    pushq %rcx
+    pushq %rdx
+    movl %r11d, %eax
+    movq %r11, %rdx
+    shrq $32, %rdx
+    movl $0xc0000100, %ecx
+    wrmsr
+    popq %rdx
+    popq %rcx
+    popq %rax
     pushq $0x1b
     pushq %rdx
     pushq %r8
     pushq $0x23
     pushq %rcx
+    movq %r9, %rdi
     iretq
 .size enter_user_context, . - enter_user_context
 
