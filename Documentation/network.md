@@ -29,7 +29,8 @@ ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
   ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
 ```
 
-TCP, DHCP, DNS, and IPv6 remain the next network stage.
+TCP over IPv4, DHCP, and DNS are implemented. IPv6 is the next network
+stage; see `Documentation/ipv6.md`.
 
 ## Agreed scope
 
@@ -156,7 +157,11 @@ The kernel socket table uses a new `struct file` type so `read`/`write` and
 | 27 | `recvfrom(fd, buf, len, addr, addr_len)` |
 | 28 | `send(fd, buf, len)` |
 | 29 | `recv(fd, buf, len)` |
-| 30 | `setsockopt` / `getsockopt` (only if needed) |
+| 30 | `listen(fd, backlog)` |
+| 31 | `accept(fd, addr, len)` |
+| 32 | `dhcp(ip, netmask, gateway, dns)` |
+| 33 | `dns_resolve(name, address)` |
+| 34 | `dns_query(name, server, address)` |
 
 Initial constants and layout:
 

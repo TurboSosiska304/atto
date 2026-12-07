@@ -140,7 +140,8 @@ timestamps and sync is mounted at `/mnt`.
 An IPv4 network stack provides Ethernet, ARP, ICMP, UDP, and a first TCP
 implementation over virtio-net and e1000 devices, with a POSIX
 `AF_INET`/`SOCK_DGRAM`/`SOCK_STREAM` socket subset, loopback, `ping`, a UDP
-echo program, and a TCP echo test.
+echo program, and a TCP echo test. A DHCP client and a DNS A-record resolver
+are available as `dhcp` and `nslookup`.
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
@@ -183,7 +184,8 @@ the serial port.
 - [x] Networking: Ethernet, ARP, IPv4, ICMP, UDP, sockets, loopback
 - [x] virtio-net and e1000 drivers with QEMU user-mode and tap/bridge checks
 - [x] TCP over IPv4 with listen/accept, loopback and host echo checks
-- [ ] DHCP, DNS, and IPv6
+- [x] DHCPv4 client and DNS A-record resolver with user tools
+- [ ] IPv6
 - [ ] Ports to multiple architectures
 
 ## Building
@@ -247,6 +249,8 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso # virtio-net
 ./tools/net-e1000-check.sh build/x86_64-debug/atto.iso  # e1000
 ./tools/tcp-check.sh build/x86_64-debug/atto.iso        # TCP echo
+./tools/dhcp-check.sh build/x86_64-debug/atto.iso       # DHCP lease
+./tools/dns-check.sh build/x86_64-debug/atto.iso        # DNS resolver
 ```
 
 The network checks cover loopback UDP and ICMP, NIC detection, the gateway
@@ -261,8 +265,9 @@ See [Documentation/storage.md](Documentation/storage.md),
 [Documentation/framebuffer.md](Documentation/framebuffer.md),
 [Documentation/input.md](Documentation/input.md),
 [Documentation/audio.md](Documentation/audio.md),
-[Documentation/network.md](Documentation/network.md), and
-[Documentation/tcp.md](Documentation/tcp.md) for details.
+[Documentation/network.md](Documentation/network.md),
+[Documentation/tcp.md](Documentation/tcp.md), and
+[Documentation/dhcp-dns.md](Documentation/dhcp-dns.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.
