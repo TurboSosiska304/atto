@@ -59,6 +59,7 @@ add_executable(atto.elf
   block/partition.c
   drivers/ata/ahci.c
   drivers/input/ps2.c
+  drivers/net/e1000.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/xhci.c
@@ -588,6 +589,12 @@ add_custom_target(fb-check
 
 add_custom_target(net-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(net-e1000-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/net-e1000-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
