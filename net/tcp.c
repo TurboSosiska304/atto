@@ -184,7 +184,8 @@ static struct net_socket *
 tcp_alloc_connection(struct net_socket *listener, uint32_t source,
                      uint16_t source_port, uint32_t destination,
                      uint16_t destination_port, uint32_t seq) {
-  struct net_socket *socket = net_socket_alloc(SOCK_STREAM, IPPROTO_TCP);
+  struct net_socket *socket =
+      net_socket_alloc(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
   if (socket == NULL)
     return NULL;
@@ -485,7 +486,7 @@ int net_tcp_connect(struct net_socket *socket, uint32_t address,
   }
 
   if (socket->tcp.local_port == 0) {
-    int result = net_socket_bind(socket, local, 0);
+    int result = net_socket_bind(socket, AF_INET, &local, 0);
 
     if (result < 0)
       return result;

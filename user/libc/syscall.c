@@ -161,22 +161,22 @@ int socket(int domain, int type, int protocol) {
   return (int)syscall3(23, (long)domain, (long)type, (long)protocol);
 }
 
-int bind(int fd, const struct sockaddr_in *address, unsigned int length) {
+int bind(int fd, const void *address, unsigned int length) {
   return (int)syscall3(24, (long)fd, (long)address, (long)length);
 }
 
-int connect(int fd, const struct sockaddr_in *address, unsigned int length) {
+int connect(int fd, const void *address, unsigned int length) {
   return (int)syscall3(25, (long)fd, (long)address, (long)length);
 }
 
 long sendto(int fd, const void *buffer, size_t length, int flags,
-            const struct sockaddr_in *address, unsigned int address_length) {
+            const void *address, unsigned int address_length) {
   return syscall6(26, (long)fd, (long)buffer, (long)length, (long)flags,
                   (long)address, (long)address_length);
 }
 
-long recvfrom(int fd, void *buffer, size_t length, int flags,
-              struct sockaddr_in *address, unsigned int *address_length) {
+long recvfrom(int fd, void *buffer, size_t length, int flags, void *address,
+              unsigned int *address_length) {
   return syscall6(27, (long)fd, (long)buffer, (long)length, (long)flags,
                   (long)address, (long)address_length);
 }
@@ -193,7 +193,7 @@ int listen(int fd, int backlog) {
   return (int)syscall2(30, (long)fd, (long)backlog);
 }
 
-int accept(int fd, struct sockaddr_in *address, unsigned int *length) {
+int accept(int fd, void *address, unsigned int *length) {
   return (int)syscall3(31, (long)fd, (long)address, (long)length);
 }
 

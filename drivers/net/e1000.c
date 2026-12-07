@@ -41,6 +41,7 @@
 #define E1000_CTRL_RST (1U << 26)
 
 #define E1000_RCTL_EN (1U << 1)
+#define E1000_RCTL_MPE (1U << 4)
 #define E1000_RCTL_BAM (1U << 15)
 #define E1000_RCTL_SECRC (1U << 26)
 
@@ -208,7 +209,8 @@ static bool e1000_setup_rx(struct e1000_device *dev) {
   dev->rx_tail = E1000_RX_RING_SIZE - 1;
 
   e1000_write32(dev, E1000_REG_RCTL,
-                E1000_RCTL_EN | E1000_RCTL_BAM | E1000_RCTL_SECRC);
+                E1000_RCTL_EN | E1000_RCTL_BAM | E1000_RCTL_MPE |
+                    E1000_RCTL_SECRC);
   return true;
 }
 
@@ -310,7 +312,8 @@ static int e1000_transmit(struct net_device *netdev, const void *frame,
   if ((desc->status & E1000_TX_STATUS_DD) == 0)
     return -1;
 
-  e1000_poll(netdev);
+  /* Do not poll RX here: transmit can be called from IPv6 Neighbor
+   * Advertisement handling, and re-entering net_receive would recurse. */
   return 0;
 }
 

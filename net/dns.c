@@ -131,11 +131,11 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
   if (server == 0)
     return -ENETUNREACH;
 
-  socket = net_socket_alloc(SOCK_DGRAM, IPPROTO_UDP);
+  socket = net_socket_alloc(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (socket == NULL)
     return -ENOMEM;
 
-  result = net_socket_bind(socket, 0, 0);
+  result = net_socket_bind(socket, AF_INET, NULL, 0);
   if (result < 0) {
     net_socket_free(socket);
     return result;
@@ -168,11 +168,13 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
 
     while (spin < limit) {
       if (spin >= next_send) {
-        (void)net_socket_sendto(socket, server, DNS_PORT, packet, length);
+        (void)net_socket_sendto(socket, AF_INET, &server, DNS_PORT, packet,
+                                length);
         next_send = spin + 300;
       }
 
       for (;;) {
+        int family = 0;
         uint32_t source = 0;
         uint16_t source_port = 0;
         uint16_t flags;
@@ -181,15 +183,15 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
         size_t offset;
         uint16_t question_index;
 
-        result = net_socket_recvfrom(socket, reply, sizeof(reply), &source,
-                                     &source_port);
+        result = net_socket_recvfrom(socket, reply, sizeof(reply), &family,
+                                     &source, &source_port);
         if (result == -EAGAIN)
           break;
         if (result < 0)
           continue;
         if ((size_t)result < DNS_HEADER_SIZE)
           continue;
-        if (source != server || source_port != DNS_PORT)
+        if (family != AF_INET || source != server || source_port != DNS_PORT)
           continue;
         if (net_read_be16(reply + 0) != id)
           continue;
