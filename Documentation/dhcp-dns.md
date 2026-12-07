@@ -1,0 +1,79 @@
+# DHCP and DNS
+
+atto has a minimal DHCPv4 client and a DNS A-record resolver. Both are
+explicitly invoked: the static boot configuration remains the default so
+existing tests and offline boots keep working.
+
+## DHCP
+
+`net/dhcp.c` implements a DHCP client over UDP:
+
+```text
+DISCOVER  ->  OFFER
+REQUEST   ->  ACK
+```
+
+It sends from UDP port 68 to `255.255.255.255:67` with broadcast Ethernet and
+source address `0.0.0.0`. It parses options 53 (message type), 1 (subnet
+mask), 3 (router), 6 (DNS), 50 (requested address), 51 (lease time), 54
+(server identifier), and 55 (parameter request list). Retries are bounded.
+
+On success the lease is applied to the first non-loopback device and logged:
+
+```text
+atto: netcfg eth0 ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3
+```
+
+The user program `dhcp` prints the applied values:
+
+```text
+dhcp: ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3
+```
+
+Not implemented: lease renewal/rebind timers, DHCPNAK handling, client IDs,
+hostnames, and multiple leases.
+
+## DNS
+
+`net/dns.c` builds a recursive A/IN query, sends it to UDP port 53, and
+parses the response. It supports DNS name compression in answers, validates
+the transaction id, QR bit, rcode, question name/type/class, and answer
+type/class/length, and retries with a bounded timeout.
+
+Kernel API:
+
+```c
+int net_dns_resolve(const char *name, uint32_t *address); /* configured DNS */
+int net_dns_query(const char *name, uint32_t server, uint32_t *address);
+```
+
+The default configured DNS server is `10.0.2.3` (QEMU user-mode), and DHCP
+option 6 overrides it.
+
+`nslookup <name> [server]` prints `name -> a.b.c.d`. `dnstest` is a
+deterministic loopback test: a forked child answers `atto.test` with
+`10.0.2.15` on `127.0.0.1:53`, and the parent resolver verifies the reply.
+
+Not implemented: AAAA/CNAME chasing, caching, `resolv.conf`, TCP fallback,
+DNSSEC, and search domains.
+
+## Syscalls
+
+| Number | Call |
+| --- | --- |
+| 32 | `dhcp(ip, netmask, gateway, dns)` |
+| 33 | `dns_resolve(name, address)` |
+| 34 | `dns_query(name, server, address)` |
+
+Existing socket calls 23-31 are unchanged.
+
+## Tests
+
+```sh
+./tools/dhcp-check.sh build/x86_64-debug/atto.iso
+./tools/dns-check.sh build/x86_64-debug/atto.iso
+```
+
+`dhcp-check` boots QEMU user-mode with virtio-net, runs `dhcp`, verifies
+`10.0.2.15`, and pings the gateway. `dns-check` runs the deterministic
+loopback `dnstest`. Neither test needs external internet access.
