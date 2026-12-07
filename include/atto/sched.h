@@ -14,6 +14,9 @@ struct file;
 
 #define TASK_MAX_FDS 16
 
+#define FUTEX_WAIT 0
+#define FUTEX_WAKE 1
+
 void sched_init(void);
 void sched_init_ap(void);
 void sched_ap_entry(void *cpu);
@@ -23,6 +26,9 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
                               uint64_t stack, unsigned int quantum);
 struct task *task_fork_current(uint64_t cr3,
                                const struct user_context *context);
+struct task *task_clone_current(uint64_t user_stack, uint64_t user_entry,
+                                uint64_t user_arg, uint64_t tls_base,
+                                uint32_t *ctid);
 void task_set_init(struct task *task);
 bool task_current_is_init(void);
 
@@ -33,12 +39,16 @@ void schedule(void);
 void task_set_current_cr3(uint64_t cr3);
 uint64_t task_current_cr3(void);
 uint32_t task_current_pid(void);
+uint32_t task_current_tid(void);
 uint32_t task_current_uid(void);
 uint32_t task_current_gid(void);
 uint32_t task_pid(const struct task *task);
+uint32_t task_tid(const struct task *task);
 const char *task_current_cwd(void);
 void task_set_cwd(const char *path);
 int task_current_setuid(uint32_t uid);
+uint64_t task_current_fs_base(void);
+void task_set_fs_base(uint64_t base);
 
 int task_wait_for_child(int *status);
 struct file *task_get_file(int fd);
@@ -48,5 +58,8 @@ int task_dup_file(int oldfd);
 int task_dup2_file(int oldfd, int newfd);
 int task_send_signal(int pid, int sig);
 int64_t task_set_signal_handler(int sig, uint64_t handler);
+int64_t task_futex_wait(uint32_t *uaddr, uint32_t expected);
+int64_t task_futex_wake(uint32_t *uaddr, uint32_t count);
 
 ATTO_NORETURN void task_exit(int status);
+ATTO_NORETURN void task_exit_thread(int status);
