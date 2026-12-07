@@ -30,6 +30,7 @@
 #define MSR_STAR 0xc0000081
 #define MSR_LSTAR 0xc0000082
 #define MSR_FMASK 0xc0000084
+#define IA32_FS_BASE 0xc0000100
 
 #define EFER_SYSCALL_ENABLE (1ULL << 0)
 #define SYSCALL_MASK (0x200ULL | 0x400ULL)
@@ -691,6 +692,7 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
   task_set_current_cr3(cr3);
   paging_switch(cr3);
   paging_destroy_address_space(old_cr3);
+  task_set_fs_base(0);
 
   frame->user_rip = entry;
   frame->user_rsp = stack;
@@ -1731,6 +1733,53 @@ static int64_t syscall_dns_query(const char *name, uint32_t server,
   return 0;
 }
 
+static int64_t syscall_clone(uint64_t entry, uint64_t stack, uint64_t arg,
+                             uint64_t tls_base, uint64_t ctid) {
+  struct task *thread;
+
+  if (entry == 0 || stack == 0)
+    return -EINVAL;
+  if (entry >= USER_ADDRESS_LIMIT || stack >= USER_ADDRESS_LIMIT)
+    return -EINVAL;
+  if (ctid != 0) {
+    if ((ctid & 3U) != 0 || ctid >= USER_ADDRESS_LIMIT)
+      return -EFAULT;
+  }
+
+  thread = task_clone_current(stack, entry, arg, tls_base,
+                              (uint32_t *)(uintptr_t)ctid);
+  if (thread == NULL)
+    return -ENOMEM;
+
+  return (int64_t)task_tid(thread);
+}
+
+static int64_t syscall_thread_exit(uint64_t status) {
+  task_exit_thread((int)status);
+  __builtin_unreachable();
+}
+
+static int64_t syscall_set_fs_base(uint64_t base) {
+  if (base >= USER_ADDRESS_LIMIT)
+    return -EINVAL;
+  task_set_fs_base(base);
+  return 0;
+}
+
+static int64_t syscall_futex(uint64_t uaddr, uint64_t op, uint64_t val) {
+  if ((uaddr & 3U) != 0 || uaddr >= USER_ADDRESS_LIMIT)
+    return -EFAULT;
+
+  switch (op) {
+  case FUTEX_WAIT:
+    return task_futex_wait((uint32_t *)uaddr, (uint32_t)val);
+  case FUTEX_WAKE:
+    return task_futex_wake((uint32_t *)uaddr, (uint32_t)val);
+  default:
+    return -ENOSYS;
+  }
+}
+
 void syscall_dispatch(struct syscall_frame *frame) {
   switch (frame->number) {
   case 1:
@@ -1899,6 +1948,21 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case 43:
     frame->number = (uint64_t)syscall_getpeername(
         frame->arg1, (void *)frame->arg2, (void *)frame->arg3);
+    break;
+  case 44:
+    frame->number = (uint64_t)syscall_clone(
+        frame->arg1, frame->arg2, frame->arg3, frame->arg4, frame->arg5);
+    break;
+  case 45:
+    frame->number =
+        (uint64_t)syscall_futex(frame->arg1, frame->arg2, frame->arg3);
+    break;
+  case 46:
+    frame->number = (uint64_t)syscall_thread_exit(frame->arg1);
+    break;
+  case 47:
+    frame->number = (uint64_t)syscall_set_fs_base(frame->arg1);
+    break;
     break;
   default:
     frame->number = (uint64_t)(-ENOSYS);
