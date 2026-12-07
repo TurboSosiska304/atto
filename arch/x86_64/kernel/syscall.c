@@ -1039,9 +1039,14 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
       break;
     cpu_enable_interrupts();
     net_poll();
-    cpu_disable_interrupts();
-    if ((flags & USER_MSG_DONTWAIT) != 0)
+    if ((flags & USER_MSG_DONTWAIT) != 0) {
+      cpu_disable_interrupts();
       return -EAGAIN;
+    }
+    /* Yield to the scheduler: a tight EAGAIN loop can otherwise starve a
+     * peer process on this single CPU, especially in optimized builds. */
+    cpu_wait_for_interrupt();
+    cpu_disable_interrupts();
   }
 
   if (result < 0)
