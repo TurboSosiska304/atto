@@ -59,6 +59,7 @@ add_executable(atto.elf
   block/partition.c
   drivers/ata/ahci.c
   drivers/input/ps2.c
+  drivers/net/virtio_net.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/xhci.c
@@ -582,6 +583,12 @@ add_custom_target(ext2-check
 
 add_custom_target(fb-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/fb-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(net-virtio-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/net-virtio-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
