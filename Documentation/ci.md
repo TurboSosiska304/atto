@@ -1,0 +1,46 @@
+# CI and release tags
+
+atto has three different kinds of verification. They must not be confused.
+
+## Per-push and pull request
+
+- Debug build.
+- Boot smoke and the shell check.
+- Unit tests.
+- Static analysis on changed files.
+- Fast network checks that do not require root.
+
+A pull request must not merge with a red per-push job.
+
+## Nightly development build
+
+Runs on GitHub Actions at **00:00 MSK** every night.
+
+- Build everything in the tree.
+- Full Debug QEMU matrix.
+- L2 IPv4 and IPv6 for virtio-net and e1000.
+- The one-hour SMP stress run.
+
+On success the nightly job moves the rolling **`dev`** tag to the tested
+commit and publishes the development artifacts under that tag. `dev` is not
+a release: it has no stability promise, changelog, or release gate.
+
+If the nightly build fails:
+
+- `dev` is not moved and no new development artifacts are published;
+- the failure waits for triage on the next day;
+- it does not block normal development or subagent commits;
+- the previous `dev` tag remains available.
+
+## Release candidates and releases
+
+A release candidate or a major release reruns the full gate, including the
+one-hour SMP stress, before tagging. Release tags are immutable
+`vMAJOR.MINOR.PATCH` tags. The `dev` tag never stands in for a release tag.
+
+## Subagents during development
+
+Subagents do not run the nightly job or the one-hour stress. They run the
+short checks relevant to their change and report the exact commands. The
+orchestrator is responsible for the nightly result and for escalating a
+failure the next day.

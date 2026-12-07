@@ -103,7 +103,10 @@ GitHub Actions:
 - Per push/PR: Debug build, smoke, unit tests, and static analysis on
   changed files.
 - Nightly at 00:00 MSK: build everything, run the full QEMU matrix, L2
-  IPv4/IPv6 for virtio-net and e1000, and the one-hour SMP stress run.
+  IPv4/IPv6 for virtio-net and e1000, and the one-hour SMP stress run. A
+  successful run moves the rolling `dev` tag; a failed run waits for
+  next-day triage and does not block development. See
+  [ci.md](ci.md).
 - Sanitizer and static-analysis jobs must be green for the release commit.
 
 Unit tests:
