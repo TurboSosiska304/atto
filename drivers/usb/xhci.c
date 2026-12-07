@@ -7,6 +7,7 @@
 #include <atto/cpu.h>
 #include <atto/dma.h>
 #include <atto/errno.h>
+#include <atto/irq.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -79,6 +80,9 @@
 #define XHCI_ERSTSZ 0x08
 #define XHCI_ERSTBA 0x10
 #define XHCI_ERDP 0x18
+
+#define XHCI_IMAN_IP (1U << 0)
+#define XHCI_IMAN_IE (1U << 1)
 
 /* TRB types. */
 #define TRB_NORMAL 1
@@ -173,6 +177,9 @@ struct xhci_controller {
   uint32_t scratchpad_count;
 
   struct xhci_trb last_event;
+  bool use_irq;
+  int irq_vector;
+  volatile bool event_pending;
 };
 
 struct xhci_device {
@@ -337,6 +344,16 @@ static bool wait_op_bits(struct xhci_controller *ctrl, uint32_t reg,
   return false;
 }
 
+static void xhci_irq(void *context) {
+  struct xhci_controller *ctrl = context;
+  uint32_t iman = mmio_read32(ctrl->rt, 0x20 + XHCI_IMAN);
+
+  /* Clear interrupt pending (RW1C) and keep interrupt enable set. */
+  mmio_write32(ctrl->rt, 0x20 + XHCI_IMAN,
+               (iman & XHCI_IMAN_IE) | XHCI_IMAN_IE | XHCI_IMAN_IP);
+  ctrl->event_pending = true;
+}
+
 static void event_ring_advance(struct xhci_controller *ctrl, uint32_t index) {
   uint64_t erdp = ctrl->event.phys + (uint64_t)index * sizeof(struct xhci_trb);
 
@@ -369,14 +386,31 @@ static bool poll_event(struct xhci_controller *ctrl, uint32_t timeout) {
 
 static bool wait_for_event(struct xhci_controller *ctrl, uint32_t expected_type,
                            uint32_t timeout) {
+  uint64_t flags = cpu_save_flags();
+
   while (timeout-- > 0) {
-    if (!poll_event(ctrl, 1))
+    if (ctrl->use_irq)
+      cpu_enable_interrupts();
+
+    if (!poll_event(ctrl, 1)) {
+      if (ctrl->use_irq) {
+        cpu_disable_interrupts();
+        ctrl->event_pending = false;
+      }
       continue;
-    if (trb_type(&ctrl->last_event) == expected_type)
+    }
+
+    if (ctrl->use_irq)
+      cpu_disable_interrupts();
+
+    if (trb_type(&ctrl->last_event) == expected_type) {
+      cpu_restore_flags(flags);
       return true;
+    }
     /* Ignore port status change and other spurious events. */
   }
 
+  cpu_restore_flags(flags);
   return false;
 }
 
@@ -483,6 +517,8 @@ static bool xhci_setup_rings(struct xhci_controller *ctrl) {
   mmio_write32(ctrl->rt, 0x20 + XHCI_ERSTSZ, 1);
   mmio_write64(ctrl->rt, 0x20 + XHCI_ERSTBA, ctrl->erst_phys);
   mmio_write64(ctrl->rt, 0x20 + XHCI_ERDP, ctrl->event.phys | (1U << 3));
+  if (ctrl->use_irq)
+    mmio_write32(ctrl->rt, 0x20 + XHCI_IMAN, XHCI_IMAN_IE | XHCI_IMAN_IP);
   return true;
 }
 
@@ -525,7 +561,10 @@ static bool xhci_start(struct xhci_controller *ctrl) {
   uint32_t cmd = mmio_read32_op(ctrl, XHCI_OP_USBCMD);
 
   cmd |= XHCI_USBCMD_RUN;
-  cmd &= ~XHCI_USBCMD_INTE; /* polling mode */
+  if (ctrl->use_irq)
+    cmd |= XHCI_USBCMD_INTE;
+  else
+    cmd &= ~XHCI_USBCMD_INTE;
   mmio_write32_op(ctrl, XHCI_OP_USBCMD, cmd);
   return wait_op_bits(ctrl, XHCI_OP_USBSTS, XHCI_USBSTS_HCH, false,
                       XHCI_TIMEOUT);
@@ -1339,9 +1378,8 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
 
   ctrl->dcbaa[dev->slot_id] = dev->device_ctx_phys;
 
-  printk("atto: usb addr slot=%u speed=%u mps=%u\n",
-         (unsigned int)dev->slot_id, (unsigned int)dev->speed,
-         (unsigned int)dev->max_packet0);
+  printk("atto: usb addr slot=%u speed=%u mps=%u\n", (unsigned int)dev->slot_id,
+         (unsigned int)dev->speed, (unsigned int)dev->max_packet0);
   if (!cmd_address_device(ctrl, dev)) {
     printk("atto: usb address device failed\n");
     ctrl->dcbaa[dev->slot_id] = 0;
@@ -1565,8 +1603,10 @@ static bool init_controller(const struct pci_device *pci_dev) {
   uint32_t rtsoff;
   uint32_t port;
   bool found = false;
+  int vector;
 
   memset(ctrl, 0, sizeof(*ctrl));
+  ctrl->irq_vector = -1;
 
   if (!pci_enable_memory(pci_dev) || !pci_enable_bus_master(pci_dev))
     return false;
@@ -1590,6 +1630,15 @@ static bool init_controller(const struct pci_device *pci_dev) {
 
   printk("atto: xhci ports=%u slots=%u ctx=%u\n", (unsigned int)ctrl->max_ports,
          (unsigned int)ctrl->max_slots, (unsigned int)ctrl->context_size);
+
+  vector = irq_alloc(xhci_irq, ctrl);
+  if (vector >= 0 && pci_msi_enable(pci_dev, (uint8_t)vector)) {
+    ctrl->use_irq = true;
+    ctrl->irq_vector = vector;
+  } else if (vector >= 0) {
+    irq_free(vector);
+  }
+  printk("atto: xhci %s\n", ctrl->use_irq ? "irq mode" : "polling mode");
 
   if (!xhci_reset(ctrl))
     return false;
@@ -1661,6 +1710,8 @@ void xhci_poll(void) {
     }
     (void)kbd_submit_report(kbd);
   }
+
+  ctrl->event_pending = false;
 }
 
 #ifdef CONFIG_ATTO_TEST_USB_HID
