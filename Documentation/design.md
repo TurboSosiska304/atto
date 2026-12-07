@@ -23,9 +23,10 @@ xHCI USB mass storage driver are implemented. MBR and GPT partition parsing,
 MSI/MSI-X interrupt-driven AHCI/NVMe I/O, USB HID and PS/2 keyboards, and a
 read-write ext2 filesystem mounted at `/mnt` are implemented as well. A
 framebuffer text console mirrors boot messages and the shell to the screen
-while serial remains available for debugging. The xHCI event ring and the
-input devices are polled. Next are xHCI MSI/MSI-X, ext2 improvements,
-networking, and more POSIX syscalls.
+while serial remains available for debugging. The xHCI event ring uses
+MSI/MSI-X; the input devices are polled. Next is the network milestone
+described in `Documentation/network.md`, then TCP/DHCP and more POSIX
+syscalls.
 
 ## Platform
 
@@ -124,7 +125,8 @@ networking, and more POSIX syscalls.
 - IOAPIC for legacy INTx is future work.
 - LAPIC timer for scheduling ticks.
 - MSI and MSI-X route one device vector in the 48-63 range to the local APIC.
-  AHCI and NVMe use interrupt-driven completion, with polling as a fallback.
+  AHCI, NVMe, and xHCI use interrupt-driven completion, with polling as a
+  fallback.
 - IDT with dedicated exception stubs and a double-fault path.
 - Interrupt handlers are short; deferred work runs in task context.
 
@@ -140,9 +142,10 @@ Order of work:
 6. AHCI and NVMe storage;
 7. xHCI, USB mass storage, and USB HID.
 
-Storage uses MSI/MSI-X. The xHCI event ring is still polled, and IOAPIC/legacy
-INTx routing remains future work. The serial console stays available as the
-primary debug output after the framebuffer exists.
+Storage uses MSI/MSI-X, and the xHCI event ring does too. The input devices
+are polled, and IOAPIC/legacy INTx routing remains future work. The serial
+console stays available as the primary debug output after the framebuffer
+exists.
 
 ## Input
 
