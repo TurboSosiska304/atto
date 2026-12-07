@@ -127,6 +127,13 @@ void net_udp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
 int net_udp_send(uint32_t source_address, uint32_t destination,
                  uint16_t source_port, uint16_t destination_port,
                  const void *data, size_t length);
+int net_udp_send_from(uint32_t source_address, uint32_t destination,
+                      uint16_t source_port, uint16_t destination_port,
+                      const void *data, size_t length);
+int net_send_ipv4_from(struct net_device *device, uint32_t source,
+                       uint32_t destination,
+                       const uint8_t dest_mac[NET_MAC_SIZE], uint8_t protocol,
+                       const void *payload, size_t length);
 
 void net_tcp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
                    size_t length);
