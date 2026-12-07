@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/ahci.h>
+#include <atto/audio.h>
 #include <atto/block.h>
 #include <atto/boot.h>
 #include <atto/console.h>
@@ -22,6 +23,7 @@
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/ps2.h>
+#include <atto/ps2_mouse.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -45,6 +47,7 @@ static void worker(void *arg) {
 void kernel_main(const struct boot_info *info) {
   console_init(info);
   ps2_init();
+  (void)ps2_mouse_init();
   paging_init();
   printk("atto: booted\n");
 
@@ -244,6 +247,11 @@ void kernel_main(const struct boot_info *info) {
   (void)xhci_init();
   (void)e1000_init();
   (void)virtio_net_init();
+  if (hda_init()) {
+#ifdef CONFIG_ATTO_TEST_AUDIO
+    (void)hda_play_test_tone();
+#endif
+  }
   net_configure_default();
   net_print_devices();
   partition_scan_all();
