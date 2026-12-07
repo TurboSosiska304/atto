@@ -135,6 +135,8 @@ drives through xHCI mass storage. AHCI and NVMe complete I/O through MSI or
 MSI-X interrupts, with a polling fallback. MBR and GPT partitions appear as
 `/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2 keyboards
 feed the console, and a read-write ext2 filesystem is mounted at `/mnt`.
+Boot messages and the shell are mirrored to a framebuffer text console and to
+the serial port.
 
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
@@ -168,6 +170,7 @@ feed the console, and a read-write ext2 filesystem is mounted at `/mnt`.
 - [x] MBR and GPT partition parsing
 - [x] USB HID boot keyboard and PS/2 keyboard
 - [x] Read-write ext2 mounted at `/mnt`
+- [x] Framebuffer text console with serial mirroring
 - [ ] Networking
 - [ ] Ports to multiple architectures
 
@@ -225,10 +228,12 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/ext2-check.sh build/x86_64-debug/atto.iso   # /mnt ext2
 ./tools/ps2-check.sh build/x86_64-debug/atto.iso
 ./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
+./tools/fb-check.sh build/x86_64-debug/atto.iso
 ```
 
-See [Documentation/storage.md](Documentation/storage.md) for the driver and
-test details.
+See [Documentation/storage.md](Documentation/storage.md) and
+[Documentation/framebuffer.md](Documentation/framebuffer.md) for the driver
+and test details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.
