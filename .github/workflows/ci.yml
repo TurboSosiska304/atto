@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - mainline
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    name: Debug build and checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang lld clang-format cmake ninja-build \
+            qemu-system-x86 xorriso cpio curl tar make python3             netcat-openbsd iproute2
+
+      - name: Configure (x86_64-debug)
+        run: cmake --preset x86_64-debug
+
+      - name: Build (x86_64-debug)
+        run: cmake --build --preset x86_64-debug
+
+      - name: clang-format (changed C/H files)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            files=$(git ls-files '*.c' '*.h')
+          else
+            files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" -- '*.c' '*.h')
+          fi
+          if [ -z "$files" ]; then
+            echo "No changed C/H files to check."
+            exit 0
+          fi
+          echo "Checking formatting:"
+          printf '%s\n' "$files"
+          printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 clang-format --dry-run --Werror
+
+      - name: Smoke test
+        run: ./tools/smoke.sh build/x86_64-debug/atto.iso boot
+
+      - name: Shell check
+        run: ./tools/shell-check.sh build/x86_64-debug/atto.iso
+
+      - name: Network loopback check
+        run: ./tools/net-check.sh build/x86_64-debug/atto.iso
+
+      - name: virtio-net check
+        run: ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
+
+      - name: e1000 check
+        run: ./tools/net-e1000-check.sh build/x86_64-debug/atto.iso
+
+      - name: TCP check
+        run: ./tools/tcp-check.sh build/x86_64-debug/atto.iso
+
+      - name: DHCP check
+        run: ./tools/dhcp-check.sh build/x86_64-debug/atto.iso
+
+      - name: DNS check
+        run: ./tools/dns-check.sh build/x86_64-debug/atto.iso
+
+      - name: IPv6 virtio-net check
+        run: ./tools/net6-virtio-check.sh build/x86_64-debug/atto.iso
+
+      - name: IPv6 e1000 check
+        run: ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
+
+      - name: Pointer check
+        run: ./tools/pointer-check.sh build/x86_64-debug/atto.iso
+
+      - name: Audio check
+        run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
+
+      - name: Upload Debug ISO
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atto-x86_64-debug-iso
+          path: build/x86_64-debug/atto.iso
+          if-no-files-found: error
