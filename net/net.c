@@ -126,6 +126,8 @@ void net_configure_default(void) {
 void net_poll(void) {
   struct net_device *device;
 
+  net_ipv4_poll();
+
   for (device = devices; device != NULL; device = device->next) {
     if (device->up && device->ops != NULL && device->ops->poll != NULL)
       device->ops->poll(device);

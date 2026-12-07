@@ -120,6 +120,7 @@ void net_arp_request(struct net_device *device, uint32_t address);
 
 void net_ipv4_input(struct net_device *device, const uint8_t *packet,
                     size_t length);
+void net_ipv4_poll(void);
 uint16_t net_checksum(const void *data, size_t length);
 
 void net_icmp_input(uint32_t source, uint32_t destination,
