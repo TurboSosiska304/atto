@@ -61,6 +61,7 @@ struct net_device {
   uint32_t ipv4;
   uint32_t netmask;
   uint32_t gateway;
+  uint32_t dns;
   const struct net_ops *ops;
   void *private_data;
   struct net_device *next;
@@ -72,8 +73,15 @@ struct net_device *net_first(void);
 struct net_device *net_next(const struct net_device *device);
 struct net_device *net_default(void);
 void net_configure_default(void);
+void net_configure(struct net_device *device, uint32_t ipv4, uint32_t netmask,
+                   uint32_t gateway, uint32_t dns);
 void net_poll(void);
 void net_receive(struct net_device *device, const void *frame, size_t length);
 int net_send_ipv4(uint32_t destination, uint8_t protocol, const void *payload,
                   size_t length);
 void net_print_devices(void);
+
+int net_dhcp_configure(struct net_device *device, uint32_t *ip,
+                       uint32_t *netmask, uint32_t *gateway, uint32_t *dns);
+int net_dns_resolve(const char *name, uint32_t *address);
+int net_dns_query(const char *name, uint32_t server, uint32_t *address);
