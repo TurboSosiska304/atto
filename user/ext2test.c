@@ -77,6 +77,9 @@ int main(int argc, char **argv, char **envp) {
     fail("ext2test: unlink failed\n");
   print("ext2 dir ok\n");
 
+  if (sync() < 0)
+    fail("ext2test: sync failed\n");
+
   print("ext2test: all ok\n");
   return 0;
 }

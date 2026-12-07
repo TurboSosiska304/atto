@@ -118,4 +118,14 @@ printf '%s' "$content" | grep -q "hello from ext2" || {
   exit 1
 }
 
+stat_out=$(debugfs -R "stat /hello.txt" "$part" 2>/dev/null || true)
+if ! printf '%s' "$stat_out" | grep -q 'mtime:'; then
+  echo "ext2-check: debugfs did not report inode timestamps" >&2
+  exit 1
+fi
+if printf '%s' "$stat_out" | grep -q '1970'; then
+  echo "ext2-check: inode timestamps are zero" >&2
+  exit 1
+fi
+
 echo "ext2-check: passed"

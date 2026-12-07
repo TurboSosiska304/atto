@@ -8,6 +8,7 @@
 #include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
+#include <atto/time.h>
 #include <atto/vfs.h>
 
 #include <stdbool.h>
@@ -1388,8 +1389,15 @@ static int ext2_read_op(struct vfs_node *node, void *buffer, size_t size,
   if (result < 0)
     return result;
   result = ext2_inode_read(en->fs, &inode, en->ino, buffer, size, offset);
-  if (result >= 0)
+  if (result >= 0) {
+    uint32_t now = time_now();
+
     node->size = inode.i_size;
+    if (now != 0) {
+      inode.i_atime = now;
+      (void)ext2_write_inode(en->fs, en->ino, &inode);
+    }
+  }
   return result;
 }
 
@@ -1404,6 +1412,14 @@ static int ext2_write_op(struct vfs_node *node, const void *buffer, size_t size,
   result = ext2_read_inode(en->fs, en->ino, &inode);
   if (result < 0)
     return result;
+  {
+    uint32_t now = time_now();
+
+    if (now != 0) {
+      inode.i_mtime = now;
+      inode.i_ctime = now;
+    }
+  }
   result = ext2_inode_write(en->fs, &inode, en->ino, buffer, size, offset);
   if (result >= 0)
     node->size = inode.i_size;
@@ -1439,6 +1455,15 @@ static int ext2_create_op(struct vfs_node *dir, const char *name,
     return -ENOTDIR;
 
   {
+    uint32_t now = time_now();
+
+    if (now != 0) {
+      dir_inode.i_mtime = now;
+      dir_inode.i_ctime = now;
+    }
+  }
+
+  {
     uint32_t existing = 0;
     uint8_t existing_type = 0;
     int lookup_result = ext2_dir_lookup(fs, &dir_inode, dn->ino, name, name_len,
@@ -1454,6 +1479,15 @@ static int ext2_create_op(struct vfs_node *dir, const char *name,
     return result;
 
   memset(&inode, 0, sizeof(inode));
+  {
+    uint32_t now = time_now();
+
+    if (now != 0) {
+      inode.i_atime = now;
+      inode.i_ctime = now;
+      inode.i_mtime = now;
+    }
+  }
   inode.i_mode = (uint16_t)(((type == VFS_DIR) ? EXT2_S_IFDIR : EXT2_S_IFREG) |
                             (mode & 07777));
   inode.i_links_count = (type == VFS_DIR) ? 2 : 1;
@@ -1611,6 +1645,15 @@ static int ext2_unlink_op(struct vfs_node *dir, const char *name) {
   if (result < 0)
     return result;
 
+  {
+    uint32_t now = time_now();
+
+    if (now != 0) {
+      dir_inode.i_mtime = now;
+      dir_inode.i_ctime = now;
+    }
+  }
+
   result = ext2_dir_lookup(fs, &dir_inode, dn->ino, name, name_len, &target_ino,
                            &target_type);
   if (result < 0)
@@ -1636,7 +1679,13 @@ static int ext2_unlink_op(struct vfs_node *dir, const char *name) {
     return result;
 
   {
+    uint32_t now = time_now();
+
     memset(&inode, 0, sizeof(inode));
+    if (now != 0) {
+      inode.i_dtime = now;
+      inode.i_ctime = now;
+    }
   }
   result = ext2_write_inode(fs, target_ino, &inode);
   if (result < 0)
@@ -1706,6 +1755,19 @@ static void ext2_destroy_op(struct vfs_node *node) {
   node->private_data = NULL;
 }
 
+static int ext2_sync_op(struct vfs_node *node) {
+  struct ext2_node *en = ext2_node_of(node);
+  int result;
+
+  if (en == NULL)
+    return -EINVAL;
+
+  result = ext2_write_groups(en->fs);
+  if (result < 0)
+    return result;
+  return ext2_write_super(en->fs);
+}
+
 static const struct vfs_ops ext2_ops = {
     .lookup = ext2_lookup,
     .read = ext2_read_op,
@@ -1713,6 +1775,7 @@ static const struct vfs_ops ext2_ops = {
     .create = ext2_create_op,
     .unlink = ext2_unlink_op,
     .stat = ext2_stat_op,
+    .sync = ext2_sync_op,
     .destroy = ext2_destroy_op,
 };
 

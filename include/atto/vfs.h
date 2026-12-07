@@ -43,6 +43,7 @@ struct vfs_ops {
                 uint32_t mode, struct vfs_node **result);
   int (*unlink)(struct vfs_node *dir, const char *name);
   bool (*stat)(struct vfs_node *node, struct atto_stat *result);
+  int (*sync)(struct vfs_node *node);
   void (*destroy)(struct vfs_node *node);
 };
 
@@ -82,6 +83,9 @@ void vfs_free_node(struct vfs_node *node);
 
 /** Mount a filesystem root on an existing directory node. */
 bool vfs_mount(const char *path, struct vfs_node *new_root);
+
+/** Flush all mounted filesystems that provide a sync operation. */
+int vfs_sync(void);
 
 int vfs_read(struct vfs_node *node, void *buffer, size_t size, size_t offset);
 int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
