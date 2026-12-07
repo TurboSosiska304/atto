@@ -47,6 +47,11 @@ LIMINE_REQUEST static volatile struct limine_executable_address_request
         .revision = 0,
 };
 
+LIMINE_REQUEST static volatile struct limine_rsdp_request rsdp_request = {
+    .id = LIMINE_RSDP_REQUEST_ID,
+    .revision = 0,
+};
+
 LIMINE_END static volatile uint64_t limine_end_marker[2] =
     LIMINE_REQUESTS_END_MARKER;
 
@@ -163,6 +168,9 @@ void limine_main(void) {
     info.executable_virtual_base =
         executable_address_request.response->virtual_base;
   }
+
+  if (rsdp_request.response != NULL && rsdp_request.response->address != NULL)
+    info.rsdp_address = (uint64_t)(uintptr_t)rsdp_request.response->address;
 
   kernel_main(&info);
   cpu_halt_forever();

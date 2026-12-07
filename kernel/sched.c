@@ -11,6 +11,8 @@
 #include <atto/sched.h>
 #include <atto/signal.h>
 #include <atto/slab.h>
+#include <atto/smp.h>
+#include <atto/spinlock.h>
 #include <atto/string.h>
 #include <atto/user.h>
 #include <atto/user_arch.h>
@@ -20,8 +22,6 @@
 #include <stdint.h>
 
 #define TASK_NAME_SIZE 16
-/* 16 KiB is too tight once IPv4/TCP frame buffers nest; 32 KiB leaves room
- * for the loopback and poll paths without spilling into page tables. */
 #define TASK_STACK_PAGES 8
 #define TASK_DEFAULT_QUANTUM 5
 #define TASK_CWD_SIZE 128
@@ -47,6 +47,7 @@ struct task {
   uint64_t user_entry;
   uint64_t user_stack;
   bool is_user;
+  bool is_idle;
   uint32_t pid;
   uint32_t uid;
   uint32_t gid;
@@ -60,22 +61,31 @@ struct task {
   struct user_context user_context;
 };
 
-struct sched_policy {
-  void (*enqueue)(struct task *task);
-  struct task *(*pick_next)(void);
-  bool (*tick)(struct task *task);
-};
-
 static struct task boot_task;
-static struct task *current_task;
 static struct task *ready_head;
 static struct task *ready_tail;
 static struct task *all_tasks;
 static struct task *init_task;
 static uint32_t next_pid = 1;
+static struct spinlock sched_lock = SPINLOCK_INIT("sched");
 
 extern void context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 void task_start(void);
+
+static struct task *current_task_local(void) {
+  struct cpu_local *cpu = cpu_local();
+
+  if (cpu == NULL || cpu->current_task == NULL)
+    return &boot_task;
+  return cpu->current_task;
+}
+
+static void set_current_task_local(struct task *task) {
+  struct cpu_local *cpu = cpu_local();
+
+  if (cpu != NULL)
+    cpu->current_task = task;
+}
 
 static void copy_name(char *dest, const char *src, size_t size) {
   size_t index = 0;
@@ -115,6 +125,28 @@ static bool task_clear_files(struct task *task) {
   return true;
 }
 
+static void enqueue_locked(struct task *task) {
+  task->next = NULL;
+  if (ready_tail != NULL)
+    ready_tail->next = task;
+  else
+    ready_head = task;
+  ready_tail = task;
+}
+
+static struct task *dequeue_locked(void) {
+  struct task *task = ready_head;
+
+  if (task != NULL) {
+    ready_head = task->next;
+    if (ready_head == NULL)
+      ready_tail = NULL;
+    task->next = NULL;
+  }
+
+  return task;
+}
+
 void sched_init(void) {
   copy_name(boot_task.name, "boot", sizeof(boot_task.name));
   boot_task.rsp = 0;
@@ -130,6 +162,7 @@ void sched_init(void) {
   boot_task.user_entry = 0;
   boot_task.user_stack = 0;
   boot_task.is_user = false;
+  boot_task.is_idle = false;
   boot_task.pid = 0;
   boot_task.uid = 0;
   boot_task.gid = 0;
@@ -141,84 +174,44 @@ void sched_init(void) {
   boot_task.all_next = NULL;
   (void)task_clear_files(&boot_task);
 
-  current_task = &boot_task;
   ready_head = NULL;
   ready_tail = NULL;
   all_tasks = NULL;
   init_task = NULL;
   next_pid = 1;
+  set_current_task_local(&boot_task);
 }
-
-static void rr_enqueue(struct task *task) {
-  task->next = NULL;
-
-  if (ready_tail != NULL)
-    ready_tail->next = task;
-  else
-    ready_head = task;
-
-  ready_tail = task;
-}
-
-static struct task *rr_pick_next(void) {
-  struct task *task = ready_head;
-
-  if (task != NULL) {
-    ready_head = task->next;
-    if (ready_head == NULL)
-      ready_tail = NULL;
-    task->next = NULL;
-  }
-
-  return task;
-}
-
-static bool rr_tick(struct task *task) {
-  task->ticks++;
-  if (task->ticks < task->quantum)
-    return false;
-
-  task->ticks = 0;
-
-  if (task->state == TASK_RUNNING) {
-    task->state = TASK_READY;
-    rr_enqueue(task);
-  }
-
-  return true;
-}
-
-static const struct sched_policy rr_policy = {
-    .enqueue = rr_enqueue,
-    .pick_next = rr_pick_next,
-    .tick = rr_tick,
-};
-
-static const struct sched_policy *policy = &rr_policy;
 
 void sched_enqueue(struct task *task) {
-  policy->enqueue(task);
+  uint64_t flags = spin_lock_irqsave(&sched_lock);
+
+  if (task != NULL && task->state != TASK_ZOMBIE) {
+    task->state = TASK_READY;
+    enqueue_locked(task);
+  }
+  spin_unlock_irqrestore(&sched_lock, flags);
 }
 
 void task_set_current_cr3(uint64_t cr3) {
-  if (current_task != NULL)
-    current_task->cr3 = cr3;
+  struct task *current = current_task_local();
+
+  current->cr3 = cr3;
 }
 
 uint64_t task_current_cr3(void) {
-  return current_task != NULL ? current_task->cr3 : 0;
+  return current_task_local()->cr3;
 }
 
 uint32_t task_current_pid(void) {
-  return current_task != NULL ? current_task->pid : 0;
+  return current_task_local()->pid;
 }
 
 uint32_t task_current_uid(void) {
-  return current_task != NULL ? current_task->uid : 0;
+  return current_task_local()->uid;
 }
 
 uint32_t task_current_gid(void) {
-  return current_task != NULL ? current_task->gid : 0;
+  return current_task_local()->gid;
 }
 
 uint32_t task_pid(const struct task *task) {
@@ -226,12 +219,11 @@ uint32_t task_pid(const struct task *task) {
 }
 
 const char *task_current_cwd(void) {
-  return current_task != NULL ? current_task->cwd : "/";
+  return current_task_local()->cwd;
 }
 
 void task_set_cwd(const char *path) {
-  if (current_task != NULL)
-    copy_name(current_task->cwd, path, sizeof(current_task->cwd));
+  copy_name(current_task_local()->cwd, path, sizeof(current_task_local()->cwd));
 }
 
 void task_set_init(struct task *task) {
@@ -239,36 +231,41 @@ void task_set_init(struct task *task) {
 }
 
 bool task_current_is_init(void) {
-  return current_task != NULL && current_task == init_task;
+  return current_task_local() == init_task && init_task != NULL;
 }
 
 int task_current_setuid(uint32_t uid) {
-  if (current_task == NULL || current_task->uid != 0)
+  struct task *current = current_task_local();
+
+  if (current->uid != 0)
     return -EPERM;
 
-  current_task->uid = uid;
-  current_task->gid = uid;
+  current->uid = uid;
+  current->gid = uid;
   return 0;
 }
 
 struct file *task_get_file(int fd) {
-  if (current_task == NULL || fd < 0 || fd >= TASK_MAX_FDS)
+  struct task *current = current_task_local();
+
+  if (fd < 0 || fd >= TASK_MAX_FDS)
     return NULL;
 
-  return current_task->files[fd];
+  return current->files[fd];
 }
 
 int task_alloc_file(struct file *file) {
+  struct task *current = current_task_local();
   int fd;
 
-  if (current_task == NULL || file == NULL)
+  if (file == NULL)
     return -EINVAL;
 
   for (fd = 3; fd < TASK_MAX_FDS; fd++) {
-    if (current_task->files[fd] != NULL)
+    if (current->files[fd] != NULL)
       continue;
 
-    current_task->files[fd] = file;
+    current->files[fd] = file;
     return fd;
   }
 
@@ -276,13 +273,15 @@ int task_alloc_file(struct file *file) {
 }
 
 int task_close_file(int fd) {
-  if (current_task == NULL || fd < 0 || fd >= TASK_MAX_FDS)
+  struct task *current = current_task_local();
+
+  if (fd < 0 || fd >= TASK_MAX_FDS)
     return -EBADF;
-  if (current_task->files[fd] == NULL)
+  if (current->files[fd] == NULL)
     return -EBADF;
 
-  file_unref(current_task->files[fd]);
-  current_task->files[fd] = NULL;
+  file_unref(current->files[fd]);
+  current->files[fd] = NULL;
   return 0;
 }
 
@@ -301,6 +300,7 @@ int task_dup_file(int oldfd) {
 }
 
 int task_dup2_file(int oldfd, int newfd) {
+  struct task *current = current_task_local();
   struct file *file = task_get_file(oldfd);
 
   if (file == NULL || newfd < 0 || newfd >= TASK_MAX_FDS)
@@ -308,49 +308,60 @@ int task_dup2_file(int oldfd, int newfd) {
   if (oldfd == newfd)
     return newfd;
 
-  if (current_task->files[newfd] != NULL)
-    file_unref(current_task->files[newfd]);
+  if (current->files[newfd] != NULL)
+    file_unref(current->files[newfd]);
 
   file_ref(file);
-  current_task->files[newfd] = file;
+  current->files[newfd] = file;
   return newfd;
 }
 
 int task_send_signal(int pid, int sig) {
+  uint64_t flags = spin_lock_irqsave(&sched_lock);
   struct task *task = all_tasks;
 
-  if (sig <= 0 || sig >= 32)
+  if (sig <= 0 || sig >= 32) {
+    spin_unlock_irqrestore(&sched_lock, flags);
     return -EINVAL;
+  }
 
   while (task != NULL && task->pid != (uint32_t)pid)
     task = task->all_next;
-  if (task == NULL || task->state == TASK_ZOMBIE)
+  if (task == NULL || task->state == TASK_ZOMBIE) {
+    spin_unlock_irqrestore(&sched_lock, flags);
     return -ESRCH;
+  }
 
-  if (sig != SIGKILL && task->signal_handlers[sig] == SIG_IGN)
+  if (sig != SIGKILL && task->signal_handlers[sig] == SIG_IGN) {
+    spin_unlock_irqrestore(&sched_lock, flags);
     return 0;
-  if (sig != SIGKILL && task->signal_handlers[sig] != SIG_DFL)
+  }
+  if (sig != SIGKILL && task->signal_handlers[sig] != SIG_DFL) {
+    spin_unlock_irqrestore(&sched_lock, flags);
     return -ENOSYS;
+  }
 
-  if (task == current_task)
+  if (task == current_task_local()) {
+    spin_unlock_irqrestore(&sched_lock, flags);
     task_exit(sig);
+  }
 
   task->pending_signal = sig;
+  spin_unlock_irqrestore(&sched_lock, flags);
   return 0;
 }
 
 int64_t task_set_signal_handler(int sig, uint64_t handler) {
+  struct task *current = current_task_local();
   uint64_t previous;
 
   if (sig <= 0 || sig >= 32 || sig == SIGKILL)
     return -EINVAL;
   if (handler != SIG_DFL && handler != SIG_IGN)
     return -ENOSYS;
-  if (current_task == NULL)
-    return -EINVAL;
 
-  previous = current_task->signal_handlers[sig];
-  current_task->signal_handlers[sig] = handler;
+  previous = current->signal_handlers[sig];
+  current->signal_handlers[sig] = handler;
   return (int64_t)previous;
 }
 
@@ -371,13 +382,14 @@ static void task_reap(struct task *task) {
 
 int task_wait_for_child(int *status) {
   for (;;) {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
     struct task *child = all_tasks;
     bool has_child = false;
 
     while (child != NULL) {
       struct task *next = child->all_next;
 
-      if (child->parent == current_task) {
+      if (child->parent == current_task_local()) {
         has_child = true;
         if (child->state == TASK_ZOMBIE) {
           int pid = (int)child->pid;
@@ -385,12 +397,14 @@ int task_wait_for_child(int *status) {
           if (status != NULL)
             *status = child->exit_status;
           task_reap(child);
+          spin_unlock_irqrestore(&sched_lock, flags);
           return pid;
         }
       }
 
       child = next;
     }
+    spin_unlock_irqrestore(&sched_lock, flags);
 
     if (!has_child)
       return -ECHILD;
@@ -401,32 +415,55 @@ int task_wait_for_child(int *status) {
   }
 }
 
+static void sched_switch(struct task *previous, struct task *next,
+                         uint64_t flags) {
+  next->state = TASK_RUNNING;
+  set_current_task_local(next);
+  if (next->stack_top != 0)
+    cpu_set_kernel_stack(next->stack_top);
+  if (next->cr3 != 0)
+    paging_switch(next->cr3);
+  context_switch(&previous->rsp, next->rsp);
+  spin_unlock(&sched_lock);
+  cpu_restore_flags(flags);
+}
+
 void schedule(void) {
-  uint64_t flags = cpu_save_flags();
-  struct task *previous = current_task;
-  struct task *next = policy->pick_next();
+  uint64_t flags = spin_lock_irqsave(&sched_lock);
+  struct task *previous = current_task_local();
+  struct task *next = dequeue_locked();
 
   if (next == NULL) {
-    cpu_restore_flags(flags);
-    return;
+    struct cpu_local *cpu = cpu_local();
+
+    if (previous->state == TASK_RUNNING && !previous->is_idle) {
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return;
+    }
+    if (cpu != NULL && cpu->idle_task != NULL && previous != cpu->idle_task)
+      next = cpu->idle_task;
+    else {
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return;
+    }
   }
 
   if (next == previous) {
     next->state = TASK_RUNNING;
-    cpu_restore_flags(flags);
+    spin_unlock_irqrestore(&sched_lock, flags);
     return;
   }
 
-  next->state = TASK_RUNNING;
-  current_task = next;
-  cpu_set_kernel_stack(next->stack_top);
-  paging_switch(next->cr3);
-  context_switch(&previous->rsp, next->rsp);
-  cpu_restore_flags(flags);
+  if (previous->state == TASK_RUNNING && !previous->is_idle) {
+    previous->state = TASK_READY;
+    enqueue_locked(previous);
+  }
+
+  sched_switch(previous, next, flags);
 }
 
 void sched_tick(void) {
-  struct task *current = current_task;
+  struct task *current = current_task_local();
 
   if (current == NULL)
     return;
@@ -438,8 +475,12 @@ void sched_tick(void) {
     task_exit(sig);
   }
 
-  if (policy->tick(current))
-    schedule();
+  current->ticks++;
+  if (current->ticks < current->quantum)
+    return;
+
+  current->ticks = 0;
+  schedule();
 }
 
 static struct task *task_alloc(const char *name, unsigned int quantum) {
@@ -484,6 +525,7 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
   task->user_entry = 0;
   task->user_stack = 0;
   task->is_user = false;
+  task->is_idle = false;
   task->pid = 0;
   task->uid = 0;
   task->gid = 0;
@@ -501,8 +543,13 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
     return NULL;
   }
 
-  task->all_next = all_tasks;
-  all_tasks = task;
+  {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    task->all_next = all_tasks;
+    all_tasks = task;
+    spin_unlock_irqrestore(&sched_lock, flags);
+  }
+
   return task;
 }
 
@@ -539,7 +586,11 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
   task->user_entry = entry;
   task->user_stack = stack;
   task->is_user = true;
-  task->pid = next_pid++;
+  {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    task->pid = next_pid++;
+    spin_unlock_irqrestore(&sched_lock, flags);
+  }
   task->user_context.rip = entry;
   task->user_context.rsp = stack;
   task->user_context.rflags = 0x202;
@@ -551,8 +602,9 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
 struct task *task_fork_current(uint64_t cr3,
                                const struct user_context *context) {
   struct task *child;
+  struct task *current = current_task_local();
 
-  if (current_task == NULL || context == NULL)
+  if (context == NULL)
     return NULL;
 
   child = task_alloc("child", TASK_DEFAULT_QUANTUM);
@@ -567,19 +619,23 @@ struct task *task_fork_current(uint64_t cr3,
   child->is_user = true;
   child->user_context = *context;
   child->user_context.rax = 0;
-  child->pid = next_pid++;
-  child->uid = current_task->uid;
-  child->gid = current_task->gid;
-  memcpy(child->signal_handlers, current_task->signal_handlers,
+  {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    child->pid = next_pid++;
+    spin_unlock_irqrestore(&sched_lock, flags);
+  }
+  child->uid = current->uid;
+  child->gid = current->gid;
+  memcpy(child->signal_handlers, current->signal_handlers,
          sizeof(child->signal_handlers));
   child->pending_signal = 0;
-  copy_name(child->cwd, current_task->cwd, sizeof(child->cwd));
-  child->parent = current_task;
+  copy_name(child->cwd, current->cwd, sizeof(child->cwd));
+  child->parent = current;
   {
     int fd;
 
     for (fd = 0; fd < TASK_MAX_FDS; fd++) {
-      child->files[fd] = current_task->files[fd];
+      child->files[fd] = current->files[fd];
       file_ref(child->files[fd]);
     }
   }
@@ -589,32 +645,97 @@ struct task *task_fork_current(uint64_t cr3,
 }
 
 void task_start(void) {
-  struct task *task = current_task;
+  struct task *task = current_task_local();
 
+  spin_unlock(&sched_lock);
   cpu_enable_interrupts();
   task->entry(task->arg);
   task_exit(0);
 }
 
+ATTO_NORETURN static void idle_loop(void *arg) {
+  (void)arg;
+  for (;;) {
+    cpu_enable_interrupts();
+    cpu_wait_for_interrupt();
+  }
+}
+
+static struct task *create_idle_task(const char *name) {
+  struct task *task = task_alloc(name, TASK_DEFAULT_QUANTUM);
+
+  if (task == NULL)
+    return NULL;
+
+  task->entry = idle_loop;
+  task->arg = NULL;
+  task->is_idle = true;
+  task->pid = 0;
+  task->state = TASK_READY;
+  /* idle tasks are not enqueued; scheduler uses them as fallback */
+  return task;
+}
+
+void sched_init_ap(void) {
+  struct cpu_local *cpu = cpu_local();
+  char name[16];
+
+  if (cpu == NULL || cpu->idle_task != NULL)
+    return;
+
+  name[0] = 'i';
+  name[1] = 'd';
+  name[2] = 'l';
+  name[3] = 'e';
+  name[4] = (char)('0' + (cpu->cpu_index % 10));
+  name[5] = '\0';
+  cpu->idle_task = create_idle_task(name);
+}
+
+void sched_ap_entry(void *cpu_ptr) {
+  struct cpu_local *cpu = cpu_ptr;
+  struct task *idle;
+
+  sched_init_ap();
+  idle = cpu->idle_task;
+  if (idle == NULL)
+    cpu_halt_forever();
+
+  idle->state = TASK_RUNNING;
+  cpu->current_task = idle;
+  cpu_set_kernel_stack(idle->stack_top);
+  paging_switch(idle->cr3);
+
+  cpu_enable_interrupts();
+  for (;;) {
+    schedule();
+    cpu_enable_interrupts();
+    cpu_wait_for_interrupt();
+  }
+}
+
 ATTO_NORETURN void task_exit(int status) {
-  uint64_t flags = cpu_save_flags();
+  struct task *current = current_task_local();
+  int fd;
 
-  if (current_task != NULL) {
-    int fd;
-
-    current_task->exit_status = status;
-    if (current_task == init_task)
-      user_note_init_exit();
-    for (fd = 0; fd < TASK_MAX_FDS; fd++) {
-      if (current_task->files[fd] != NULL) {
-        file_unref(current_task->files[fd]);
-        current_task->files[fd] = NULL;
-      }
+  current->exit_status = status;
+  if (current == init_task)
+    user_note_init_exit();
+  for (fd = 0; fd < TASK_MAX_FDS; fd++) {
+    if (current->files[fd] != NULL) {
+      file_unref(current->files[fd]);
+      current->files[fd] = NULL;
     }
-    current_task->state = TASK_ZOMBIE;
+  }
+
+  {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    current->state = TASK_ZOMBIE;
+    spin_unlock_irqrestore(&sched_lock, flags);
   }
 
   schedule();
-  cpu_restore_flags(flags);
-  cpu_halt_forever();
+
+  for (;;)
+    cpu_wait_for_interrupt();
 }

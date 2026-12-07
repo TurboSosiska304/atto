@@ -5,6 +5,7 @@
 #include <atto/boot.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/spinlock.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -21,6 +22,7 @@ static uint64_t hhdm_offset;
 static uint64_t region_start;
 static uint64_t region_end;
 static bool is_initialized;
+static struct spinlock phys_lock = SPINLOCK_INIT("phys");
 
 static uint64_t align_up(uint64_t value, uint64_t alignment) {
   return (value + alignment - 1) & ~(alignment - 1);
@@ -191,24 +193,29 @@ uint64_t phys_alloc_order(unsigned int order) {
   struct free_block *block;
   uint64_t page;
   unsigned int current;
+  uint64_t flags;
 
   if (!is_initialized || order >= ATTO_MAX_ORDER)
     return 0;
 
+  flags = spin_lock_irqsave(&phys_lock);
   for (current = order; current < ATTO_MAX_ORDER; current++) {
     block = pop_block(current);
     if (block != NULL)
       break;
   }
 
-  if (block == NULL)
+  if (block == NULL) {
+    spin_unlock_irqrestore(&phys_lock, flags);
     return 0;
+  }
 
   while (current > order) {
     current--;
     push_block((struct free_block *)((uintptr_t)block + order_size(current)),
                current);
   }
+  spin_unlock_irqrestore(&phys_lock, flags);
 
   page = virt_to_phys(block);
   return page;
@@ -217,6 +224,7 @@ uint64_t phys_alloc_order(unsigned int order) {
 void phys_free_order(uint64_t page, unsigned int order) {
   struct free_block *block;
   uint64_t block_size;
+  uint64_t flags;
 
   if (!is_initialized || order >= ATTO_MAX_ORDER)
     return;
@@ -227,6 +235,7 @@ void phys_free_order(uint64_t page, unsigned int order) {
   if ((page & (block_size - 1)) != 0)
     return;
 
+  flags = spin_lock_irqsave(&phys_lock);
   while (order + 1 < ATTO_MAX_ORDER) {
     uint64_t buddy = page ^ block_size;
     uint64_t buddy_size = order_size(order);
@@ -246,6 +255,7 @@ void phys_free_order(uint64_t page, unsigned int order) {
 
   block = phys_to_virt(page);
   push_block(block, order);
+  spin_unlock_irqrestore(&phys_lock, flags);
 }
 
 uint64_t phys_alloc_page(void) {

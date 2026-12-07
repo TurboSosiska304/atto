@@ -15,6 +15,8 @@ option(ATTO_DEBUG_MEMMAP "Print the boot memory map" OFF)
 option(ATTO_DEBUG_MM "Print memory allocator state" OFF)
 option(ATTO_DEBUG_PAGING "Print page-table entries for user code" OFF)
 option(ATTO_TEST_USB_HID "Run USB HID parser self-test at boot" OFF)
+option(ATTO_TEST_SMP "Run SMP stress self-test during boot" OFF)
+option(ATTO_TEST_SMP_LONG "Run the one-hour SMP stress at boot" OFF)
 
 option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
 
@@ -37,6 +39,7 @@ endif()
 add_executable(atto.elf
   arch/x86_64/boot/entry.S
   arch/x86_64/boot/limine.c
+  arch/x86_64/kernel/acpi.c
   arch/x86_64/kernel/context_switch.S
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
@@ -53,9 +56,12 @@ add_executable(atto.elf
   arch/x86_64/kernel/paging.c
   arch/x86_64/kernel/pci.c
   arch/x86_64/kernel/serial.c
+  arch/x86_64/kernel/smp.c
+  arch/x86_64/kernel/smp_stubs.S
   arch/x86_64/kernel/syscall.c
   arch/x86_64/kernel/syscall_entry.S
   arch/x86_64/kernel/time.c
+  arch/x86_64/kernel/trampoline.S
   arch/x86_64/kernel/user.c
   block/block.c
   block/partition.c
@@ -149,6 +155,18 @@ endif()
 
 if(ATTO_TEST_USB_HID)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_USB_HID=1)
+endif()
+
+if(ATTO_TEST_SMP_LONG)
+  set(ATTO_TEST_SMP ON)
+endif()
+
+if(ATTO_TEST_SMP)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_SMP=1)
+endif()
+
+if(ATTO_TEST_SMP_LONG)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_SMP_LONG=1)
 endif()
 
 if(ATTO_TEST_AUDIO)
@@ -805,4 +823,11 @@ add_custom_target(l2-check6-e1000
   COMMAND "${CMAKE_SOURCE_DIR}/tools/l2-check6.sh" "${ATTO_ISO}" e1000
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
+)
+
+add_custom_target(smp-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/smp-check.sh" "${ATTO_ISO}" 1
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/smp-check.sh" "${ATTO_ISO}" 4
+  DEPENDS iso
+  VERBATIM
 )

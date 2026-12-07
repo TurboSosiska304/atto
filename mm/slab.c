@@ -4,6 +4,7 @@
 
 #include <atto/phys.h>
 #include <atto/slab.h>
+#include <atto/spinlock.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,6 +32,7 @@ static struct kmem_cache caches[SLAB_CACHE_COUNT];
 static struct slab slabs[SLAB_MAX_SLABS];
 static size_t slab_count;
 static bool is_initialized;
+static struct spinlock slab_lock = SPINLOCK_INIT("slab");
 
 static const size_t cache_sizes[SLAB_CACHE_COUNT] = {
     8, 16, 32, 64, 128, 256, 512, 1024, 2048,
@@ -111,13 +113,19 @@ void slab_init(void) {
 
 void *kmalloc(size_t size) {
   size_t index;
+  void *object;
+  uint64_t flags;
 
   if (!is_initialized || size == 0)
     return NULL;
 
   for (index = 0; index < SLAB_CACHE_COUNT; index++) {
-    if (caches[index].object_size >= size)
-      return slab_alloc(&caches[index]);
+    if (caches[index].object_size >= size) {
+      flags = spin_lock_irqsave(&slab_lock);
+      object = slab_alloc(&caches[index]);
+      spin_unlock_irqrestore(&slab_lock, flags);
+      return object;
+    }
   }
 
   return NULL;
@@ -126,12 +134,14 @@ void *kmalloc(size_t size) {
 void kfree(void *pointer) {
   uint64_t page;
   size_t index;
+  uint64_t flags;
 
   if (!is_initialized || pointer == NULL)
     return;
 
   page = virt_to_phys(pointer) & ~(ATTO_PAGE_SIZE - 1);
 
+  flags = spin_lock_irqsave(&slab_lock);
   for (index = 0; index < slab_count; index++) {
     struct slab *slab = &slabs[index];
     uintptr_t offset;
@@ -140,12 +150,16 @@ void kfree(void *pointer) {
       continue;
 
     offset = (uintptr_t)pointer - (uintptr_t)phys_to_virt(page);
-    if (offset >= ATTO_PAGE_SIZE || offset % slab->cache->object_size != 0)
+    if (offset >= ATTO_PAGE_SIZE || offset % slab->cache->object_size != 0) {
+      spin_unlock_irqrestore(&slab_lock, flags);
       return;
+    }
 
     *(void **)pointer = slab->free_list;
     slab->free_list = pointer;
     slab->free_count++;
+    spin_unlock_irqrestore(&slab_lock, flags);
     return;
   }
+  spin_unlock_irqrestore(&slab_lock, flags);
 }

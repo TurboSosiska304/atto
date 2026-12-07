@@ -26,6 +26,8 @@
 #include <atto/ps2_mouse.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
+#include <atto/smp.h>
+#include <atto/spinlock.h>
 #include <atto/string.h>
 #include <atto/syscall.h>
 #include <atto/user.h>
@@ -43,6 +45,79 @@ static void worker(void *arg) {
   workers_done++;
   task_exit(0);
 }
+
+#ifdef CONFIG_ATTO_TEST_SMP
+static volatile uint64_t smp_counter;
+static struct spinlock smp_test_lock = SPINLOCK_INIT("smp_test");
+static volatile uint32_t smp_test_done;
+
+static void smp_test_call(void *arg) {
+  uint64_t *value = arg;
+
+  __atomic_fetch_add(value, 1, __ATOMIC_RELAXED);
+}
+
+static void smp_test_worker(void *arg) {
+  uint32_t loops = (uint32_t)(uintptr_t)arg;
+  uint32_t i;
+
+  for (i = 0; i < loops; i++) {
+    uint64_t flags = spin_lock_irqsave(&smp_test_lock);
+    smp_counter++;
+    spin_unlock_irqrestore(&smp_test_lock, flags);
+    if ((i & 0x3ffU) == 0)
+      schedule();
+  }
+
+  __atomic_fetch_add(&smp_test_done, 1, __ATOMIC_ACQ_REL);
+  task_exit(0);
+}
+
+static void smp_self_test(void) {
+  uint64_t start = lapic_timer_ticks();
+  uint64_t last = start;
+  uint64_t call_counter = 0;
+  uint32_t cpus = cpu_online_count();
+  uint32_t i;
+  uint32_t seconds = 5;
+
+#ifdef CONFIG_ATTO_TEST_SMP_LONG
+  seconds = 3600;
+#endif
+
+  printk("atto: smp test start cpus=%u seconds=%u\n", (unsigned int)cpus,
+         (unsigned int)seconds);
+
+  smp_counter = 0;
+  smp_test_done = 0;
+  for (i = 0; i < 4; i++) {
+    if (task_create("smpw", smp_test_worker, (void *)(uintptr_t)200000U, 2) ==
+        NULL)
+      panic("smp test task create failed");
+  }
+
+  while (lapic_timer_ticks() - start < (uint64_t)seconds * 100ULL) {
+    uint64_t now = lapic_timer_ticks();
+
+    smp_call_function(smp_test_call, &call_counter);
+    smp_tlb_shootdown(task_current_cr3());
+    if (now != last) {
+      last = now;
+      schedule();
+    }
+    cpu_enable_interrupts();
+    cpu_wait_for_interrupt();
+    cpu_disable_interrupts();
+  }
+
+  while (__atomic_load_n(&smp_test_done, __ATOMIC_ACQUIRE) < 4)
+    schedule();
+
+  printk("atto: smp counter=%u calls=%u\n", (unsigned int)smp_counter,
+         (unsigned int)call_counter);
+  printk("atto: smp stress ok\n");
+}
+#endif
 
 void kernel_main(const struct boot_info *info) {
   console_init(info);
@@ -269,7 +344,27 @@ void kernel_main(const struct boot_info *info) {
     }
   }
 
+  printk("atto: sched init\n");
   sched_init();
+  printk("atto: smp init\n");
+  if (lapic_available)
+    smp_init(info);
+  else
+    printk("atto: smp skipped (no lapic)\n");
+  printk("atto: smp init done\n");
+
+#ifdef CONFIG_ATTO_TEST_SMP
+  if (lapic_available) {
+    lapic_timer_start(1000000);
+    cpu_enable_interrupts();
+    smp_self_test();
+    cpu_disable_interrupts();
+    lapic_timer_stop();
+    printk("atto: halting\n");
+    cpu_halt_forever();
+  }
+#endif
+
   if (task_create("worker-a", worker, "a", 2) == NULL)
     panic("failed to create worker a");
   if (task_create("worker-b", worker, "b", 2) == NULL)
