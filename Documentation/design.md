@@ -21,9 +21,11 @@ address spaces are implemented too. PCI enumeration, uncached MMIO mappings,
 contiguous DMA buffers, a block layer, AHCI and NVMe block drivers, and an
 xHCI USB mass storage driver are implemented. MBR and GPT partition parsing,
 MSI/MSI-X interrupt-driven AHCI/NVMe I/O, USB HID and PS/2 keyboards, and a
-read-write ext2 filesystem mounted at `/mnt` are implemented as well. The xHCI
-event ring and the input devices are polled. Next is the framebuffer text
-console, then networking and more POSIX syscalls.
+read-write ext2 filesystem mounted at `/mnt` are implemented as well. A
+framebuffer text console mirrors boot messages and the shell to the screen
+while serial remains available for debugging. The xHCI event ring and the
+input devices are polled. Next are xHCI MSI/MSI-X, ext2 improvements,
+networking, and more POSIX syscalls.
 
 ## Platform
 
@@ -151,6 +153,20 @@ primary debug output after the framebuffer exists.
 - Both inject characters into a small console input ring. Serial input is
   read after the ring is empty, so all three sources coexist.
 - No keyboard layouts other than US, no mouse, and no PS/2 IRQ routing yet.
+
+## Console and framebuffer
+
+- Limine supplies the framebuffer address, geometry, pitch, bpp, and RGB
+  masks. Only RGB modes at 16/24/32 bpp are accepted; otherwise the kernel
+  stays on serial.
+- The text console uses 8x16 cells and a public-domain 8x8 font scaled
+  vertically. It supports wrapping, scrolling, backspace, tab, and a block
+  cursor.
+- Every console byte is written to COM1 and then to the framebuffer, so boot
+  logs and the user-space shell appear on both.
+- `tools/fb-check.sh` types through the PS/2 keyboard, captures a QEMU
+  screendump, and verifies that text pixels were rendered.
+- No ANSI escape handling, graphics API, font scaling, or damage tracking.
 
 ## Storage
 

@@ -86,6 +86,13 @@ Rules:
   licenses except where the license says so. Apache-2.0 includes a patent
   grant; BSD and MIT do not. This is a separate risk from licensing.
 
+## Public-domain assets
+
+- `drivers/video/font8x8.c` contains an 8x8 font based on
+  `font8x8_basic` by Daniel Hepper (public domain), itself based on Marcel
+  Sondaar and IBM public-domain VGA fonts. No license text is required; the
+  provenance is kept in the file header and here.
+
 ## Review checklist
 
 Before merging third-party code:
