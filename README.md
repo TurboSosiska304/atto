@@ -141,7 +141,9 @@ An IPv4 network stack provides Ethernet, ARP, ICMP, UDP, and a first TCP
 implementation over virtio-net and e1000 devices, with a POSIX
 `AF_INET`/`SOCK_DGRAM`/`SOCK_STREAM` socket subset, loopback, `ping`, a UDP
 echo program, and a TCP echo test. A DHCP client and a DNS A-record resolver
-are available as `dhcp` and `nslookup`.
+are available as `dhcp` and `nslookup`. IPv6 provides link-local and static
+global addressing, Neighbor Discovery, ICMPv6 echo, UDPv6, and `ping6`/
+`udpecho6`.
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
@@ -185,7 +187,8 @@ the serial port.
 - [x] virtio-net and e1000 drivers with QEMU user-mode and tap/bridge checks
 - [x] TCP over IPv4 with listen/accept, loopback and host echo checks
 - [x] DHCPv4 client and DNS A-record resolver with user tools
-- [ ] IPv6
+- [x] IPv6: link-local/global addressing, ND, ICMPv6, UDPv6, loopback
+- [ ] TCP over IPv6
 - [ ] Ports to multiple architectures
 
 ## Building
@@ -251,6 +254,8 @@ Exercise the storage stack with a QEMU-attached raw image:
 ./tools/tcp-check.sh build/x86_64-debug/atto.iso        # TCP echo
 ./tools/dhcp-check.sh build/x86_64-debug/atto.iso       # DHCP lease
 ./tools/dns-check.sh build/x86_64-debug/atto.iso        # DNS resolver
+./tools/net6-virtio-check.sh build/x86_64-debug/atto.iso # IPv6 virtio
+./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso  # IPv6 e1000
 ```
 
 The network checks cover loopback UDP and ICMP, NIC detection, the gateway
@@ -259,6 +264,8 @@ ARP/ICMP path, and host UDP echo. An optional tap/bridge L2 check needs root:
 ```sh
 ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
   ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
+ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
+  ./tools/l2-check6.sh build/x86_64-debug/atto.iso virtio
 ```
 
 See [Documentation/storage.md](Documentation/storage.md),
@@ -266,8 +273,9 @@ See [Documentation/storage.md](Documentation/storage.md),
 [Documentation/input.md](Documentation/input.md),
 [Documentation/audio.md](Documentation/audio.md),
 [Documentation/network.md](Documentation/network.md),
-[Documentation/tcp.md](Documentation/tcp.md), and
-[Documentation/dhcp-dns.md](Documentation/dhcp-dns.md) for details.
+[Documentation/tcp.md](Documentation/tcp.md),
+[Documentation/dhcp-dns.md](Documentation/dhcp-dns.md), and
+[Documentation/ipv6.md](Documentation/ipv6.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.

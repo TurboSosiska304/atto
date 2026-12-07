@@ -17,7 +17,11 @@ Implemented and merged:
   header, polling) and **e1000** (`eth1`, 82540EM, RX/TX descriptor rings,
   polling);
 - QEMU user-mode checks for both drivers: ARP, gateway ICMP, and UDP echo;
-- tap/bridge L2 checks for both drivers.
+- tap/bridge L2 checks for both drivers;
+- TCP over IPv4 with `SOCK_STREAM`, `listen`/`accept`, `tcpecho`;
+- DHCPv4 client and DNS A resolver with `dhcp`, `nslookup`, `dnstest`;
+- IPv6, Neighbor Discovery, ICMPv6, UDPv6, `ping6`, `udpecho6`, with
+  user-mode and L2 checks for both drivers.
 
 Commands:
 
@@ -25,12 +29,19 @@ Commands:
 ./tools/net-check.sh build/x86_64-debug/atto.iso
 ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
 ./tools/net-e1000-check.sh build/x86_64-debug/atto.iso
+./tools/tcp-check.sh build/x86_64-debug/atto.iso
+./tools/dhcp-check.sh build/x86_64-debug/atto.iso
+./tools/dns-check.sh build/x86_64-debug/atto.iso
+./tools/net6-virtio-check.sh build/x86_64-debug/atto.iso
+./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
 ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
   ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
+ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
+  ./tools/l2-check6.sh build/x86_64-debug/atto.iso virtio
 ```
 
-TCP over IPv4, DHCP, and DNS are implemented. IPv6 is the next network
-stage; see `Documentation/ipv6.md`.
+TCPv6 remains the next network step. See `Documentation/ipv6.md`,
+`Documentation/tcp.md`, and `Documentation/dhcp-dns.md`.
 
 ## Agreed scope
 
