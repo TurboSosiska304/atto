@@ -5,18 +5,31 @@ added incrementally; this is the design and test plan.
 
 ## Current status
 
-Implemented:
+Implemented and merged:
 
 - `net_device` registry, Ethernet receive dispatch, loopback;
 - ARP, IPv4 with checksums and local delivery, ICMP echo, UDP;
 - POSIX subset syscalls 23-29 (`socket`, `bind`, `connect`, `sendto`,
   `recvfrom`, `send`, `recv`), `FILE_SOCKET`, libc wrappers;
 - static configuration 10.0.2.15/24 with gateway 10.0.2.2;
-- `ping` and `udpecho`, passing over loopback;
-- `tools/net-check.sh` for the loopback path.
+- `ping` and `udpecho`, loopback and remote modes;
+- **virtio-net** (`eth0`, modern PCI, split virtqueues, 12-byte modern RX
+  header, polling) and **e1000** (`eth1`, 82540EM, RX/TX descriptor rings,
+  polling);
+- QEMU user-mode checks for both drivers: ARP, gateway ICMP, and UDP echo;
+- tap/bridge L2 checks for both drivers.
 
-In progress: virtio-net and e1000 drivers. After they are merged, the QEMU
-user-mode checks exercise ARP, gateway ICMP, and driver RX/TX.
+Commands:
+
+```sh
+./tools/net-check.sh build/x86_64-debug/atto.iso
+./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
+./tools/net-e1000-check.sh build/x86_64-debug/atto.iso
+ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
+  ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
+```
+
+TCP, DHCP, DNS, and IPv6 remain the next network stage.
 
 ## Agreed scope
 
@@ -29,11 +42,10 @@ user-mode checks exercise ARP, gateway ICMP, and driver RX/TX.
   the device. No DHCP or DNS in the first stage.
 - IPv4 only. IPv6 is deferred.
 - Userland: `ping` and a UDP echo program.
-- First tests use QEMU user-mode networking. A real L2 setup (tap/bridge)
-  comes later, once TCP/DHCP and more of the stack work.
+- First tests use QEMU user-mode networking; a dedicated tap/bridge harness
+  covers the real L2 path.
 
-TCP, DHCP, DNS, IPv6, raw packet sockets, and a full L2 test setup are later
-milestones.
+TCP, DHCP, DNS, IPv6, and raw packet sockets are later milestones.
 
 ## Layers
 
@@ -64,15 +76,15 @@ receive operations, and a private pointer. Drivers allocate receive and
 transmit buffers with `dma_alloc()`, publish the device to the network core,
 and deliver received frames to it.
 
-- **virtio-net**: PCI modern virtio (or the transitional device), one RX and
-  one TX virtqueue, feature negotiation for MAC and basic offloads, used
-  rings and notification suppression. Interrupt completion is preferred;
-  polling is the fallback.
+- **virtio-net**: PCI modern virtio, one RX and one TX split virtqueue,
+  feature negotiation for `VIRTIO_F_VERSION_1` and the MAC. Queues are enabled
+  and RX buffers posted before `DRIVER_OK`. The modern 12-byte RX header is
+  consumed before the Ethernet frame.
 - **e1000**: PCI class 0x02, BAR0 MMIO, receive and transmit descriptor rings,
-  EEPROM/RAL/RAH MAC, interrupt mask and cause registers. Interrupt-driven
-  completion with a polling fallback.
+  RAL/RAH MAC with an EEPROM fallback.
 
-Both drivers reuse the existing PCI, MMIO, DMA, and MSI/MSI-X infrastructure.
+Both drivers currently poll from the network core, reuse the existing PCI,
+MMIO, and DMA infrastructure, and are original implementations.
 
 ## Network core
 
@@ -125,10 +137,10 @@ tools/net-check.sh          QEMU network checks
 2. ICMP echo and a loopback ping path.
 3. UDP with a small socket table and loopback echo.
 4. POSIX socket syscalls, `struct file` integration, libc wrappers.
-5. virtio-net with MSI/MSI-X and QEMU user-mode tests.
-6. e1000 with MSI/MSI-X and the same tests.
+5. virtio-net with polling and QEMU user-mode tests.
+6. e1000 with polling and the same tests.
 7. `ping` and `udpecho` programs, `tools/net-check.sh`.
-8. Only then: TCP, DHCP, DNS, IPv6, tap/bridge.
+8. Tap/bridge L2 checks, then TCP, DHCP, DNS, and IPv6.
 
 ## Sockets
 
@@ -205,11 +217,19 @@ on external internet access.
 
 ## Test matrix
 
-`tools/net-check.sh` should accept a driver name and boot one NIC at a time:
+The checks boot one NIC at a time:
 
 ```text
 virtio: -netdev user,id=net0 -device virtio-net-pci,netdev=net0
 e1000:  -netdev user,id=net0 -device e1000,netdev=net0
+```
+
+Commands:
+
+```sh
+./tools/net-check.sh build/x86_64-debug/atto.iso        # loopback
+./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
+./tools/net-e1000-check.sh build/x86_64-debug/atto.iso
 ```
 
 Checks:
@@ -218,13 +238,10 @@ Checks:
 - ARP resolves the QEMU gateway `10.0.2.2`;
 - `ping 10.0.2.2` reports replies;
 - `udpecho` exchanges datagrams over loopback (`127.0.0.1`);
-- a UDP echo over the emulated NIC is attempted; if QEMU user-mode cannot
-  forward it, the loopback result is still required and the NIC UDP path is
-  covered by a host-side test later with tap/bridge.
+- UDP echo over the emulated NIC is covered by the L2 check below.
 
-The script must check serial markers and user-program output, and must not
-require external internet access. A second run uses the other NIC so both
-drivers are exercised.
+QEMU user-mode does answer ICMP to `10.0.2.2` here. The first ping attempt may
+need one extra retry while ARP resolves.
 
 ## L2 test harness
 
@@ -252,9 +269,11 @@ tap names are atto-specific; cleanup is always attempted through a trap.
 
 - Sockets belong to the creating process; no ambient authority.
 - No raw sockets and no packet sniffing.
+- Network drivers are polling-only; no MSI/MSI-X for network devices yet.
 - No fragmentation, no IP options, no IPv6, no TCP in the first stage.
+- UDP checksum is sent as 0 and not validated on receive.
 - ARP and UDP tables are small and fixed-size.
-- QEMU user-mode is not a full L2 network; it is a bootstrap test path.
+- QEMU user-mode is not a full L2 network; the tap/bridge harness is for L2.
 
 ## Licensing
 
