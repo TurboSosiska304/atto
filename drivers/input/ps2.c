@@ -5,6 +5,7 @@
 #include <atto/console.h>
 #include <atto/io.h>
 #include <atto/ps2.h>
+#include <atto/ps2_mouse.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -244,8 +245,10 @@ void ps2_poll(void) {
 
     data = inb(PS2_DATA_PORT);
 
-    if ((status & PS2_STATUS_AUX) != 0U)
+    if ((status & PS2_STATUS_AUX) != 0U) {
+      ps2_mouse_handle_byte(data);
       continue;
+    }
 
     if (data == 0xFAU || data == 0xFEU)
       continue;
