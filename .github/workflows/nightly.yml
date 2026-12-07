@@ -12,7 +12,7 @@ jobs:
   nightly:
     name: Nightly build, matrix, and dev release
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@v4
