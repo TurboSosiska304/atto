@@ -6,8 +6,10 @@
 #include <atto/errno.h>
 #include <atto/lapic.h>
 #include <atto/net.h>
+#include <atto/sched.h>
 #include <atto/socket.h>
 #include <atto/string.h>
+#include <atto/wait.h>
 
 #include "net_internal.h"
 
@@ -51,11 +53,17 @@ static uint16_t tcp_checksum(uint32_t source, uint32_t destination,
   return (uint16_t)~sum;
 }
 
-static void tcp_poll_wait(void) {
-  cpu_enable_interrupts();
+static void tcp_poll_wait(struct net_socket *socket) {
+  uint64_t deadline = sched_ticks() + 1;
+
   net_poll();
-  cpu_wait_for_interrupt();
-  cpu_disable_interrupts();
+  if (socket != NULL)
+    (void)wait_queue_wait(&socket->wait, true, deadline);
+  else {
+    cpu_enable_interrupts();
+    cpu_wait_for_interrupt();
+    cpu_disable_interrupts();
+  }
 }
 
 static int tcp_send_segment(struct net_socket *socket, uint8_t flags,
@@ -104,7 +112,7 @@ static int tcp_send_segment(struct net_socket *socket, uint8_t flags,
       return result;
     if (tcp_ticking)
       return -EAGAIN;
-    tcp_poll_wait();
+    tcp_poll_wait(NULL);
   }
 
   return -EAGAIN;
@@ -149,6 +157,7 @@ static void tcp_clear_retransmit(struct net_socket *socket) {
   socket->tcp.tx_flags = 0;
   socket->tcp.tx_with_mss = false;
   socket->tcp.tx_retries = 0;
+  wait_queue_wake_all(&socket->wait);
 }
 
 static int tcp_send_control(struct net_socket *socket, uint8_t flags,
@@ -171,13 +180,17 @@ static int tcp_send_control(struct net_socket *socket, uint8_t flags,
 static void tcp_queue_rx(struct net_socket *socket, const uint8_t *data,
                          size_t length) {
   size_t index;
+  size_t queued = 0;
 
   for (index = 0; index < length && socket->tcp.rx_count < NET_TCP_RX_SIZE;
        index++) {
     socket->tcp.rx[socket->tcp.rx_tail] = data[index];
     socket->tcp.rx_tail = (socket->tcp.rx_tail + 1U) % NET_TCP_RX_SIZE;
     socket->tcp.rx_count++;
+    queued++;
   }
+  if (queued != 0)
+    wait_queue_wake_all(&socket->wait);
 }
 
 static struct net_socket *
@@ -217,6 +230,7 @@ static void tcp_accept_queue(struct net_socket *listener,
   }
 
   listener->tcp.pending[listener->tcp.pending_count++] = socket;
+  wait_queue_wake_all(&listener->wait);
 }
 
 static bool tcp_pending_remove(struct net_socket *listener,
@@ -238,6 +252,7 @@ static void tcp_abort(struct net_socket *socket) {
   socket->tcp.state = TCP_CLOSED;
   socket->tcp.reset = true;
   socket->tcp.tx_pending = false;
+  wait_queue_wake_all(&socket->wait);
 }
 
 static void tcp_handle_syn(struct net_socket *listener, uint32_t source,
@@ -307,6 +322,7 @@ static void tcp_process_segment(struct net_socket *socket, uint32_t source,
       socket->tcp.state = TCP_ESTABLISHED;
       (void)tcp_send_segment(socket, TCP_FLAG_ACK, NULL, 0, socket->tcp.snd_nxt,
                              socket->tcp.rcv_nxt, false);
+      wait_queue_wake_all(&socket->wait);
     } else if ((flags & TCP_FLAG_SYN) != 0) {
       /* Simultaneous open not supported; ignore. */
       return;
@@ -526,7 +542,9 @@ int net_tcp_connect(struct net_socket *socket, uint32_t address,
       socket->tcp.state = TCP_CLOSED;
       return -ETIMEDOUT;
     }
-    tcp_poll_wait();
+    if (socket->nonblock)
+      return -EINPROGRESS;
+    tcp_poll_wait(socket);
   }
 
   if (socket->tcp.state != TCP_ESTABLISHED) {
@@ -585,8 +603,9 @@ struct net_socket *net_tcp_accept(struct net_socket *socket, uint32_t *address,
 
     if (socket->tcp.state != TCP_LISTEN)
       return NULL;
-
-    tcp_poll_wait();
+    if (socket->nonblock)
+      return NULL;
+    tcp_poll_wait(socket);
   }
 }
 
@@ -607,8 +626,11 @@ int net_tcp_send(struct net_socket *socket, const void *data, size_t length) {
     if (chunk > NET_TCP_MSS)
       chunk = NET_TCP_MSS;
 
-    while (socket->tcp.tx_pending)
-      tcp_poll_wait();
+    while (socket->tcp.tx_pending) {
+      if (socket->nonblock)
+        return sent > 0 ? (int)sent : -EAGAIN;
+      tcp_poll_wait(socket);
+    }
 
     if (socket->tcp.state != TCP_ESTABLISHED &&
         socket->tcp.state != TCP_CLOSE_WAIT)
@@ -627,7 +649,9 @@ int net_tcp_send(struct net_socket *socket, const void *data, size_t length) {
     while (socket->tcp.tx_pending) {
       if (socket->tcp.reset)
         return sent > 0 ? (int)sent : -ECONNRESET;
-      tcp_poll_wait();
+      if (socket->nonblock)
+        return sent > 0 ? (int)sent : -EAGAIN;
+      tcp_poll_wait(socket);
     }
 
     if (socket->tcp.reset)
@@ -705,7 +729,7 @@ int net_tcp_close(struct net_socket *socket) {
       break;
     if (++wait_loops > 50)
       break;
-    tcp_poll_wait();
+    tcp_poll_wait(socket);
   }
 
   socket->tcp.state = TCP_CLOSED;

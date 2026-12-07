@@ -4,6 +4,7 @@
 
 #include <atto/errno.h>
 #include <atto/net.h>
+#include <atto/sched.h>
 #include <atto/socket.h>
 #include <atto/string.h>
 
@@ -104,6 +105,12 @@ struct net_socket *net_socket_alloc(int family, int type, int protocol) {
     socket->tcp.recv_window = NET_TCP_WINDOW;
   }
 
+  wait_queue_init(&socket->wait, "sock");
+  socket->nonblock = false;
+  socket->reuseaddr = false;
+  socket->so_error = 0;
+  socket->rcv_timeout_ticks = 0;
+  socket->snd_timeout_ticks = 0;
   socket->next = socket_list;
   socket_list = socket;
   return socket;
@@ -385,8 +392,12 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
 int net_socket_close(struct net_socket *socket) {
   if (socket == NULL || !socket->used)
     return -EINVAL;
-  if (socket->kind == NET_SOCKET_TCP)
-    return net_tcp_close(socket);
+  if (socket->kind == NET_SOCKET_TCP) {
+    int r = net_tcp_close(socket);
+    wait_queue_wake_all(&socket->wait);
+    return r;
+  }
+  wait_queue_wake_all(&socket->wait);
   return 0;
 }
 
@@ -461,6 +472,7 @@ void net_udp_receive(uint32_t source, uint32_t destination,
 
     socket->tail = (socket->tail + 1U) % NET_SOCKET_QUEUE;
     socket->count++;
+    wait_queue_wake_all(&socket->wait);
     return;
   }
 }
@@ -497,6 +509,7 @@ void net_icmp_receive(uint32_t source, const uint8_t *packet, size_t length) {
 
     socket->tail = (socket->tail + 1U) % NET_SOCKET_QUEUE;
     socket->count++;
+    wait_queue_wake_all(&socket->wait);
     return;
   }
 }
@@ -535,6 +548,7 @@ void net_udp6_receive(const struct net_ipv6 *source,
 
     socket->tail = (socket->tail + 1U) % NET_SOCKET_QUEUE;
     socket->count++;
+    wait_queue_wake_all(&socket->wait);
     return;
   }
 }
@@ -573,5 +587,255 @@ void net_icmpv6_receive(const struct net_ipv6 *source, const uint8_t *packet,
     socket->tail = (socket->tail + 1U) % NET_SOCKET_QUEUE;
     socket->count++;
     return;
+  }
+}
+
+int net_socket_set_nonblock(struct net_socket *socket, bool nonblock) {
+  if (socket == NULL)
+    return -EINVAL;
+  socket->nonblock = nonblock;
+  return 0;
+}
+
+bool net_socket_get_nonblock(const struct net_socket *socket) {
+  return socket != NULL && socket->nonblock;
+}
+
+int net_socket_setsockopt(struct net_socket *socket, int level, int option,
+                          const void *value, size_t length) {
+  uint32_t v32 = 0;
+
+  if (socket == NULL || value == NULL)
+    return -EINVAL;
+  if (level != SOL_SOCKET)
+    return -ENOPROTOOPT;
+
+  if (option == SO_RCVTIMEO || option == SO_SNDTIMEO) {
+    uint64_t ticks = 0;
+    uint64_t sec = 0;
+    uint64_t usec = 0;
+
+    if (length == 16) {
+      const uint64_t *tv = (const uint64_t *)value;
+
+      sec = tv[0];
+      usec = tv[1];
+    } else if (length == 8) {
+      const uint32_t *tv = (const uint32_t *)value;
+
+      sec = tv[0];
+      usec = tv[1];
+    } else {
+      return -EINVAL;
+    }
+    /* Nominal 100 ticks per second. */
+    ticks = sec * 100U + (usec + 9999U) / 10000U;
+    if (option == SO_RCVTIMEO)
+      socket->rcv_timeout_ticks = ticks;
+    else
+      socket->snd_timeout_ticks = ticks;
+    return 0;
+  }
+
+  if (length < sizeof(uint32_t))
+    return -EINVAL;
+  memcpy(&v32, value, sizeof(v32));
+
+  switch (option) {
+  case SO_REUSEADDR:
+    socket->reuseaddr = v32 != 0;
+    return 0;
+  case SO_ERROR:
+    socket->so_error = (int)v32;
+    return 0;
+  default:
+    return -ENOPROTOOPT;
+  }
+}
+
+int net_socket_getsockopt(struct net_socket *socket, int level, int option,
+                          void *value, size_t *length) {
+  uint32_t v32 = 0;
+
+  if (socket == NULL || value == NULL || length == NULL)
+    return -EINVAL;
+  if (level != SOL_SOCKET)
+    return -ENOPROTOOPT;
+
+  if (option == SO_RCVTIMEO || option == SO_SNDTIMEO) {
+    uint64_t ticks = option == SO_RCVTIMEO ? socket->rcv_timeout_ticks
+                                           : socket->snd_timeout_ticks;
+    uint64_t tv[2];
+
+    tv[0] = ticks / 100U;
+    tv[1] = (ticks % 100U) * 10000U;
+    if (*length > sizeof(tv))
+      *length = sizeof(tv);
+    memcpy(value, tv, *length);
+    return 0;
+  }
+
+  if (*length < sizeof(uint32_t))
+    return -EINVAL;
+
+  switch (option) {
+  case SO_REUSEADDR:
+    v32 = socket->reuseaddr ? 1U : 0U;
+    break;
+  case SO_ERROR:
+    v32 = (uint32_t)socket->so_error;
+    socket->so_error = 0;
+    break;
+  default:
+    return -ENOPROTOOPT;
+  }
+
+  memcpy(value, &v32, sizeof(v32));
+  *length = sizeof(v32);
+  return 0;
+}
+
+int net_socket_getsockname(struct net_socket *socket, int *family,
+                           void *address, uint16_t *port) {
+  if (socket == NULL)
+    return -EINVAL;
+  if (family != NULL)
+    *family = socket->family;
+  if (address != NULL) {
+    if (socket->family == AF_INET6)
+      memcpy(address, &socket->local_address6, 16);
+    else
+      memcpy(address, &socket->local_address, sizeof(socket->local_address));
+  }
+  if (port != NULL)
+    *port = socket->local_port;
+  return 0;
+}
+
+int net_socket_getpeername(struct net_socket *socket, int *family,
+                           void *address, uint16_t *port) {
+  if (socket == NULL)
+    return -EINVAL;
+  if (socket->kind == NET_SOCKET_TCP && socket->tcp.state != TCP_ESTABLISHED &&
+      socket->tcp.state != TCP_CLOSE_WAIT)
+    return -ENOTCONN;
+  if (family != NULL)
+    *family = socket->family;
+  if (address != NULL) {
+    if (socket->family == AF_INET6)
+      memcpy(address, &socket->remote_address6, 16);
+    else
+      memcpy(address, &socket->remote_address, sizeof(socket->remote_address));
+  }
+  if (port != NULL)
+    *port = socket->remote_port;
+  return 0;
+}
+
+int net_socket_poll(struct net_socket *socket, uint32_t events,
+                    uint32_t *revents) {
+  uint32_t out = 0;
+
+  if (socket == NULL || revents == NULL)
+    return -EINVAL;
+
+  net_poll();
+
+  if ((events & 0x001U) != 0) {
+    if (socket->kind == NET_SOCKET_TCP) {
+      if (socket->tcp.state == TCP_LISTEN) {
+        if (socket->tcp.pending_count > 0)
+          out |= 0x001U;
+      } else if (socket->tcp.rx_count > 0 || socket->tcp.fin_received ||
+                 socket->tcp.reset || socket->tcp.state == TCP_CLOSE_WAIT ||
+                 socket->tcp.state == TCP_CLOSED) {
+        out |= 0x001U;
+      }
+    } else if (socket->count > 0) {
+      out |= 0x001U;
+    }
+  }
+
+  if ((events & 0x004U) != 0) {
+    if (socket->kind == NET_SOCKET_TCP) {
+      if (socket->tcp.state == TCP_ESTABLISHED ||
+          socket->tcp.state == TCP_CLOSE_WAIT || socket->tcp.reset ||
+          socket->tcp.state == TCP_CLOSED)
+        out |= 0x004U;
+    } else {
+      out |= 0x004U;
+    }
+  }
+
+  if (socket->kind == NET_SOCKET_TCP && socket->tcp.reset)
+    out |= 0x008U;
+
+  *revents = out;
+  return 0;
+}
+
+int net_socket_wait_readable(struct net_socket *socket, uint64_t deadline) {
+  uint32_t revents = 0;
+  uint64_t start = sched_ticks();
+
+  if (socket == NULL)
+    return -EINVAL;
+
+  if (deadline == 0 && socket->rcv_timeout_ticks != 0)
+    deadline = start + socket->rcv_timeout_ticks;
+
+  for (;;) {
+    (void)net_socket_poll(socket, 0x001U, &revents);
+    if (revents != 0)
+      return 0;
+    if (socket->nonblock)
+      return -EAGAIN;
+    {
+      int r;
+      uint64_t tick_deadline = sched_ticks() + 1;
+
+      if (deadline != 0 && deadline < tick_deadline)
+        tick_deadline = deadline;
+      r = wait_queue_wait(&socket->wait, true, tick_deadline);
+      if (r == -ETIMEDOUT && deadline != 0 && sched_ticks() >= deadline)
+        return -ETIMEDOUT;
+      if (r == -EINTR)
+        return -EINTR;
+      if (r == -ETIMEDOUT && deadline == 0)
+        continue;
+    }
+  }
+}
+
+int net_socket_wait_writable(struct net_socket *socket, uint64_t deadline) {
+  uint32_t revents = 0;
+  uint64_t start = sched_ticks();
+
+  if (socket == NULL)
+    return -EINVAL;
+
+  if (deadline == 0 && socket->snd_timeout_ticks != 0)
+    deadline = start + socket->snd_timeout_ticks;
+
+  for (;;) {
+    (void)net_socket_poll(socket, 0x004U, &revents);
+    if (revents != 0)
+      return 0;
+    if (socket->nonblock)
+      return -EAGAIN;
+    {
+      int r;
+      uint64_t tick_deadline = sched_ticks() + 1;
+
+      if (deadline != 0 && deadline < tick_deadline)
+        tick_deadline = deadline;
+      r = wait_queue_wait(&socket->wait, true, tick_deadline);
+      if (r == -ETIMEDOUT && deadline != 0 && sched_ticks() >= deadline)
+        return -ETIMEDOUT;
+      if (r == -EINTR)
+        return -EINTR;
+      if (r == -ETIMEDOUT && deadline == 0)
+        continue;
+    }
   }
 }

@@ -11,6 +11,7 @@
 
 struct task;
 struct file;
+struct wait_queue;
 
 #define TASK_MAX_FDS 16
 
@@ -29,6 +30,8 @@ bool task_current_is_init(void);
 void sched_enqueue(struct task *task);
 void sched_tick(void);
 void schedule(void);
+uint64_t sched_ticks(void);
+int sched_sleep_until(uint64_t deadline_ticks);
 
 void task_set_current_cr3(uint64_t cr3);
 uint64_t task_current_cr3(void);

@@ -209,6 +209,7 @@ set(ATTO_TCPECHO_ELF "${CMAKE_BINARY_DIR}/tcpecho.elf")
 set(ATTO_DHCP_ELF "${CMAKE_BINARY_DIR}/dhcp.elf")
 set(ATTO_NSLOOKUP_ELF "${CMAKE_BINARY_DIR}/nslookup.elf")
 set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
+set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -534,6 +535,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_POSIXTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_POSIXTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/posixtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/posixtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user posixtest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -622,6 +638,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DNSTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dnstest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_POSIXTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/posixtest"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -647,6 +666,7 @@ add_custom_command(
           "${ATTO_DHCP_ELF}"
           "${ATTO_NSLOOKUP_ELF}"
           "${ATTO_DNSTEST_ELF}"
+          "${ATTO_POSIXTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
