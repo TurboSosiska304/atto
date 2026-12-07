@@ -203,9 +203,15 @@ primary debug output after the framebuffer exists.
 
 ## Networking
 
-Deferred until the VFS and userland exist. The socket interface will be
-designed with the VFS, but no network stack is part of the early milestones.
-Loopback and UDP are the first optional steps; a full TCP/IP stack comes later.
+The first network milestone is virtio-net and e1000, Ethernet/ARP/IPv4/ICMP/
+UDP, loopback, and a POSIX socket subset with static `10.0.2.15/24`
+configuration. Userland gets `ping` and a UDP echo program, tested first with
+QEMU user-mode networking. TCP, DHCP, DNS, IPv6, and a real tap/bridge L2
+setup are later. See [network.md](network.md) for the agreed plan.
+
+Sockets belong to the creating process; raw sockets and packet sniffing are
+not part of the first stage. No network test may require external internet
+access.
 
 ## Security
 

@@ -1,0 +1,152 @@
+# Network plan
+
+This document records the agreed first network milestone. The code will be
+added incrementally; this is the design and test plan.
+
+## Agreed scope
+
+- Drivers: **virtio-net** and **e1000** from the start.
+- Link and network layers: Ethernet, ARP, IPv4, ICMP, UDP.
+- Loopback interface and loopback sockets.
+- POSIX subset: `socket`, `bind`, `connect`, `send`, `recv`, `sendto`,
+  `recvfrom`, `close`; `AF_INET`, `SOCK_DGRAM`, plus a ping socket for ICMP.
+- Static configuration first: `10.0.2.15/24`, gateway `10.0.2.2`, MAC from
+  the device. No DHCP or DNS in the first stage.
+- IPv4 only. IPv6 is deferred.
+- Userland: `ping` and a UDP echo program.
+- First tests use QEMU user-mode networking. A real L2 setup (tap/bridge)
+  comes later, once TCP/DHCP and more of the stack work.
+
+TCP, DHCP, DNS, IPv6, raw packet sockets, and a full L2 test setup are later
+milestones.
+
+## Layers
+
+```text
+user programs (ping, udpecho)
+        |
+        v
+POSIX socket layer (AF_INET, SOCK_DGRAM, ping socket)
+        |
+        v
+UDP / ICMP / ARP / IPv4
+        |
+        v
+Ethernet
+        |
+        +-- loopback
+        +-- virtio-net
+        +-- e1000
+        |
+        v
+PCI + MSI/MSI-X or polling
+```
+
+## Device layer
+
+A `struct net_device` describes a NIC: name, MAC address, MTU, transmit and
+receive operations, and a private pointer. Drivers allocate receive and
+transmit buffers with `dma_alloc()`, publish the device to the network core,
+and deliver received frames to it.
+
+- **virtio-net**: PCI modern virtio (or the transitional device), one RX and
+  one TX virtqueue, feature negotiation for MAC and basic offloads, used
+  rings and notification suppression. Interrupt completion is preferred;
+  polling is the fallback.
+- **e1000**: PCI class 0x02, BAR0 MMIO, receive and transmit descriptor rings,
+  EEPROM/RAL/RAH MAC, interrupt mask and cause registers. Interrupt-driven
+  completion with a polling fallback.
+
+Both drivers reuse the existing PCI, MMIO, DMA, and MSI/MSI-X infrastructure.
+
+## Network core
+
+- `struct net_buf` for a frame with head/tail and length.
+- Ethernet receive dispatch by EtherType: ARP, IPv4, loopback.
+- ARP table with a small number of entries, request/reply, and a short
+  pending-packet queue. IPv4 unicast triggers ARP resolution; the gateway is
+  used when the destination is not on-link.
+- IPv4: header parsing and checksum validation, local address matching,
+  fragmentation is not supported in the first stage, TTL handling, and
+  protocol dispatch (ICMP, UDP).
+- ICMP: echo request/reply, destination unreachable for unsupported
+  protocols.
+- UDP: 16-bit ports, checksum (including the pseudo-header), a small bound
+  socket table, and a receive queue per socket.
+- Loopback: a software device that carries frames between local sockets
+  without a NIC. `127.0.0.1/8` is always available.
+
+Initial configuration:
+
+```text
+address: 10.0.2.15/24
+gateway: 10.0.2.2
+MAC:     from the NIC (or a fixed locally administered address)
+```
+
+## Sockets
+
+The kernel socket table uses a new `struct file` type so `read`/`write` and
+`close` work with existing file descriptors. Syscalls:
+
+| Number | Call |
+| --- | --- |
+| 23 | `socket(domain, type, protocol)` |
+| 24 | `bind(fd, addr, len)` |
+| 25 | `connect(fd, addr, len)` |
+| 26 | `sendto(fd, buf, len, addr, addr_len)` |
+| 27 | `recvfrom(fd, buf, len, addr, addr_len)` |
+| 28 | `send(fd, buf, len)` |
+| 29 | `recv(fd, buf, len)` |
+| 30 | `setsockopt` / `getsockopt` (only if needed) |
+
+`struct sockaddr_in` uses the usual 16-bit family, big-endian port, and
+32-bit address. Helper functions `htons`, `htonl`, `ntohs`, `ntohl` live in
+libc.
+
+Ping uses `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)` as a Linux-style ping
+socket, restricted to root. This avoids a raw-packet API in the first stage.
+UDP echo uses `SOCK_DGRAM` and `bind`/`recvfrom`/`sendto`.
+
+## Userland
+
+- `ping`: resolves a numeric IPv4 address, sends ICMP echo requests, prints
+  round-trip information and loss, exits after a small count.
+- `udpecho`: binds a UDP port, prints received datagrams, and echoes them
+  back. A client mode sends a few datagrams and verifies the echo.
+- Shell commands are not required; the programs are invoked from `/bin/sh`.
+
+## Testing
+
+Phase 1, QEMU user-mode:
+
+```text
+-netdev user,id=net0 -device virtio-net-pci,netdev=net0
+-netdev user,id=net1 -device e1000,netdev=net1
+```
+
+- ARP resolution of `10.0.2.2`.
+- ICMP echo to the QEMU gateway; `ping` reports replies.
+- Loopback UDP echo between two local sockets.
+- UDP echo over the emulated NIC when QEMU user-mode can forward it; if not,
+  use the loopback test and add a host-side UDP test with tap later.
+
+Phase 2, after TCP/DHCP/DNS: tap/bridge with a real L2 segment.
+
+Every driver and protocol test must run in the existing QEMU harness, and the
+serial log plus user-program markers are checked. No network test may depend
+on external internet access.
+
+## Security and limitations
+
+- Sockets belong to the creating process; no ambient authority.
+- No raw sockets and no packet sniffing.
+- No fragmentation, no IP options, no IPv6, no TCP in the first stage.
+- ARP and UDP tables are small and fixed-size.
+- QEMU user-mode is not a full L2 network; it is a bootstrap test path.
+
+## Licensing
+
+All network code will be original, written from the Ethernet, ARP, IPv4,
+ICMP, UDP, virtio, and e1000 documentation. Linux source is not copied. Any
+permissive third-party helper follows [third-party.md](third-party.md).
