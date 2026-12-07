@@ -189,6 +189,14 @@ long recv(int fd, void *buffer, size_t length, int flags) {
   return syscall4(29, (long)fd, (long)buffer, (long)length, (long)flags);
 }
 
+int listen(int fd, int backlog) {
+  return (int)syscall2(30, (long)fd, (long)backlog);
+}
+
+int accept(int fd, struct sockaddr_in *address, unsigned int *length) {
+  return (int)syscall3(31, (long)fd, (long)address, (long)length);
+}
+
 unsigned short htons(unsigned short value) {
   return __builtin_bswap16(value);
 }

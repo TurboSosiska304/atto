@@ -132,6 +132,9 @@ void net_ipv4_input(struct net_device *device, const uint8_t *packet,
   if (protocol == NET_IPPROTO_ICMP)
     net_icmp_input(source, destination, packet + NET_IPV4_HEADER,
                    payload_length);
+  else if (protocol == NET_IPPROTO_TCP)
+    net_tcp_input(source, destination, packet + NET_IPV4_HEADER,
+                  payload_length);
   else if (protocol == NET_IPPROTO_UDP)
     net_udp_input(source, destination, packet + NET_IPV4_HEADER,
                   payload_length);

@@ -5,10 +5,103 @@
 #pragma once
 
 #include <atto/net.h>
+#include <atto/socket.h>
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#define NET_TCP_HEADER 20
+#define NET_TCP_MSS 1460
+#define NET_TCP_WINDOW 8192
+#define NET_TCP_MAX_RETRIES 5
+#define NET_TCP_RETRANSMIT_TICKS 100
+#define NET_TCP_TIME_WAIT_TICKS 200
+#define NET_TCP_BACKLOG 4
+#define NET_TCP_RX_SIZE 4096
+
+#define TCP_FLAG_FIN 0x01
+#define TCP_FLAG_SYN 0x02
+#define TCP_FLAG_RST 0x04
+#define TCP_FLAG_PSH 0x08
+#define TCP_FLAG_ACK 0x10
+
+enum net_tcp_state {
+  TCP_CLOSED = 0,
+  TCP_LISTEN,
+  TCP_SYN_SENT,
+  TCP_SYN_RECEIVED,
+  TCP_ESTABLISHED,
+  TCP_FIN_WAIT_1,
+  TCP_FIN_WAIT_2,
+  TCP_CLOSE_WAIT,
+  TCP_CLOSING,
+  TCP_LAST_ACK,
+  TCP_TIME_WAIT,
+};
+
+enum net_socket_kind {
+  NET_SOCKET_UDP = 1,
+  NET_SOCKET_ICMP = 2,
+  NET_SOCKET_TCP = 3,
+};
+
+struct net_datagram {
+  uint32_t address;
+  uint16_t port;
+  size_t length;
+  uint8_t data[NET_MAX_PAYLOAD];
+};
+
+struct net_tcp {
+  enum net_tcp_state state;
+  uint32_t local_address;
+  uint16_t local_port;
+  uint32_t remote_address;
+  uint16_t remote_port;
+  uint32_t snd_una;
+  uint32_t snd_nxt;
+  uint32_t rcv_nxt;
+  uint16_t recv_window;
+  bool fin_received;
+  bool fin_sent;
+  bool reset;
+  bool accepted;
+  uint8_t rx[NET_TCP_RX_SIZE];
+  size_t rx_head;
+  size_t rx_tail;
+  size_t rx_count;
+  uint8_t tx[NET_MAX_PAYLOAD];
+  size_t tx_len;
+  uint32_t tx_seq;
+  uint8_t tx_flags;
+  bool tx_with_mss;
+  bool tx_pending;
+  uint64_t tx_ticks;
+  unsigned int tx_retries;
+  uint64_t time_wait_ticks;
+  struct net_socket *pending[NET_TCP_BACKLOG];
+  unsigned int pending_count;
+  unsigned int backlog;
+};
+
+struct net_socket {
+  bool used;
+  enum net_socket_kind kind;
+  uint32_t local_address;
+  uint16_t local_port;
+  uint32_t remote_address;
+  uint16_t remote_port;
+  bool connected;
+  uint16_t icmp_id;
+  uint16_t icmp_sequence;
+  unsigned int head;
+  unsigned int tail;
+  unsigned int count;
+  struct net_datagram queue[4];
+  struct net_tcp tcp;
+  struct net_socket *next;
+};
 
 void net_loopback_init(void);
 struct net_device *net_loopback_device(void);
@@ -35,10 +128,30 @@ int net_udp_send(uint32_t source_address, uint32_t destination,
                  uint16_t source_port, uint16_t destination_port,
                  const void *data, size_t length);
 
+void net_tcp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
+                   size_t length);
+int net_tcp_connect(struct net_socket *socket, uint32_t address, uint16_t port);
+int net_tcp_listen(struct net_socket *socket, int backlog);
+struct net_socket *net_tcp_accept(struct net_socket *socket, uint32_t *address,
+                                  uint16_t *port);
+int net_tcp_send(struct net_socket *socket, const void *data, size_t length);
+int net_tcp_recv(struct net_socket *socket, void *data, size_t length);
+int net_tcp_close(struct net_socket *socket);
+void net_tcp_tick(void);
+bool net_tcp_socket_used(const struct net_socket *socket);
+
 void net_icmp_receive(uint32_t source, const uint8_t *packet, size_t length);
 void net_udp_receive(uint32_t source, uint32_t destination,
                      uint16_t source_port, uint16_t destination_port,
                      const uint8_t *data, size_t length);
+
+struct net_socket *net_socket_first(void);
+struct net_socket *net_socket_find_tcp_listener(uint16_t port,
+                                                uint32_t local_address);
+struct net_socket *net_socket_find_tcp(uint32_t local_address,
+                                       uint16_t local_port,
+                                       uint32_t remote_address,
+                                       uint16_t remote_port);
 
 uint16_t net_read_be16(const uint8_t *data);
 uint32_t net_read_be32(const uint8_t *data);

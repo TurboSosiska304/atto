@@ -77,6 +77,7 @@ add_executable(atto.elf
   net/loopback.c
   net/net.c
   net/socket.c
+  net/tcp.c
   net/udp.c
   init/main.c
   kernel/panic.c
@@ -170,6 +171,7 @@ set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
+set(ATTO_TCPECHO_ELF "${CMAKE_BINARY_DIR}/tcpecho.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -405,6 +407,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_TCPECHO_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_TCPECHO_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/tcpecho.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/tcpecho.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user tcpecho"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -475,6 +492,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/udpecho"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_TCPECHO_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/tcpecho"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -494,6 +514,7 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
+          "${ATTO_TCPECHO_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -602,6 +623,12 @@ add_custom_target(net-e1000-check
 
 add_custom_target(net-virtio-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-virtio-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(tcp-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/tcp-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

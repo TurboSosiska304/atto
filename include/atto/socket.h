@@ -14,6 +14,7 @@
 #define SOCK_DGRAM 2
 
 #define IPPROTO_ICMP 1
+#define IPPROTO_TCP 6
 #define IPPROTO_UDP 17
 
 struct sockaddr_in {
@@ -30,8 +31,12 @@ void net_socket_free(struct net_socket *socket);
 int net_socket_bind(struct net_socket *socket, uint32_t address, uint16_t port);
 int net_socket_connect(struct net_socket *socket, uint32_t address,
                        uint16_t port);
+int net_socket_listen(struct net_socket *socket, int backlog);
+struct net_socket *net_socket_accept(struct net_socket *socket,
+                                     uint32_t *address, uint16_t *port);
 int net_socket_sendto(struct net_socket *socket, uint32_t address,
                       uint16_t port, const void *data, size_t length);
 int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
                         uint32_t *address, uint16_t *port);
 bool net_socket_is_connected(const struct net_socket *socket);
+int net_socket_close(struct net_socket *socket);

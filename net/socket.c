@@ -17,35 +17,6 @@
 #define NET_SOCKET_QUEUE 4
 #define NET_EPHEMERAL_BASE 40000U
 
-enum net_socket_type {
-  NET_SOCKET_UDP = 1,
-  NET_SOCKET_ICMP = 2,
-};
-
-struct net_datagram {
-  uint32_t address;
-  uint16_t port;
-  size_t length;
-  uint8_t data[NET_MAX_PAYLOAD];
-};
-
-struct net_socket {
-  bool used;
-  enum net_socket_type type;
-  uint32_t local_address;
-  uint16_t local_port;
-  uint32_t remote_address;
-  uint16_t remote_port;
-  bool connected;
-  uint16_t icmp_id;
-  uint16_t icmp_sequence;
-  unsigned int head;
-  unsigned int tail;
-  unsigned int count;
-  struct net_datagram queue[NET_SOCKET_QUEUE];
-  struct net_socket *next;
-};
-
 static struct net_socket sockets[NET_MAX_SOCKETS];
 static struct net_socket *socket_list;
 
@@ -60,22 +31,26 @@ static int socket_index(const struct net_socket *socket) {
   return -1;
 }
 
-static bool port_in_use(uint16_t port) {
+static bool port_in_use(uint16_t port, enum net_socket_kind kind) {
   struct net_socket *cursor;
 
   for (cursor = socket_list; cursor != NULL; cursor = cursor->next) {
-    if (cursor->type == NET_SOCKET_UDP && cursor->local_port == port)
+    if (cursor->kind == kind && cursor->local_port == port)
       return true;
   }
 
   return false;
 }
 
+struct net_socket *net_socket_first(void) {
+  return socket_list;
+}
+
 struct net_socket *net_socket_alloc(int type, int protocol) {
   struct net_socket *socket = NULL;
   size_t index;
 
-  if (type != SOCK_DGRAM)
+  if (type != SOCK_DGRAM && type != SOCK_STREAM)
     return NULL;
 
   for (index = 0; index < NET_MAX_SOCKETS; index++) {
@@ -90,14 +65,25 @@ struct net_socket *net_socket_alloc(int type, int protocol) {
 
   memset(socket, 0, sizeof(*socket));
   socket->used = true;
-  if (protocol == IPPROTO_ICMP) {
-    socket->type = NET_SOCKET_ICMP;
-    socket->icmp_id = (uint16_t)(0x4000U + index);
-  } else if (protocol == 0 || protocol == IPPROTO_UDP) {
-    socket->type = NET_SOCKET_UDP;
+
+  if (type == SOCK_DGRAM) {
+    if (protocol == IPPROTO_ICMP) {
+      socket->kind = NET_SOCKET_ICMP;
+      socket->icmp_id = (uint16_t)(0x4000U + index);
+    } else if (protocol == 0 || protocol == IPPROTO_UDP) {
+      socket->kind = NET_SOCKET_UDP;
+    } else {
+      socket->used = false;
+      return NULL;
+    }
   } else {
-    socket->used = false;
-    return NULL;
+    if (protocol != 0 && protocol != IPPROTO_TCP) {
+      socket->used = false;
+      return NULL;
+    }
+    socket->kind = NET_SOCKET_TCP;
+    socket->tcp.state = TCP_CLOSED;
+    socket->tcp.recv_window = NET_TCP_WINDOW;
   }
 
   socket->next = socket_list;
@@ -110,6 +96,13 @@ void net_socket_free(struct net_socket *socket) {
 
   if (socket == NULL)
     return;
+
+  if (socket->kind == NET_SOCKET_TCP) {
+    /* Best-effort: release TCP state without blocking. */
+    socket->tcp.state = TCP_CLOSED;
+    socket->tcp.tx_pending = false;
+    socket->tcp.pending_count = 0;
+  }
 
   link = &socket_list;
   while (*link != NULL && *link != socket)
@@ -125,7 +118,7 @@ int net_socket_bind(struct net_socket *socket, uint32_t address,
   if (socket == NULL || !socket->used)
     return -EINVAL;
 
-  if (socket->type == NET_SOCKET_ICMP) {
+  if (socket->kind == NET_SOCKET_ICMP) {
     socket->local_address = address;
     return 0;
   }
@@ -139,14 +132,18 @@ int net_socket_bind(struct net_socket *socket, uint32_t address,
     if (index < 0)
       return -EINVAL;
     port = (uint16_t)(NET_EPHEMERAL_BASE + (unsigned int)index);
-    while (port_in_use(port))
+    while (port_in_use(port, socket->kind))
       port++;
-  } else if (port_in_use(port)) {
+  } else if (port_in_use(port, socket->kind)) {
     return -EADDRINUSE;
   }
 
   socket->local_address = address;
   socket->local_port = port;
+  if (socket->kind == NET_SOCKET_TCP) {
+    socket->tcp.local_address = address;
+    socket->tcp.local_port = port;
+  }
   return 0;
 }
 
@@ -155,14 +152,37 @@ int net_socket_connect(struct net_socket *socket, uint32_t address,
   if (socket == NULL || !socket->used)
     return -EINVAL;
 
+  if (socket->kind == NET_SOCKET_TCP)
+    return net_tcp_connect(socket, address, port);
+
   socket->remote_address = address;
   socket->remote_port = port;
   socket->connected = true;
   return 0;
 }
 
+int net_socket_listen(struct net_socket *socket, int backlog) {
+  if (socket == NULL || !socket->used)
+    return -EINVAL;
+  if (socket->kind != NET_SOCKET_TCP)
+    return -EOPNOTSUPP;
+  return net_tcp_listen(socket, backlog);
+}
+
+struct net_socket *net_socket_accept(struct net_socket *socket,
+                                     uint32_t *address, uint16_t *port) {
+  if (socket == NULL || !socket->used || socket->kind != NET_SOCKET_TCP)
+    return NULL;
+  return net_tcp_accept(socket, address, port);
+}
+
 bool net_socket_is_connected(const struct net_socket *socket) {
-  return socket != NULL && socket->connected;
+  if (socket == NULL)
+    return false;
+  if (socket->kind == NET_SOCKET_TCP)
+    return socket->tcp.state == TCP_ESTABLISHED ||
+           socket->tcp.state == TCP_CLOSE_WAIT;
+  return socket->connected;
 }
 
 int net_socket_sendto(struct net_socket *socket, uint32_t address,
@@ -175,14 +195,20 @@ int net_socket_sendto(struct net_socket *socket, uint32_t address,
   if (length > NET_MAX_PAYLOAD)
     return -EMSGSIZE;
 
+  if (socket->kind == NET_SOCKET_TCP) {
+    (void)address;
+    (void)port;
+    return net_tcp_send(socket, data, length);
+  }
+
   destination = address != 0 ? address : socket->remote_address;
   destination_port = port != 0 ? port : socket->remote_port;
   if (destination == 0)
     return -ENOTCONN;
-  if (socket->type != NET_SOCKET_ICMP && destination_port == 0)
+  if (socket->kind != NET_SOCKET_ICMP && destination_port == 0)
     return -ENOTCONN;
 
-  if (socket->type == NET_SOCKET_UDP) {
+  if (socket->kind == NET_SOCKET_UDP) {
     if (socket->local_port == 0) {
       int result = net_socket_bind(socket, 0, 0);
 
@@ -193,7 +219,7 @@ int net_socket_sendto(struct net_socket *socket, uint32_t address,
                         destination_port, data, length);
   }
 
-  if (socket->type == NET_SOCKET_ICMP) {
+  if (socket->kind == NET_SOCKET_ICMP) {
     socket->icmp_sequence++;
     return net_icmp_send(destination, data, length, socket->icmp_id,
                          socket->icmp_sequence);
@@ -209,6 +235,18 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
 
   if (socket == NULL || !socket->used)
     return -EINVAL;
+
+  if (socket->kind == NET_SOCKET_TCP) {
+    int result = net_tcp_recv(socket, data, length);
+
+    if (result >= 0) {
+      if (address != NULL)
+        *address = socket->tcp.remote_address;
+      if (port != NULL)
+        *port = socket->tcp.remote_port;
+    }
+    return result;
+  }
 
   net_poll();
 
@@ -231,6 +269,55 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
   return (int)copy_length;
 }
 
+int net_socket_close(struct net_socket *socket) {
+  if (socket == NULL || !socket->used)
+    return -EINVAL;
+  if (socket->kind == NET_SOCKET_TCP)
+    return net_tcp_close(socket);
+  return 0;
+}
+
+struct net_socket *net_socket_find_tcp_listener(uint16_t port,
+                                                uint32_t local_address) {
+  struct net_socket *cursor;
+
+  for (cursor = socket_list; cursor != NULL; cursor = cursor->next) {
+    if (cursor->kind != NET_SOCKET_TCP || cursor->tcp.state != TCP_LISTEN)
+      continue;
+    if (cursor->tcp.local_port != port)
+      continue;
+    if (cursor->tcp.local_address != 0 &&
+        cursor->tcp.local_address != local_address)
+      continue;
+    return cursor;
+  }
+
+  return NULL;
+}
+
+struct net_socket *net_socket_find_tcp(uint32_t local_address,
+                                       uint16_t local_port,
+                                       uint32_t remote_address,
+                                       uint16_t remote_port) {
+  struct net_socket *cursor;
+
+  for (cursor = socket_list; cursor != NULL; cursor = cursor->next) {
+    if (cursor->kind != NET_SOCKET_TCP)
+      continue;
+    if (cursor->tcp.local_port != local_port ||
+        cursor->tcp.remote_port != remote_port)
+      continue;
+    if (cursor->tcp.remote_address != remote_address)
+      continue;
+    if (cursor->tcp.local_address != 0 &&
+        cursor->tcp.local_address != local_address)
+      continue;
+    return cursor;
+  }
+
+  return NULL;
+}
+
 void net_udp_receive(uint32_t source, uint32_t destination,
                      uint16_t source_port, uint16_t destination_port,
                      const uint8_t *data, size_t length) {
@@ -240,7 +327,7 @@ void net_udp_receive(uint32_t source, uint32_t destination,
     struct net_datagram *datagram;
     size_t copy_length;
 
-    if (socket->type != NET_SOCKET_UDP ||
+    if (socket->kind != NET_SOCKET_UDP ||
         socket->local_port != destination_port)
       continue;
     if (socket->local_address != 0 && socket->local_address != destination)
@@ -277,7 +364,7 @@ void net_icmp_receive(uint32_t source, const uint8_t *packet, size_t length) {
     struct net_datagram *datagram;
     size_t copy_length;
 
-    if (socket->type != NET_SOCKET_ICMP || socket->icmp_id != identifier)
+    if (socket->kind != NET_SOCKET_ICMP || socket->icmp_id != identifier)
       continue;
     if (socket->count >= NET_SOCKET_QUEUE)
       return;
