@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 bool lapic_init(void);
+void lapic_init_ap(void);
 bool lapic_available(void);
 uint32_t lapic_id(void);
 uint32_t lapic_version(void);
@@ -17,3 +18,7 @@ void lapic_timer_stop(void);
 uint64_t lapic_timer_ticks(void);
 
 void lapic_eoi(void);
+
+void lapic_send_ipi(uint32_t apic_id, uint8_t vector);
+void lapic_send_init(uint32_t apic_id);
+void lapic_send_sipi(uint32_t apic_id, uint8_t vector);

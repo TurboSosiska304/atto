@@ -61,6 +61,7 @@ struct boot_info {
   struct boot_framebuffer framebuffer;
   uint64_t executable_physical_base;
   uint64_t executable_virtual_base;
+  uint64_t rsdp_address;
 };
 
 void kernel_main(const struct boot_info *info);

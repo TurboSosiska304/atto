@@ -12,6 +12,10 @@
 #define IDT_ENTRIES 256
 #define IDT_INTERRUPT_GATE 0x8e
 
+#define IPI_RESCHEDULE_VECTOR 0xfd
+#define IPI_TLB_SHOOTDOWN_VECTOR 0xfe
+#define IPI_CALL_VECTOR 0xff
+
 #define IST_DOUBLE_FAULT 1
 #define IST_NMI 2
 #define IST_MACHINE_CHECK 3
@@ -39,6 +43,9 @@ static struct idt_pointer idt_pointer ATTO_ALIGN(16);
 extern void (*const isr_stub_table[32])(void);
 extern void (*const irq_stub_table[IRQ_COUNT])(void);
 extern void lapic_timer_stub(void);
+extern void ipi_reschedule_stub(void);
+extern void ipi_tlb_stub(void);
+extern void ipi_call_stub(void);
 
 static uint8_t ist_for_vector(uint8_t vector) {
   switch (vector) {
@@ -66,6 +73,10 @@ static void idt_set_gate(uint8_t vector, void (*handler)(void),
   idt[vector].zero = 0;
 }
 
+void interrupts_load(void) {
+  __asm__ volatile("lidt %0" : : "m"(idt_pointer) : "memory");
+}
+
 void interrupts_init(void) {
   uint32_t vector;
 
@@ -84,8 +95,15 @@ void interrupts_init(void) {
                  GDT_KERNEL_CODE_SELECTOR, IDT_INTERRUPT_GATE, 0);
   }
 
+  idt_set_gate(IPI_RESCHEDULE_VECTOR, ipi_reschedule_stub,
+               GDT_KERNEL_CODE_SELECTOR, IDT_INTERRUPT_GATE, 0);
+  idt_set_gate(IPI_TLB_SHOOTDOWN_VECTOR, ipi_tlb_stub, GDT_KERNEL_CODE_SELECTOR,
+               IDT_INTERRUPT_GATE, 0);
+  idt_set_gate(IPI_CALL_VECTOR, ipi_call_stub, GDT_KERNEL_CODE_SELECTOR,
+               IDT_INTERRUPT_GATE, 0);
+
   idt_pointer.limit = (uint16_t)(sizeof(idt) - 1);
   idt_pointer.base = (uint64_t)(uintptr_t)&idt;
 
-  __asm__ volatile("lidt %0" : : "m"(idt_pointer) : "memory");
+  interrupts_load();
 }

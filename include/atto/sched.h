@@ -15,6 +15,8 @@ struct file;
 #define TASK_MAX_FDS 16
 
 void sched_init(void);
+void sched_init_ap(void);
+void sched_ap_entry(void *cpu);
 struct task *task_create(const char *name, void (*entry)(void *), void *arg,
                          unsigned int quantum);
 struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
