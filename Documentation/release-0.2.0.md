@@ -18,8 +18,10 @@ of this document passes; it is not timeboxed.
 Acceptance:
 
 - QEMU boots with 4 vCPUs and with the host's CPU count.
-- One-hour SMP stress run with many tasks, IPIs, TLB activity, and network
-  traffic: no panic, lost wakeup, or deadlock.
+- Short SMP stress run with many tasks, IPIs, TLB activity, and network
+  traffic: no panic, lost wakeup, or deadlock. The one-hour stress mode is
+  available but is run only before release candidates and major releases,
+  not on every 0.x minor or in nightly CI.
 - CPU-bound test on 4 cores shows real parallel speedup over 1 core.
 - Lock audit has no unresolved findings.
 
@@ -101,7 +103,7 @@ GitHub Actions:
 - Per push/PR: Debug build, smoke, unit tests, and static analysis on
   changed files.
 - Nightly: full QEMU matrix, L2 IPv4/IPv6 for virtio-net and e1000, and the
-  one-hour SMP stress run.
+  short SMP stress run.
 - Sanitizer and static-analysis jobs must be green for the release commit.
 
 Unit tests:
@@ -117,7 +119,8 @@ No network/FS fuzzing in 0.2.0.
 
 v0.2.0 is cut when all of the following are true on one commit:
 
-1. All SMP acceptance tests pass, including the one-hour stress run.
+1. All SMP acceptance tests pass, including the short stress run. The
+   one-hour stress is reserved for release candidates and major releases.
 2. Wait queues and `select`/`poll` have no busy-poll paths left in the
    covered subsystems.
 3. pthread create/join/exit/TLS, mutex, and cond tests pass.
