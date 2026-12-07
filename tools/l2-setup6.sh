@@ -31,8 +31,9 @@ fi
 
 # Neighbor Discovery uses multicast. A snooping bridge without an MLD querier
 # may not forward the guest's Neighbor Solicitations to the host stack.
-if [ "$(cat /sys/class/net/$bridge/bridge/multicast_snooping 2>/dev/null)" = "1" ]; then
-  sudo_cmd sh -c "echo 0 > /sys/class/net/$bridge/bridge/multicast_snooping"
+snooping=/sys/class/net/$bridge/bridge/multicast_snooping
+if [ "$(cat "$snooping" 2>/dev/null)" = "1" ]; then
+  sudo_cmd sh -c "echo 0 > $snooping"
 fi
 
 if ! ip -6 addr show dev "$bridge" | grep -q "fec0::2/64"; then
