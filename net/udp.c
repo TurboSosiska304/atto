@@ -22,9 +22,9 @@ int net_udp_send(uint32_t source_address, uint32_t destination,
     return -EMSGSIZE;
 
   memset(packet, 0, NET_UDP_HEADER);
-  net_write_be16(packet + 0, net_htons(source_port));
-  net_write_be16(packet + 2, net_htons(destination_port));
-  net_write_be16(packet + 4, net_htons((uint16_t)(NET_UDP_HEADER + length)));
+  net_write_be16(packet + 0, source_port);
+  net_write_be16(packet + 2, destination_port);
+  net_write_be16(packet + 4, (uint16_t)(NET_UDP_HEADER + length));
   net_write_be16(packet + 6, 0);
   memcpy(packet + NET_UDP_HEADER, data, length);
 
@@ -41,9 +41,9 @@ void net_udp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
   if (packet == NULL || length < NET_UDP_HEADER)
     return;
 
-  source_port = net_ntohs(net_read_be16(packet + 0));
-  destination_port = net_ntohs(net_read_be16(packet + 2));
-  udp_length = net_ntohs(net_read_be16(packet + 4));
+  source_port = net_read_be16(packet + 0);
+  destination_port = net_read_be16(packet + 2);
+  udp_length = net_read_be16(packet + 4);
   if (udp_length < NET_UDP_HEADER || udp_length > length)
     return;
 
