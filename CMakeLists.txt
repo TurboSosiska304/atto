@@ -77,12 +77,16 @@ add_executable(atto.elf
   fs/vfs.c
   net/arp.c
   net/icmp.c
+  net/icmpv6.c
   net/ipv4.c
+  net/ipv6.c
   net/loopback.c
+  net/nd.c
   net/net.c
   net/socket.c
   net/tcp.c
   net/udp.c
+  net/udp6.c
   init/main.c
   kernel/panic.c
   kernel/sched.c
@@ -179,6 +183,8 @@ set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
+set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
+set(ATTO_UDPECHO6_ELF "${CMAKE_BINARY_DIR}/udpecho6.elf")
 set(ATTO_TCPECHO_ELF "${CMAKE_BINARY_DIR}/tcpecho.elf")
 
 set(ATTO_USER_CFLAGS
@@ -415,6 +421,36 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_PING6_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_PING6_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/ping6.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ping6.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user ping6"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_UDPECHO6_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_UDPECHO6_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/udpecho6.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/udpecho6.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user udpecho6"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_TCPECHO_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -501,6 +537,12 @@ add_custom_command(
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/udpecho"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_PING6_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/ping6"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_UDPECHO6_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/udpecho6"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_TCPECHO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/tcpecho"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
@@ -522,6 +564,8 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
+          "${ATTO_PING6_ELF}"
+          "${ATTO_UDPECHO6_ELF}"
           "${ATTO_TCPECHO_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
@@ -661,6 +705,30 @@ add_custom_target(l2-check-virtio
 
 add_custom_target(l2-check-e1000
   COMMAND "${CMAKE_SOURCE_DIR}/tools/l2-check.sh" "${ATTO_ISO}" e1000
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(net6-virtio-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/net6-virtio-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(net6-e1000-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/net6-e1000-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(l2-check6-virtio
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/l2-check6.sh" "${ATTO_ISO}" virtio
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(l2-check6-e1000
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/l2-check6.sh" "${ATTO_ISO}" e1000
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

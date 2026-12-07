@@ -13,10 +13,12 @@
 #define O_CREAT 0x40
 
 #define AF_INET 2
+#define AF_INET6 10
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define IPPROTO_ICMP 1
 #define IPPROTO_UDP 17
+#define IPPROTO_ICMPV6 58
 #define MSG_DONTWAIT 0x40
 
 struct sockaddr_in {
@@ -24,6 +26,14 @@ struct sockaddr_in {
   uint16_t sin_port;
   uint32_t sin_addr;
   uint8_t sin_zero[8];
+};
+
+struct sockaddr_in6 {
+  uint16_t sin6_family;
+  uint16_t sin6_port;
+  uint32_t sin6_flowinfo;
+  uint8_t sin6_addr[16];
+  uint32_t sin6_scope_id;
 };
 
 #define IPV4(a, b, c, d)                                                       \
@@ -83,16 +93,16 @@ int kill(int pid, int sig);
 unsigned long signal(int sig, unsigned long handler);
 int sync(void);
 int socket(int domain, int type, int protocol);
-int bind(int fd, const struct sockaddr_in *address, unsigned int length);
-int connect(int fd, const struct sockaddr_in *address, unsigned int length);
+int bind(int fd, const void *address, unsigned int length);
+int connect(int fd, const void *address, unsigned int length);
 long sendto(int fd, const void *buffer, size_t length, int flags,
-            const struct sockaddr_in *address, unsigned int address_length);
-long recvfrom(int fd, void *buffer, size_t length, int flags,
-              struct sockaddr_in *address, unsigned int *address_length);
+            const void *address, unsigned int address_length);
+long recvfrom(int fd, void *buffer, size_t length, int flags, void *address,
+              unsigned int *address_length);
 long send(int fd, const void *buffer, size_t length, int flags);
 long recv(int fd, void *buffer, size_t length, int flags);
 int listen(int fd, int backlog);
-int accept(int fd, struct sockaddr_in *address, unsigned int *length);
+int accept(int fd, void *address, unsigned int *length);
 unsigned short htons(unsigned short value);
 unsigned short ntohs(unsigned short value);
 unsigned int htonl(unsigned int value);
