@@ -4,6 +4,25 @@ This document defines the first IPv6 milestone for atto. It is deliberately
 smaller than the IPv4 stack: enough to run Neighbor Discovery, ICMPv6 echo,
 UDP over IPv6, and loopback, with deterministic QEMU tests.
 
+## Status
+
+Implemented in `mainline`: IPv6 header and dispatch, `::1` loopback, EUI-64
+link-local addresses, static `fec0::15/64` + gateway `fec0::2`, Neighbor
+Discovery, ICMPv6 echo, UDPv6 with checksums, `AF_INET6` datagram sockets,
+`ping6`, `udpecho6`, and user-mode plus tap/bridge checks for both virtio-net
+and e1000.
+
+Two interoperability details were required:
+
+- Neighbor Solicitation and Advertisement must carry hop limit 255 (RFC 4861);
+  Linux and QEMU slirp silently drop ND with hop limit 64.
+- e1000 must enable multicast promiscuous reception, and its transmit path
+  must not poll RX. Neighbor Advertisement transmission happens inside ND
+  input; re-entering receive there recurses through the IPv6 stack.
+
+The L2 harness assigns an explicit `fe80::2/64` to the bridge, uses `nodad`,
+and disables multicast snooping for the dedicated bridge.
+
 ## Scope
 
 First stage:
