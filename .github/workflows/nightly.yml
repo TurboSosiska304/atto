@@ -101,6 +101,14 @@ jobs:
       - name: Debug IPv6 e1000 check
         run: ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug POSIX wait/select check
+        run: ./tools/posix-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug pthread check
+        run: |
+          ./tools/pthread-check.sh build/x86_64-debug/atto.iso 1
+          ./tools/pthread-check.sh build/x86_64-debug/atto.iso 4
+
       - name: L2 IPv4 virtio-net (tap/bridge, sudo)
         run: sudo ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
 

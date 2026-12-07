@@ -83,6 +83,14 @@ jobs:
       - name: TCP check
         run: ./tools/tcp-check.sh build/x86_64-debug/atto.iso
 
+      - name: POSIX wait/select check
+        run: ./tools/posix-check.sh build/x86_64-debug/atto.iso
+
+      - name: pthread check
+        run: |
+          ./tools/pthread-check.sh build/x86_64-debug/atto.iso 1
+          ./tools/pthread-check.sh build/x86_64-debug/atto.iso 4
+
       - name: DHCP check
         run: ./tools/dhcp-check.sh build/x86_64-debug/atto.iso
 
