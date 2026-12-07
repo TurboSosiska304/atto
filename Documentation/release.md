@@ -40,6 +40,8 @@ A release is cut only when all of the following pass on the release commit:
 - The tag points at the commit whose gate passed.
 - The repository is public at `https://github.com/TurboSosiska304/atto`.
 
+The next milestone is defined in [release-0.2.0.md](release-0.2.0.md).
+
 ## Known limitations for v0.1.0
 
 - TCP is IPv4-only and stop-and-wait, with no congestion control, SACK,
