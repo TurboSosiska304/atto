@@ -11,6 +11,25 @@
 #define O_WRONLY 1
 #define O_RDWR 2
 #define O_CREAT 0x40
+#define O_NONBLOCK 00004000
+
+#define F_GETFL 3
+#define F_SETFL 4
+
+#define SOL_SOCKET 1
+#define SO_REUSEADDR 2
+#define SO_ERROR 4
+#define SO_RCVTIMEO 20
+#define SO_SNDTIMEO 21
+
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 1
+
+#define POLLIN 0x001
+#define POLLOUT 0x004
+#define POLLERR 0x008
+#define POLLHUP 0x010
+#define POLLNVAL 0x020
 
 #define AF_INET 2
 #define AF_INET6 10
@@ -62,6 +81,22 @@ struct stat {
   uint32_t pad;
 };
 
+struct timespec {
+  int64_t tv_sec;
+  int64_t tv_nsec;
+};
+
+struct timeval {
+  int64_t tv_sec;
+  int64_t tv_usec;
+};
+
+struct pollfd {
+  int fd;
+  short events;
+  short revents;
+};
+
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
@@ -110,6 +145,18 @@ unsigned int ntohl(unsigned int value);
 int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns);
 int dns_resolve(const char *name, uint32_t *address);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
+int fcntl(int fd, int cmd, long arg);
+int select(int nfds, uint64_t *readfds, uint64_t *writefds, uint64_t *exceptfds,
+           struct timeval *timeout);
+int poll(struct pollfd *fds, unsigned int nfds, int timeout);
+int nanosleep(const struct timespec *req, struct timespec *rem);
+int clock_gettime(int clock_id, struct timespec *tp);
+int setsockopt(int fd, int level, int option, const void *value,
+               unsigned int length);
+int getsockopt(int fd, int level, int option, void *value,
+               unsigned int *length);
+int getsockname(int fd, void *address, unsigned int *length);
+int getpeername(int fd, void *address, unsigned int *length);
 
 int puts(const char *s);
 int putchar(int c);

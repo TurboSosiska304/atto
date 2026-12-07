@@ -6,6 +6,7 @@
 #include <atto/pipe.h>
 #include <atto/slab.h>
 #include <atto/socket.h>
+#include <atto/wait.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -24,6 +25,7 @@ static struct file *file_alloc(enum file_type type, uint32_t flags) {
   file->pipe = NULL;
   file->block = NULL;
   file->socket = NULL;
+  file->nonblock = false;
   return file;
 }
 
@@ -94,11 +96,23 @@ void file_unref(struct file *file) {
 
   if (file->type == FILE_PIPE && file->pipe != NULL) {
     struct pipe *pipe = file->pipe;
+    bool wake_read = false;
+    bool wake_write = false;
 
-    if ((file->flags & FILE_READ) != 0 && pipe->readers != 0)
+    if ((file->flags & FILE_READ) != 0 && pipe->readers != 0) {
       pipe->readers--;
-    if ((file->flags & FILE_WRITE) != 0 && pipe->writers != 0)
+      if (pipe->readers == 0)
+        wake_write = true;
+    }
+    if ((file->flags & FILE_WRITE) != 0 && pipe->writers != 0) {
       pipe->writers--;
+      if (pipe->writers == 0)
+        wake_read = true;
+    }
+    if (wake_read)
+      wait_queue_wake_all(&pipe->read_wait);
+    if (wake_write)
+      wait_queue_wake_all(&pipe->write_wait);
     if (pipe->readers == 0 && pipe->writers == 0)
       pipe_free(pipe);
   }

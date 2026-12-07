@@ -20,6 +20,7 @@
 #include <atto/syscall.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
+#include <atto/wait.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -300,13 +301,8 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
       written = block_write_bytes(file->block, file->offset, temporary,
                                   (size_t)chunk);
     } else if (file->type == FILE_PIPE) {
-      written = pipe_write(file->pipe, temporary, (size_t)chunk);
-      if (written == -EAGAIN) {
-        cpu_enable_interrupts();
-        cpu_wait_for_interrupt();
-        cpu_disable_interrupts();
-        continue;
-      }
+      written =
+          pipe_write(file->pipe, temporary, (size_t)chunk, file->nonblock);
     } else {
       return -EBADF;
     }
@@ -350,14 +346,20 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
     if (count > NET_MAX_PAYLOAD)
       count = NET_MAX_PAYLOAD;
 
+    net_socket_set_nonblock(file->socket, file->nonblock);
     for (;;) {
       result = net_socket_recvfrom(file->socket, temporary, (size_t)count,
                                    &family, address, &port);
       if (result != -EAGAIN)
         break;
-      cpu_enable_interrupts();
-      net_poll();
-      cpu_disable_interrupts();
+      if (file->nonblock)
+        return -EAGAIN;
+      {
+        int wr = net_socket_wait_readable(file->socket, 0);
+
+        if (wr < 0)
+          return wr;
+      }
     }
 
     if (result < 0)
@@ -371,11 +373,10 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
 
   if (file->type == FILE_CONSOLE) {
     char value;
+    int result = console_read(&value, file->nonblock);
 
-    cpu_enable_interrupts();
-    while (!console_try_read(&value))
-      __asm__ volatile("pause");
-    cpu_disable_interrupts();
+    if (result < 0)
+      return result;
 
     cpu_stac();
     *(char *)buffer = value;
@@ -397,13 +398,7 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
       bytes =
           block_read_bytes(file->block, file->offset, temporary, (size_t)chunk);
     } else if (file->type == FILE_PIPE) {
-      bytes = pipe_read(file->pipe, temporary, (size_t)chunk);
-      if (bytes == -EAGAIN) {
-        cpu_enable_interrupts();
-        cpu_wait_for_interrupt();
-        cpu_disable_interrupts();
-        continue;
-      }
+      bytes = pipe_read(file->pipe, temporary, (size_t)chunk, file->nonblock);
     } else {
       return -EBADF;
     }
@@ -968,6 +963,7 @@ static int64_t syscall_connect(uint64_t fd, const void *user, uint64_t length) {
   if (!read_sockaddr(user, length, &family, address, &port))
     return -EINVAL;
 
+  net_socket_set_nonblock(file->socket, file->nonblock);
   return net_socket_connect(file->socket, family, address, port);
 }
 
@@ -1033,21 +1029,21 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
     length = NET_MAX_PAYLOAD;
 
   memset(address, 0, sizeof(address));
+  net_socket_set_nonblock(file->socket,
+                          file->nonblock || (flags & USER_MSG_DONTWAIT) != 0);
   for (;;) {
     result = net_socket_recvfrom(file->socket, temporary, (size_t)length,
                                  &family, address, &port);
     if (result != -EAGAIN)
       break;
-    cpu_enable_interrupts();
-    net_poll();
-    if ((flags & USER_MSG_DONTWAIT) != 0) {
-      cpu_disable_interrupts();
+    if (file->nonblock || (flags & USER_MSG_DONTWAIT) != 0)
       return -EAGAIN;
+    {
+      int wr = net_socket_wait_readable(file->socket, 0);
+
+      if (wr < 0)
+        return wr;
     }
-    /* Yield to the scheduler: a tight EAGAIN loop can otherwise starve a
-     * peer process on this single CPU, especially in optimized builds. */
-    cpu_wait_for_interrupt();
-    cpu_disable_interrupts();
   }
 
   if (result < 0)
@@ -1114,9 +1110,13 @@ static int64_t syscall_accept(uint64_t fd, void *user,
   }
 
   memset(address, 0, sizeof(address));
+  net_socket_set_nonblock(file->socket, file->nonblock);
   accepted = net_socket_accept(file->socket, &family, address, &port);
-  if (accepted == NULL)
+  if (accepted == NULL) {
+    if (file->nonblock)
+      return -EAGAIN;
     return -EINVAL;
+  }
 
   accepted_file = file_alloc_socket(accepted, FILE_READ | FILE_WRITE);
   if (accepted_file == NULL) {
@@ -1194,6 +1194,518 @@ static int64_t syscall_dns_resolve(const char *name, uint32_t *user_address) {
   cpu_stac();
   *user_address = address;
   cpu_clac();
+  return 0;
+}
+
+#define USER_F_GETFL 3
+#define USER_F_SETFL 4
+#define USER_O_NONBLOCK 00004000
+
+struct user_pollfd {
+  int fd;
+  short events;
+  short revents;
+};
+
+#define USER_POLLIN 0x001
+#define USER_POLLOUT 0x004
+#define USER_POLLERR 0x008
+#define USER_POLLHUP 0x010
+#define USER_POLLNVAL 0x020
+
+struct user_timespec {
+  int64_t tv_sec;
+  int64_t tv_nsec;
+};
+
+struct user_timeval {
+  int64_t tv_sec;
+  int64_t tv_usec;
+};
+
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 1
+#define USER_HZ 100ULL
+
+static uint64_t ticks_from_timespec(const struct user_timespec *ts) {
+  uint64_t ticks;
+
+  if (ts == NULL)
+    return 0;
+  if (ts->tv_sec < 0 || ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L)
+    return (uint64_t)-1;
+  ticks = (uint64_t)ts->tv_sec * USER_HZ;
+  ticks += ((uint64_t)ts->tv_nsec + (1000000000ULL / USER_HZ) - 1ULL) /
+           (1000000000ULL / USER_HZ);
+  return ticks;
+}
+
+static uint64_t ticks_from_timeval(const struct user_timeval *tv) {
+  uint64_t ticks;
+
+  if (tv == NULL)
+    return 0;
+  if (tv->tv_sec < 0 || tv->tv_usec < 0 || tv->tv_usec >= 1000000L)
+    return (uint64_t)-1;
+  ticks = (uint64_t)tv->tv_sec * USER_HZ;
+  ticks += ((uint64_t)tv->tv_usec + (1000000ULL / USER_HZ) - 1ULL) /
+           (1000000ULL / USER_HZ);
+  return ticks;
+}
+
+static void timespec_from_ticks(uint64_t ticks, struct user_timespec *ts) {
+  ts->tv_sec = (int64_t)(ticks / USER_HZ);
+  ts->tv_nsec = (int64_t)((ticks % USER_HZ) * (1000000000ULL / USER_HZ));
+}
+
+static int64_t syscall_fcntl(uint64_t fd, uint64_t cmd, uint64_t arg) {
+  struct file *file = task_get_file((int)fd);
+
+  if (file == NULL)
+    return -EBADF;
+
+  switch ((int)cmd) {
+  case USER_F_GETFL: {
+    int flags = 0;
+
+    if (file->nonblock)
+      flags |= USER_O_NONBLOCK;
+    return flags;
+  }
+  case USER_F_SETFL:
+    file->nonblock = (arg & USER_O_NONBLOCK) != 0;
+    if (file->type == FILE_SOCKET && file->socket != NULL)
+      net_socket_set_nonblock(file->socket, file->nonblock);
+    return 0;
+  default:
+    return -EINVAL;
+  }
+}
+
+static int64_t syscall_clock_gettime(uint64_t clock_id, void *user_ts) {
+  struct user_timespec ts;
+
+  if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_REALTIME)
+    return -EINVAL;
+  if (!valid_user_pointer(user_ts, sizeof(ts)))
+    return -EFAULT;
+
+  timespec_from_ticks(sched_ticks(), &ts);
+  cpu_stac();
+  memcpy(user_ts, &ts, sizeof(ts));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_nanosleep(const void *user_req, void *user_rem) {
+  struct user_timespec req;
+  uint64_t ticks;
+  uint64_t deadline;
+  int result;
+
+  if (!valid_user_pointer(user_req, sizeof(req)))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(&req, user_req, sizeof(req));
+  cpu_clac();
+
+  ticks = ticks_from_timespec(&req);
+  if (ticks == (uint64_t)-1)
+    return -EINVAL;
+
+  deadline = sched_ticks() + ticks;
+  result = sched_sleep_until(deadline);
+  if (result < 0) {
+    if (user_rem != NULL && valid_user_pointer(user_rem, sizeof(req))) {
+      struct user_timespec rem;
+      uint64_t now = sched_ticks();
+      uint64_t left = now >= deadline ? 0 : deadline - now;
+
+      timespec_from_ticks(left, &rem);
+      cpu_stac();
+      memcpy(user_rem, &rem, sizeof(rem));
+      cpu_clac();
+    }
+    return -EINTR;
+  }
+
+  if (user_rem != NULL && valid_user_pointer(user_rem, sizeof(req))) {
+    struct user_timespec rem;
+
+    rem.tv_sec = 0;
+    rem.tv_nsec = 0;
+    cpu_stac();
+    memcpy(user_rem, &rem, sizeof(rem));
+    cpu_clac();
+  }
+  return 0;
+}
+
+static short poll_file(struct file *file, short events) {
+  short revents = 0;
+
+  if (file == NULL)
+    return USER_POLLNVAL;
+
+  if (file->type == FILE_PIPE) {
+    bool can_read = false;
+    bool can_write = false;
+
+    (void)pipe_poll(file->pipe, (events & USER_POLLIN) != 0,
+                    (events & USER_POLLOUT) != 0, &can_read, &can_write);
+    if (can_read)
+      revents |= USER_POLLIN;
+    if (can_write)
+      revents |= USER_POLLOUT;
+    if ((events & USER_POLLIN) != 0 && file->pipe != NULL &&
+        file->pipe->writers == 0)
+      revents |= USER_POLLHUP;
+  } else if (file->type == FILE_SOCKET && file->socket != NULL) {
+    uint32_t sock_revents = 0;
+
+    (void)net_socket_poll(file->socket, (uint32_t)events, &sock_revents);
+    revents |= (short)sock_revents;
+  } else if (file->type == FILE_CONSOLE) {
+    if ((events & USER_POLLOUT) != 0)
+      revents |= USER_POLLOUT;
+    /* Console readable status is polled opportunistically. */
+    if ((events & USER_POLLIN) != 0) {
+      char c;
+
+      if (console_try_read(&c)) {
+        console_inject_char(c);
+        revents |= USER_POLLIN;
+      }
+    }
+  } else {
+    if ((events & USER_POLLIN) != 0)
+      revents |= USER_POLLIN;
+    if ((events & USER_POLLOUT) != 0)
+      revents |= USER_POLLOUT;
+  }
+
+  return revents;
+}
+
+static int64_t syscall_poll(void *user_fds, uint64_t nfds, int64_t timeout_ms) {
+  struct user_pollfd fds[32];
+  uint64_t i;
+  uint64_t deadline = 0;
+
+  if (nfds > 32)
+    return -EINVAL;
+  if (nfds != 0 &&
+      !valid_user_pointer(user_fds, nfds * sizeof(struct user_pollfd)))
+    return -EFAULT;
+  if (nfds != 0) {
+    cpu_stac();
+    memcpy(fds, user_fds, nfds * sizeof(struct user_pollfd));
+    cpu_clac();
+  }
+
+  if (timeout_ms > 0)
+    deadline = sched_ticks() + ((uint64_t)timeout_ms + 9U) / 10U;
+
+  for (;;) {
+    int ready = 0;
+
+    for (i = 0; i < nfds; i++) {
+      struct file *file;
+
+      fds[i].revents = 0;
+      if (fds[i].fd < 0)
+        continue;
+      file = task_get_file(fds[i].fd);
+      fds[i].revents = poll_file(file, fds[i].events);
+      if (fds[i].revents != 0)
+        ready++;
+    }
+
+    if (ready > 0 || timeout_ms == 0)
+      break;
+    if (timeout_ms > 0 && sched_ticks() >= deadline)
+      break;
+
+    {
+      struct wait_queue q;
+      int r;
+      uint64_t tick_deadline = sched_ticks() + 1;
+
+      if (deadline != 0 && deadline < tick_deadline)
+        tick_deadline = deadline;
+      wait_queue_init(&q, "poll");
+      r = wait_queue_wait(&q, true, tick_deadline);
+      if (r == -EINTR)
+        return -EINTR;
+    }
+  }
+
+  if (nfds != 0) {
+    cpu_stac();
+    memcpy(user_fds, fds, nfds * sizeof(struct user_pollfd));
+    cpu_clac();
+  }
+
+  {
+    int ready = 0;
+
+    for (i = 0; i < nfds; i++) {
+      if (fds[i].revents != 0)
+        ready++;
+    }
+    return ready;
+  }
+}
+
+static int64_t syscall_select(uint64_t nfds, void *user_read, void *user_write,
+                              void *user_except, void *user_timeout) {
+  uint64_t read_mask = 0;
+  uint64_t write_mask = 0;
+  uint64_t except_mask = 0;
+  uint64_t out_read = 0;
+  uint64_t out_write = 0;
+  uint64_t out_except = 0;
+  uint64_t deadline = 0;
+  bool has_timeout = false;
+  uint64_t i;
+
+  if (nfds > 64)
+    nfds = 64;
+  if (user_read != NULL) {
+    if (!valid_user_pointer(user_read, sizeof(uint64_t)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(&read_mask, user_read, sizeof(read_mask));
+    cpu_clac();
+  }
+  if (user_write != NULL) {
+    if (!valid_user_pointer(user_write, sizeof(uint64_t)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(&write_mask, user_write, sizeof(write_mask));
+    cpu_clac();
+  }
+  if (user_except != NULL) {
+    if (!valid_user_pointer(user_except, sizeof(uint64_t)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(&except_mask, user_except, sizeof(except_mask));
+    cpu_clac();
+  }
+  if (user_timeout != NULL) {
+    struct user_timeval tv;
+
+    if (!valid_user_pointer(user_timeout, sizeof(tv)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(&tv, user_timeout, sizeof(tv));
+    cpu_clac();
+    if (tv.tv_sec < 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000L)
+      return -EINVAL;
+    deadline = sched_ticks() + ticks_from_timeval(&tv);
+    has_timeout = true;
+    if (tv.tv_sec == 0 && tv.tv_usec == 0) {
+      /* Poll once. */
+    }
+  }
+
+  for (;;) {
+    int ready = 0;
+
+    out_read = 0;
+    out_write = 0;
+    out_except = 0;
+    for (i = 0; i < nfds; i++) {
+      struct file *file = task_get_file((int)i);
+      short events = 0;
+      short revents;
+
+      if (((read_mask >> i) & 1ULL) != 0)
+        events |= USER_POLLIN;
+      if (((write_mask >> i) & 1ULL) != 0)
+        events |= USER_POLLOUT;
+      if (((except_mask >> i) & 1ULL) != 0)
+        events |= USER_POLLERR;
+      if (events == 0)
+        continue;
+      revents = poll_file(file, events);
+      if ((revents & USER_POLLIN) != 0) {
+        out_read |= 1ULL << i;
+        ready++;
+      }
+      if ((revents & USER_POLLOUT) != 0) {
+        out_write |= 1ULL << i;
+        ready++;
+      }
+      if ((revents & (USER_POLLERR | USER_POLLHUP | USER_POLLNVAL)) != 0) {
+        out_except |= 1ULL << i;
+        ready++;
+      }
+    }
+
+    if (ready > 0 || (has_timeout && sched_ticks() >= deadline) ||
+        (user_timeout != NULL && deadline == sched_ticks()))
+      break;
+    if (user_timeout != NULL && has_timeout) {
+      struct user_timeval tv;
+
+      cpu_stac();
+      memcpy(&tv, user_timeout, sizeof(tv));
+      cpu_clac();
+      if (tv.tv_sec == 0 && tv.tv_usec == 0)
+        break;
+      if (sched_ticks() >= deadline)
+        break;
+    }
+
+    {
+      struct wait_queue q;
+      int r;
+      uint64_t tick_deadline = sched_ticks() + 1;
+
+      if (has_timeout && deadline < tick_deadline)
+        tick_deadline = deadline;
+      wait_queue_init(&q, "select");
+      r = wait_queue_wait(&q, true, tick_deadline);
+      if (r == -EINTR)
+        return -EINTR;
+    }
+
+    if (user_timeout != NULL && !has_timeout)
+      break;
+  }
+
+  if (user_read != NULL) {
+    cpu_stac();
+    memcpy(user_read, &out_read, sizeof(out_read));
+    cpu_clac();
+  }
+  if (user_write != NULL) {
+    cpu_stac();
+    memcpy(user_write, &out_write, sizeof(out_write));
+    cpu_clac();
+  }
+  if (user_except != NULL) {
+    cpu_stac();
+    memcpy(user_except, &out_except, sizeof(out_except));
+    cpu_clac();
+  }
+
+  {
+    int ready = 0;
+    for (i = 0; i < nfds; i++) {
+      if (((out_read >> i) & 1ULL) != 0 || ((out_write >> i) & 1ULL) != 0 ||
+          ((out_except >> i) & 1ULL) != 0)
+        ready++;
+    }
+    return ready;
+  }
+}
+
+static int64_t syscall_setsockopt(uint64_t fd, uint64_t level, uint64_t option,
+                                  const void *user_value, uint64_t length) {
+  struct file *file = socket_file(fd);
+  uint8_t value[64];
+
+  if (file == NULL)
+    return -ENOTSOCK;
+  if (length > sizeof(value) || !valid_user_pointer(user_value, length))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(value, user_value, (size_t)length);
+  cpu_clac();
+  return net_socket_setsockopt(file->socket, (int)level, (int)option, value,
+                               (size_t)length);
+}
+
+static int64_t syscall_getsockopt(uint64_t fd, uint64_t level, uint64_t option,
+                                  void *user_value, void *user_length) {
+  struct file *file = socket_file(fd);
+  uint8_t value[64];
+  size_t length = sizeof(value);
+  uint32_t user_len = 0;
+
+  if (file == NULL)
+    return -ENOTSOCK;
+  if (user_length == NULL || !valid_user_pointer(user_length, sizeof(user_len)))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(&user_len, user_length, sizeof(user_len));
+  cpu_clac();
+  if (user_len > sizeof(value))
+    user_len = sizeof(value);
+  length = user_len;
+  if (user_value == NULL || !valid_user_pointer(user_value, user_len))
+    return -EFAULT;
+  if (user_len != 0) {
+    cpu_stac();
+    memcpy(value, user_value, user_len);
+    cpu_clac();
+  }
+  {
+    int r = net_socket_getsockopt(file->socket, (int)level, (int)option, value,
+                                  &length);
+    if (r < 0)
+      return r;
+  }
+  cpu_stac();
+  memcpy(user_value, value, length);
+  user_len = (uint32_t)length;
+  memcpy(user_length, &user_len, sizeof(user_len));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_getsockname(uint64_t fd, void *user_addr,
+                                   void *user_length) {
+  struct file *file = socket_file(fd);
+  int family = AF_INET;
+  uint8_t address[16];
+  uint16_t port = 0;
+  uint32_t len = 0;
+
+  if (file == NULL)
+    return -ENOTSOCK;
+  if (user_length == NULL || !valid_user_pointer(user_length, sizeof(len)))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(&len, user_length, sizeof(len));
+  cpu_clac();
+  if (user_addr == NULL || !valid_user_pointer(user_addr, len))
+    return -EFAULT;
+
+  memset(address, 0, sizeof(address));
+  net_socket_getsockname(file->socket, &family, address, &port);
+  if (!write_sockaddr(user_addr, (uint64_t)user_length, family, address, port))
+    return -EFAULT;
+  return 0;
+}
+
+static int64_t syscall_getpeername(uint64_t fd, void *user_addr,
+                                   void *user_length) {
+  struct file *file = socket_file(fd);
+  int family = AF_INET;
+  uint8_t address[16];
+  uint16_t port = 0;
+  uint32_t len = 0;
+  int result;
+
+  if (file == NULL)
+    return -ENOTSOCK;
+  if (user_length == NULL || !valid_user_pointer(user_length, sizeof(len)))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(&len, user_length, sizeof(len));
+  cpu_clac();
+  if (user_addr == NULL || !valid_user_pointer(user_addr, len))
+    return -EFAULT;
+
+  memset(address, 0, sizeof(address));
+  result = net_socket_getpeername(file->socket, &family, address, &port);
+  if (result < 0)
+    return result;
+  if (!write_sockaddr(user_addr, (uint64_t)user_length, family, address, port))
+    return -EFAULT;
   return 0;
 }
 
@@ -1348,6 +1860,45 @@ void syscall_dispatch(struct syscall_frame *frame) {
     frame->number = (uint64_t)syscall_dns_query((const char *)frame->arg1,
                                                 (uint32_t)frame->arg2,
                                                 (uint32_t *)frame->arg3);
+    break;
+  case 35:
+    frame->number = (uint64_t)syscall_select(
+        frame->arg1, (void *)frame->arg2, (void *)frame->arg3,
+        (void *)frame->arg4, (void *)frame->arg5);
+    break;
+  case 36:
+    frame->number = (uint64_t)syscall_poll((void *)frame->arg1, frame->arg2,
+                                           (int64_t)frame->arg3);
+    break;
+  case 37:
+    frame->number =
+        (uint64_t)syscall_fcntl(frame->arg1, frame->arg2, frame->arg3);
+    break;
+  case 38:
+    frame->number = (uint64_t)syscall_nanosleep((const void *)frame->arg1,
+                                                (void *)frame->arg2);
+    break;
+  case 39:
+    frame->number =
+        (uint64_t)syscall_clock_gettime(frame->arg1, (void *)frame->arg2);
+    break;
+  case 40:
+    frame->number =
+        (uint64_t)syscall_setsockopt(frame->arg1, frame->arg2, frame->arg3,
+                                     (const void *)frame->arg4, frame->arg5);
+    break;
+  case 41:
+    frame->number =
+        (uint64_t)syscall_getsockopt(frame->arg1, frame->arg2, frame->arg3,
+                                     (void *)frame->arg4, (void *)frame->arg5);
+    break;
+  case 42:
+    frame->number = (uint64_t)syscall_getsockname(
+        frame->arg1, (void *)frame->arg2, (void *)frame->arg3);
+    break;
+  case 43:
+    frame->number = (uint64_t)syscall_getpeername(
+        frame->arg1, (void *)frame->arg2, (void *)frame->arg3);
     break;
   default:
     frame->number = (uint64_t)(-ENOSYS);

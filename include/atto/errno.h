@@ -11,6 +11,7 @@
 #define ESRCH 3
 #define EBADF 9
 #define ECHILD 10
+#define EINTR 4
 #define EAGAIN 11
 #define EFAULT 14
 #define EBUSY 16
@@ -39,5 +40,7 @@
 #define ECONNRESET 104
 #define EISCONN 106
 #define ENOTCONN 107
+#define EINPROGRESS 115
+#define ENOPROTOOPT 92
 #define ETIMEDOUT 110
 #define ECONNREFUSED 111
