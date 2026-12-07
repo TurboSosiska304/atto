@@ -18,9 +18,11 @@ server_log=$(mktemp)
 case "$driver" in
 virtio)
   device=virtio-net-pci
+  netname=eth0
   ;;
 e1000)
   device=e1000
+  netname=eth1
   ;;
 *)
   echo "l2-check6: unknown driver: $driver" >&2
@@ -66,7 +68,7 @@ sleep 1
 
 for marker in \
   "atto: net eth" \
-  "atto: net eth0 ipv6-global=fec0::15" \
+  "atto: net $netname ipv6-global=fec0::15" \
   "ping6 reply from fec0::2" \
   "ping6 ok" \
   "udp6 echo ok" \

@@ -37,7 +37,7 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
 
 for marker in \
   "atto: e1000 ready mac=" \
-  "atto: net eth0 ipv6-global=fec0::15" \
+  "atto: net eth1 ipv6-global=fec0::15" \
   "ping6 ok" \
   "udp6 echo ok" \
   "atto: halting"; do
