@@ -35,6 +35,18 @@ int strncmp(const char *a, const char *b, size_t n) {
   return 0;
 }
 
+int memcmp(const void *left, const void *right, size_t count) {
+  const unsigned char *a = left;
+  const unsigned char *b = right;
+  size_t i;
+
+  for (i = 0; i < count; i++) {
+    if (a[i] != b[i])
+      return (int)a[i] - (int)b[i];
+  }
+  return 0;
+}
+
 void *memcpy(void *dst, const void *src, size_t n) {
   unsigned char *d = (unsigned char *)dst;
   const unsigned char *s = (const unsigned char *)src;

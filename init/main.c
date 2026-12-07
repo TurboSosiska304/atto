@@ -12,6 +12,7 @@
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
 #include <atto/lapic.h>
+#include <atto/net.h>
 #include <atto/nvme.h>
 #include <atto/paging.h>
 #include <atto/panic.h>
@@ -235,9 +236,12 @@ void kernel_main(const struct boot_info *info) {
   else
     printk("atto: no pci devices\n");
 
+  net_init();
   (void)ahci_init();
   (void)nvme_init();
   (void)xhci_init();
+  net_configure_default();
+  net_print_devices();
   partition_scan_all();
   block_publish_devices();
   block_print_devices();

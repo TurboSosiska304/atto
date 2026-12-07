@@ -69,6 +69,13 @@ add_executable(atto.elf
   fs/initramfs.c
   fs/pipe.c
   fs/vfs.c
+  net/arp.c
+  net/icmp.c
+  net/ipv4.c
+  net/loopback.c
+  net/net.c
+  net/socket.c
+  net/udp.c
   init/main.c
   kernel/panic.c
   kernel/sched.c
@@ -159,6 +166,8 @@ set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
 set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
+set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
+set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -364,6 +373,36 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_PING_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_PING_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/ping.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ping.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user ping"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_UDPECHO_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_UDPECHO_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/udpecho.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/udpecho.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user udpecho"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -428,6 +467,12 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_PING_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/ping"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_UDPECHO_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/udpecho"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -445,6 +490,8 @@ add_custom_command(
           "${ATTO_USBTEST_ELF}"
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
+          "${ATTO_PING_ELF}"
+          "${ATTO_UDPECHO_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM

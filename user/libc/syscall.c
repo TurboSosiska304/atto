@@ -53,6 +53,21 @@ static inline long syscall4(long n, long a1, long a2, long a3, long a4) {
   return ret;
 }
 
+static inline long syscall6(long n, long a1, long a2, long a3, long a4, long a5,
+                            long a6) {
+  long ret;
+  register long r10 __asm__("r10") = a4;
+  register long r8 __asm__("r8") = a5;
+  register long r9 __asm__("r9") = a6;
+
+  __asm__ volatile("syscall"
+                   : "=a"(ret)
+                   : "a"(n), "D"(a1), "S"(a2), "d"(a3), "r"(r10), "r"(r8),
+                     "r"(r9)
+                   : "rcx", "r11", "memory");
+  return ret;
+}
+
 long write(int fd, const void *buf, size_t count) {
   return syscall3(1, (long)fd, (long)buf, (long)count);
 }
@@ -140,4 +155,52 @@ unsigned long signal(int sig, unsigned long handler) {
 
 int sync(void) {
   return (int)syscall0(22);
+}
+
+int socket(int domain, int type, int protocol) {
+  return (int)syscall3(23, (long)domain, (long)type, (long)protocol);
+}
+
+int bind(int fd, const struct sockaddr_in *address, unsigned int length) {
+  return (int)syscall3(24, (long)fd, (long)address, (long)length);
+}
+
+int connect(int fd, const struct sockaddr_in *address, unsigned int length) {
+  return (int)syscall3(25, (long)fd, (long)address, (long)length);
+}
+
+long sendto(int fd, const void *buffer, size_t length, int flags,
+            const struct sockaddr_in *address, unsigned int address_length) {
+  return syscall6(26, (long)fd, (long)buffer, (long)length, (long)flags,
+                  (long)address, (long)address_length);
+}
+
+long recvfrom(int fd, void *buffer, size_t length, int flags,
+              struct sockaddr_in *address, unsigned int *address_length) {
+  return syscall6(27, (long)fd, (long)buffer, (long)length, (long)flags,
+                  (long)address, (long)address_length);
+}
+
+long send(int fd, const void *buffer, size_t length, int flags) {
+  return syscall4(28, (long)fd, (long)buffer, (long)length, (long)flags);
+}
+
+long recv(int fd, void *buffer, size_t length, int flags) {
+  return syscall4(29, (long)fd, (long)buffer, (long)length, (long)flags);
+}
+
+unsigned short htons(unsigned short value) {
+  return __builtin_bswap16(value);
+}
+
+unsigned short ntohs(unsigned short value) {
+  return __builtin_bswap16(value);
+}
+
+unsigned int htonl(unsigned int value) {
+  return __builtin_bswap32(value);
+}
+
+unsigned int ntohl(unsigned int value) {
+  return __builtin_bswap32(value);
 }
