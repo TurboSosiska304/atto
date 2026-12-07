@@ -4,9 +4,8 @@ This document describes the storage and input stack: PCI discovery, the block
 layer, MBR/GPT partitions, the AHCI and NVMe drivers, xHCI USB mass storage
 and HID, the PS/2 keyboard, and the read-write ext2 filesystem.
 
-AHCI and NVMe complete commands through MSI or MSI-X interrupts. The xHCI
-event ring and the input devices are polled. That keeps USB and input simple
-while the interrupt layer is validated on storage first.
+AHCI, NVMe, and xHCI complete their I/O through MSI or MSI-X interrupts. The
+input devices are polled.
 
 ## Layers
 
@@ -147,9 +146,10 @@ The driver reads the device and configuration descriptors over EP0.
   8-byte boot report is decoded with Shift and Caps Lock, and US-layout ASCII
   is injected into the console input ring.
 
-The event ring is polled from the console input path. Port status change
-events are ignored, and there is no hub, hotplug, disconnect, or mouse support
-yet.
+The event ring uses MSI or MSI-X: the handler clears IMAN.IP and wakes the
+event waiters. If MSI programming fails, the console input path and the
+transfer waiters fall back to polling. Port status change events are ignored,
+and there is no hub, hotplug, disconnect, or mouse support yet.
 
 ## PS/2 keyboard
 
@@ -222,8 +222,8 @@ verifies that `pwd` reaches the shell.
 
 ## Limitations
 
-- AHCI/NVMe use interrupts when MSI is available; the xHCI event ring and input
-  devices are polled.
+- AHCI/NVMe/xHCI use interrupts when MSI is available; the input devices are
+  polled.
 - AHCI: one command at a time per port; no NCQ, hotplug, or ATAPI.
 - NVMe: one controller and one namespace; PRP1 only; no admin error recovery
   or controller shutdown.

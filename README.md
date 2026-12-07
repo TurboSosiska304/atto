@@ -131,10 +131,11 @@ drop from root to a regular user. File descriptors are shared through `dup` and
 termination signals. `fork` uses copy-on-write user pages, and user address
 spaces are freed on `execve` and task exit. PCI devices are enumerated, and a
 block layer serves SATA disks through AHCI, NVMe namespaces, and USB flash
-drives through xHCI mass storage. AHCI and NVMe complete I/O through MSI or
-MSI-X interrupts, with a polling fallback. MBR and GPT partitions appear as
-`/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2 keyboards
-feed the console, and a read-write ext2 filesystem is mounted at `/mnt`.
+drives through xHCI mass storage. AHCI, NVMe, and xHCI complete I/O through
+MSI or MSI-X interrupts, with a polling fallback. MBR and GPT partitions appear
+as `/dev/sda1`, `/dev/nvme0n1p1`, and similar nodes. USB HID and PS/2
+keyboards feed the console, and a read-write ext2 filesystem with timestamps
+and sync is mounted at `/mnt`.
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
@@ -167,6 +168,7 @@ the serial port.
 - [x] NVMe block driver
 - [x] xHCI host controller and USB mass storage
 - [x] MSI/MSI-X and interrupt-driven AHCI/NVMe I/O
+- [x] xHCI MSI/MSI-X event ring
 - [x] MBR and GPT partition parsing
 - [x] USB HID boot keyboard and PS/2 keyboard
 - [x] Read-write ext2 with timestamps and sync mounted at `/mnt`
