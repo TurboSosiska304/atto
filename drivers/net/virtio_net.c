@@ -39,7 +39,7 @@
 #define VIRTQ_DESC_F_NEXT 1
 #define VIRTQ_DESC_F_WRITE 2
 
-#define VIRTIO_NET_HDR_LEN 10
+#define VIRTIO_NET_HDR_LEN 12
 #define VIRTIO_NET_QUEUE_RX 0
 #define VIRTIO_NET_QUEUE_TX 1
 #define VIRTIO_NET_QUEUE_SIZE 16
@@ -589,13 +589,14 @@ static bool virtio_net_probe_device(const struct pci_device *pci) {
       dev->netdev.mac[i] = virtio_read8(&dev->device_cfg->mac[i]);
   }
 
-  virtio_set_status(
-      dev, (uint8_t)(virtio_get_status(dev) | VIRTIO_STATUS_DRIVER_OK));
   virtio_write16(&dev->common->queue_select, VIRTIO_NET_QUEUE_RX);
   virtio_write16(&dev->common->queue_enable, 1);
   virtio_write16(&dev->common->queue_select, VIRTIO_NET_QUEUE_TX);
   virtio_write16(&dev->common->queue_enable, 1);
   virtio_rx_refill(dev);
+
+  virtio_set_status(
+      dev, (uint8_t)(virtio_get_status(dev) | VIRTIO_STATUS_DRIVER_OK));
 
   if (!net_register(&dev->netdev)) {
     printk("virtio-net: net_register failed\n");
