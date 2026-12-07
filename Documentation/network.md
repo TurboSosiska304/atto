@@ -100,13 +100,33 @@ The kernel socket table uses a new `struct file` type so `read`/`write` and
 | 29 | `recv(fd, buf, len)` |
 | 30 | `setsockopt` / `getsockopt` (only if needed) |
 
-`struct sockaddr_in` uses the usual 16-bit family, big-endian port, and
-32-bit address. Helper functions `htons`, `htonl`, `ntohs`, `ntohl` live in
-libc.
+Initial constants and layout:
+
+```c
+#define AF_INET 2
+#define SOCK_STREAM 1
+#define SOCK_DGRAM 2
+#define IPPROTO_ICMP 1
+#define IPPROTO_UDP 17
+
+struct sockaddr_in {
+  uint16_t sin_family;
+  uint16_t sin_port;   /* network byte order */
+  uint32_t sin_addr;   /* network byte order */
+  uint8_t sin_zero[8];
+};
+```
+
+Helper functions `htons`, `htonl`, `ntohs`, and `ntohl` live in libc.
+`sendto` and `recvfrom` accept a NULL address for connected sockets.
 
 Ping uses `socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)` as a Linux-style ping
 socket, restricted to root. This avoids a raw-packet API in the first stage.
 UDP echo uses `SOCK_DGRAM` and `bind`/`recvfrom`/`sendto`.
+
+A socket read blocks until a datagram is queued or the socket is closed.
+The first implementation can use the existing interrupt/poll wait pattern;
+proper wait queues are a later improvement.
 
 ## Userland
 
