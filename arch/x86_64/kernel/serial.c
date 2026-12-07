@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/boot.h>
 #include <atto/console.h>
+#include <atto/fb.h>
 #include <atto/ps2.h>
 #include <atto/xhci.h>
 
@@ -57,7 +59,7 @@ void console_poll_input(void) {
   xhci_poll();
 }
 
-void console_init(void) {
+void console_init(const struct boot_info *info) {
   outb(COM1_BASE + 1, 0x00);
   outb(COM1_BASE + 3, 0x80);
   outb(COM1_BASE + 0, 0x01);
@@ -65,6 +67,9 @@ void console_init(void) {
   outb(COM1_BASE + 3, 0x03);
   outb(COM1_BASE + 2, 0xc7);
   outb(COM1_BASE + 4, 0x03);
+
+  if (info != NULL && info->framebuffer_available)
+    (void)fb_init(&info->framebuffer);
 }
 
 void console_putc(char c) {
@@ -75,6 +80,7 @@ void console_putc(char c) {
 
   serial_wait_for_tx();
   outb(COM1_BASE, (uint8_t)c);
+  fb_putc(c);
 }
 
 void console_write(const char *text) {

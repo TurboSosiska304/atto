@@ -34,6 +34,21 @@ struct boot_module {
   const char *path;
 };
 
+struct boot_framebuffer {
+  void *address;
+  uint64_t width;
+  uint64_t height;
+  uint64_t pitch;
+  uint16_t bpp;
+  uint8_t memory_model;
+  uint8_t red_mask_size;
+  uint8_t red_mask_shift;
+  uint8_t green_mask_size;
+  uint8_t green_mask_shift;
+  uint8_t blue_mask_size;
+  uint8_t blue_mask_shift;
+};
+
 struct boot_info {
   bool hhdm_available;
   uint64_t hhdm_offset;
@@ -42,6 +57,8 @@ struct boot_info {
   uint64_t module_count;
   const struct boot_module *modules;
   uint64_t framebuffer_count;
+  bool framebuffer_available;
+  struct boot_framebuffer framebuffer;
   uint64_t executable_physical_base;
   uint64_t executable_virtual_base;
 };

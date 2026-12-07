@@ -61,6 +61,8 @@ add_executable(atto.elf
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/xhci.c
+  drivers/video/fb.c
+  drivers/video/font8x8.c
   fs/ext2.c
   fs/file.c
   fs/initramfs.c
@@ -526,6 +528,12 @@ add_custom_target(ps2-check
 
 add_custom_target(ext2-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ext2-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(fb-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/fb-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

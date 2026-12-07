@@ -114,8 +114,29 @@ void limine_main(void) {
     info.memmap = atto_memmap;
   }
 
-  if (framebuffer_request.response != NULL)
-    info.framebuffer_count = framebuffer_request.response->framebuffer_count;
+  if (framebuffer_request.response != NULL) {
+    const struct limine_framebuffer_response *response =
+        framebuffer_request.response;
+
+    info.framebuffer_count = response->framebuffer_count;
+    if (response->framebuffer_count > 0 && response->framebuffers[0] != NULL) {
+      const struct limine_framebuffer *framebuffer = response->framebuffers[0];
+
+      info.framebuffer.address = framebuffer->address;
+      info.framebuffer.width = framebuffer->width;
+      info.framebuffer.height = framebuffer->height;
+      info.framebuffer.pitch = framebuffer->pitch;
+      info.framebuffer.bpp = framebuffer->bpp;
+      info.framebuffer.memory_model = framebuffer->memory_model;
+      info.framebuffer.red_mask_size = framebuffer->red_mask_size;
+      info.framebuffer.red_mask_shift = framebuffer->red_mask_shift;
+      info.framebuffer.green_mask_size = framebuffer->green_mask_size;
+      info.framebuffer.green_mask_shift = framebuffer->green_mask_shift;
+      info.framebuffer.blue_mask_size = framebuffer->blue_mask_size;
+      info.framebuffer.blue_mask_shift = framebuffer->blue_mask_shift;
+      info.framebuffer_available = framebuffer->address != NULL;
+    }
+  }
 
   if (module_request.response != NULL) {
     uint64_t count = module_request.response->module_count;

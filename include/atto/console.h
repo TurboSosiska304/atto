@@ -6,7 +6,9 @@
 
 #include <stdbool.h>
 
-void console_init(void);
+struct boot_info;
+
+void console_init(const struct boot_info *info);
 void console_putc(char c);
 void console_write(const char *text);
 bool console_try_read(char *c);
@@ -14,5 +16,5 @@ bool console_try_read(char *c);
 /** Inject a character into the console input queue. */
 void console_inject_char(char c);
 
-/** Poll polled input devices (USB keyboard). */
+/** Poll polled input devices (PS/2 and USB keyboard). */
 void console_poll_input(void);
