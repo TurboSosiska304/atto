@@ -21,6 +21,7 @@
 #define NET_ETHERTYPE_IPV4 0x0800
 #define NET_ETHERTYPE_ARP 0x0806
 #define NET_IPPROTO_ICMP 1
+#define NET_IPPROTO_TCP 6
 #define NET_IPPROTO_UDP 17
 
 /* Addresses are stored so that storing the uint32_t on little-endian x86

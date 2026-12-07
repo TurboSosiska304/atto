@@ -107,6 +107,8 @@ void net_poll(void) {
     if (device->up && device->ops != NULL && device->ops->poll != NULL)
       device->ops->poll(device);
   }
+
+  net_tcp_tick();
 }
 
 void net_receive(struct net_device *device, const void *frame, size_t length) {
