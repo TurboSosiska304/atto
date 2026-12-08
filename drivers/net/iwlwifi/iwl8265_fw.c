@@ -130,6 +130,12 @@ int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out) {
         local.fw_ver_api = rd_le32(buf + payload + 8);
       }
       break;
+    case IWL_UCODE_TLV_PHY_SKU:
+      if (length == 4) {
+        local.phy_sku = rd_le32(buf + payload);
+        local.has_phy_sku = 1;
+      }
+      break;
     default:
       break;
     }

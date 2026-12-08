@@ -713,11 +713,14 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
     count++;
   }
 
-  /* Release processed buffers back to hardware (one slot empty). */
+  /*
+   * Release processed buffers. OpenBSD iwm_notif_intr() writes
+   * (hw-1) & ~7 to FH_RSCSR_CHNL0_WPTR (8-aligned, descriptor index units).
+   */
   {
-    uint16_t w = (uint16_t)((dev->rx_read + IWL8265_RX_BUFS - 1U) &
-                            (IWL8265_RX_BUFS - 1));
-    iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, w);
+    uint16_t w = (dev->rx_read == 0) ? (uint16_t)(IWL8265_RX_BUFS - 1U)
+                                     : (uint16_t)(dev->rx_read - 1U);
+    iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, (uint32_t)(w & ~7U));
   }
 }
 
@@ -754,6 +757,54 @@ static void iwl8265_rx_dump(struct iwl8265 *dev, const char *tag) {
     printk("atto: iwl8265 rx %s bd[0]=0x%x bd[1]=0x%x\n", tag,
            (unsigned int)dev->rx_bd[0], (unsigned int)dev->rx_bd[1]);
   }
+}
+
+static void iwl8265_nic_config(struct iwl8265 *dev) {
+  uint32_t radio_type;
+  uint32_t radio_step;
+  uint32_t radio_dash;
+  uint32_t reg_val = 0;
+  uint32_t mask;
+  uint32_t val;
+  uint32_t hw_rev;
+
+  if (dev == NULL || dev->regs == NULL)
+    return;
+
+  hw_rev = iwl_read32(dev, IWM_CSR_HW_REV);
+  radio_type = (dev->fw.phy_sku & IWM_FW_PHY_CFG_RADIO_TYPE) >>
+               IWM_FW_PHY_CFG_RADIO_TYPE_POS;
+  radio_step = (dev->fw.phy_sku & IWM_FW_PHY_CFG_RADIO_STEP) >>
+               IWM_FW_PHY_CFG_RADIO_STEP_POS;
+  radio_dash = (dev->fw.phy_sku & IWM_FW_PHY_CFG_RADIO_DASH) >>
+               IWM_FW_PHY_CFG_RADIO_DASH_POS;
+
+  reg_val |= IWM_CSR_HW_REV_STEP(hw_rev)
+             << IWM_CSR_HW_IF_CONFIG_REG_POS_MAC_STEP;
+  reg_val |= IWM_CSR_HW_REV_DASH(hw_rev)
+             << IWM_CSR_HW_IF_CONFIG_REG_POS_MAC_DASH;
+  reg_val |= radio_type << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_TYPE;
+  reg_val |= radio_step << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_STEP;
+  reg_val |= radio_dash << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_DASH;
+
+  mask = IWM_CSR_HW_IF_CONFIG_REG_MSK_MAC_DASH |
+         IWM_CSR_HW_IF_CONFIG_REG_MSK_MAC_STEP |
+         IWM_CSR_HW_IF_CONFIG_REG_MSK_PHY_STEP |
+         IWM_CSR_HW_IF_CONFIG_REG_MSK_PHY_DASH |
+         IWM_CSR_HW_IF_CONFIG_REG_MSK_PHY_TYPE |
+         IWM_CSR_HW_IF_CONFIG_REG_BIT_RADIO_SI |
+         IWM_CSR_HW_IF_CONFIG_REG_BIT_MAC_SI;
+
+  val = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
+  val &= ~mask;
+  val |= reg_val;
+  iwl_write32(dev, IWM_CSR_HW_IF_CONFIG_REG, val);
+
+  printk(
+      "atto: iwl8265 nic_config hw_rev=0x%x phy_sku=0x%x has_phy=%s cfg=0x%x\n",
+      (unsigned int)hw_rev, (unsigned int)dev->fw.phy_sku,
+      dev->fw.has_phy_sku ? "yes" : "no",
+      (unsigned int)iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG));
 }
 
 static bool iwl8265_rx_init(struct iwl8265 *dev) {
@@ -881,10 +932,15 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
               IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
   iwl_write32(dev, IWM_CSR_INT, ~0U);
 
+  iwl8265_nic_config(dev);
+
   if (!iwl8265_rx_init(dev)) {
     printk("atto: iwl8265 rx init failed\n");
     return -EIO;
   }
+
+  /* OpenBSD iwm_nic_init(): set shadow reg ctrl before fw load. */
+  iwl8265_set_bits(dev, IWM_CSR_MAC_SHADOW_REG_CTRL, 0x800fffffU);
 
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
