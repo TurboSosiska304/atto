@@ -96,7 +96,9 @@ static bool load_segment(uint64_t cr3, const uint8_t *image, size_t image_size,
     return false;
 
   segment_end = vaddr + phdr->p_memsz;
-  if (segment_end >= USER_LIMIT || segment_end > USER_STACK_BASE)
+  if (segment_end > USER_LIMIT)
+    return false;
+  if (vaddr < USER_STACK_TOP && segment_end > USER_STACK_BASE)
     return false;
 
   page_start = align_down_page(vaddr);
@@ -306,6 +308,34 @@ static bool elf_validate(const struct elf64_ehdr *header, size_t image_size) {
   return true;
 }
 
+static bool phdr_runtime_addr(const uint8_t *image, size_t image_size,
+                              uint64_t bias, uint64_t *phdr_addr) {
+  const struct elf64_ehdr *header = (const struct elf64_ehdr *)image;
+  uint16_t index;
+  uint64_t phoff = header->e_phoff;
+  uint64_t phsize = (uint64_t)header->e_phentsize * (uint64_t)header->e_phnum;
+
+  (void)image_size;
+  for (index = 0; index < header->e_phnum; index++) {
+    const struct elf64_phdr *phdr =
+        (const struct elf64_phdr *)(image + header->e_phoff +
+                                    (uint64_t)index * header->e_phentsize);
+    uint64_t offset;
+
+    if (phdr->p_type != ELF_PT_LOAD)
+      continue;
+    if (phoff < phdr->p_offset)
+      continue;
+    offset = phoff - phdr->p_offset;
+    if (offset > phdr->p_filesz || phsize > phdr->p_filesz - offset)
+      continue;
+    *phdr_addr = bias + phdr->p_vaddr + offset;
+    return true;
+  }
+
+  return false;
+}
+
 static bool load_elf_image(uint64_t cr3, const uint8_t *image,
                            size_t image_size, uint64_t bias,
                            uint64_t *entry_out, uint64_t *min_vaddr_out,
@@ -441,7 +471,8 @@ bool user_load_program(const char *path, const struct user_args *args,
                       &min_vaddr, &found_load))
     goto fail;
 
-  phdr_addr = main_bias + min_vaddr + header->e_phoff;
+  if (!phdr_runtime_addr(image, image_size, main_bias, &phdr_addr))
+    phdr_addr = main_bias + min_vaddr + header->e_phoff;
 
   for (index = 0; index < header->e_phnum; index++) {
     const struct elf64_phdr *phdr =
