@@ -104,6 +104,12 @@ jobs:
       - name: Debug Linux ABI check
         run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug static musl check
+        run: ./tools/musl-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug SSE context check
+        run: ./tools/sse-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug POSIX wait/select check
         run: ./tools/posix-check.sh build/x86_64-debug/atto.iso
 
