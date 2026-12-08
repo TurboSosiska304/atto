@@ -30,7 +30,8 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - Full GNU symbol versioning and `ldconfig` caching.
 - File-backed `MAP_SHARED` writes and mmap of block devices.
 - Package manager and coreutils; these follow after the dynamic loader.
-- Kernel extensions (`.ao`) and their loader; a separate later milestone.
+- Kernel extensions (`.ao`) loader, symbol exports, signing code, and
+  tooling; a separate later milestone (the ABI document is done in 0.3.0).
 
 ## Method
 
@@ -90,3 +91,8 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   `WUNTRACED`/`WCONTINUED`, Ctrl-Z/SIGTSTP for the foreground group, and atto
   shell `jobs`/`fg`/`bg`/`&`. Real X1 validation is still pending. See
   `Documentation/job-control.md`.
+- The `.ao` kernel-extension ABI document is done (0.3.0 scope: documentation
+  only). It defines the `ET_REL` container, `.atto.modinfo` metadata,
+  relocations, validation, and signing policy as the contract for the 0.4.0
+  loader. No loader/signing code ships in 0.3.0. See
+  `Documentation/ao-abi.md`.
