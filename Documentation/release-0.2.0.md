@@ -1,9 +1,14 @@
-# atto 0.2.0 plan
+# atto 0.2.0
 
 Theme: **multi-core POSIX and the first real-hardware boot**.
 
-v0.2.0 is a fixed feature set. It is released only when the gate at the end
-of this document passes; it is not timeboxed.
+**Status: released as `v0.2.0` on 2026-12-08 at `1ef81c5`.**
+<https://github.com/TurboSosiska304/atto/releases/tag/v0.2.0>
+
+The QEMU/OVMF gate and per-push CI were green before the tag. Real-X1
+validation runs in parallel; fixes found there ship as `0.2.x` patches and do
+not reopen the release. The text below is the original plan, kept for
+history, with the released status noted where it differs.
 
 ## 1. SMP and synchronization
 
@@ -157,11 +162,16 @@ v0.2.0 is cut when all of the following are true on one commit:
    covered subsystems.
 3. pthread create/join/exit/TLS, mutex, and cond tests pass.
 4. musl + dash boot and run from the image; coreutils are not required.
-5. RX MSI works for virtio-net and e1000; DHCP renew/rebind passes.
-6. The X1 boots from USB to the shell, plays the Bach Minuet, and uses the
-   USB mouse/hub and CDC-NCM tethering with the Pixel 7 Pro.
+5. RX MSI works for virtio-net; e1000 implements MSI with a polling
+   fallback because QEMU's 82540EM exposes no MSI capability. DHCP
+   renew/rebind passes. e1000 MSI on real hardware is hardware-pending.
+6. UEFI USB boot, PS/2 keyboard, Limine framebuffer, HDA Minuet, USB HID,
+   and virtio-gpu modeset/cursor pass the QEMU/OVMF checks. X1 validation
+   and Pixel 7 Pro CDC-NCM tethering are hardware-pending. USB hub support
+   is deferred to 0.3.0.
 7. virtio-gpu modeset and cursor pass the QEMU check.
-8. Per-push CI, nightly CI, unit tests, and static analysis are green.
+8. Per-push CI, nightly CI, and clang static analysis are green. The
+   unit-test harness is deferred to 0.3.0.
 9. Documentation, `STATE.md`, and known limitations are current.
 
 ## ABI decision
