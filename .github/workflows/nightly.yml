@@ -23,7 +23,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            clang lld clang-format cmake ninja-build \
+            clang clang-tidy lld clang-format cmake ninja-build \
             qemu-system-x86 qemu-utils ovmf xorriso cpio curl tar make python3 \
             mtools dosfstools gdisk \
             netcat-openbsd iproute2
@@ -45,6 +45,9 @@ jobs:
 
       - name: Build USB image (x86_64-release)
         run: cmake --build --preset x86_64-release --target usb-image
+
+      - name: Debug static analysis
+        run: ./tools/static-analysis.sh build/x86_64-debug --all
 
       - name: Debug smoke
         run: ./tools/smoke.sh build/x86_64-debug/atto.iso boot

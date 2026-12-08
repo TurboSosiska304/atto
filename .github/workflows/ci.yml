@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            clang lld clang-format cmake ninja-build \
+            clang clang-tidy lld clang-format cmake ninja-build \
             qemu-system-x86 qemu-utils ovmf xorriso cpio curl tar make python3 \
             mtools dosfstools gdisk \
             netcat-openbsd iproute2
@@ -63,6 +63,17 @@ jobs:
           echo "Checking formatting:"
           printf '%s\n' "$files"
           printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 clang-format --dry-run --Werror
+
+      - name: Static analysis (changed C files)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          ./tools/static-analysis.sh build/x86_64-debug "$base"
 
       - name: Smoke test
         run: ./tools/smoke.sh build/x86_64-debug/atto.iso boot

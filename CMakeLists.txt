@@ -985,6 +985,12 @@ add_custom_target(virtio-gpu-check
   USES_TERMINAL
 )
 
+add_custom_target(static-analysis
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/static-analysis.sh"
+          "${CMAKE_BINARY_DIR}" --all
+  USES_TERMINAL
+)
+
 add_custom_target(net-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
