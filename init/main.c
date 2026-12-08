@@ -13,6 +13,7 @@
 #include <atto/gdt.h>
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
+#include <atto/ioapic.h>
 #include <atto/lapic.h>
 #include <atto/net.h>
 #include <atto/nvme.h>
@@ -316,6 +317,10 @@ void kernel_main(const struct boot_info *info) {
     if (timer_count == 0)
       printk("atto: lapic timer using fallback count=%u\n",
              (unsigned int)lapic_timer_initial_count());
+    if (ioapic_init(info))
+      ps2_enable_irqs();
+    else
+      printk("atto: ioapic unavailable, ps2 polling\n");
   }
 
   if (pci_init())
