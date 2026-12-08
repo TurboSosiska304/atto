@@ -76,6 +76,7 @@ add_executable(atto.elf
   arch/x86_64/kernel/user.c
   block/block.c
   block/partition.c
+  block/partition_parse.c
   drivers/ata/ahci.c
   drivers/audio/hda.c
   drivers/input/ps2.c
@@ -91,6 +92,7 @@ add_executable(atto.elf
   drivers/video/font8x8.c
   drivers/video/virtio_gpu.c
   fs/ext2.c
+  fs/ext2_bitmap.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
@@ -98,7 +100,9 @@ add_executable(atto.elf
   net/arp.c
   net/checksum.c
   net/dhcp.c
+  net/dhcp_parse.c
   net/dns.c
+  net/dns_parse.c
   net/icmp.c
   net/icmpv6.c
   net/ipv4.c

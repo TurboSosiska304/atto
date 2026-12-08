@@ -21,11 +21,41 @@ void test_page_ref_set_get(void);
 void test_page_ref_inc_dec(void);
 void test_page_ref_dec_to_zero(void);
 void test_page_ref_out_of_range(void);
+void test_page_ref_page_alignment(void);
+void test_page_ref_saturates_at_uint16_max(void);
+void test_page_ref_dec_from_zero_stays_zero(void);
+void test_page_ref_independent_pages(void);
+void test_page_ref_high_boundary(void);
 
 void test_checksum_empty(void);
 void test_checksum_known(void);
 void test_checksum_odd_length(void);
 void test_checksum_parts_match_contiguous(void);
+
+void test_dns_encode_simple_name(void);
+void test_dns_encode_rejects_invalid_names(void);
+void test_dns_encode_respects_buffer_size(void);
+void test_dns_skip_name_plain_and_compressed(void);
+void test_dns_skip_name_rejects_malformed(void);
+void test_dns_name_equals_plain(void);
+void test_dns_name_equals_compressed_pointer(void);
+void test_dns_name_equals_rejects_truncated(void);
+
+void test_dhcp_build_discover_layout(void);
+void test_dhcp_parse_offer(void);
+void test_dhcp_parse_rejects_bad_packets(void);
+void test_dhcp_parse_rejects_truncated_option(void);
+
+void test_partition_mbr_signature(void);
+void test_partition_mbr_protective(void);
+void test_partition_parse_mbr_entries(void);
+void test_partition_parse_mbr_rejects_bad_sector(void);
+void test_partition_crc32_known_vector(void);
+
+void test_ext2_bitmap_set_test_clear(void);
+void test_ext2_bitmap_bit_positions(void);
+void test_ext2_bitmap_clear_isolated(void);
+void test_ext2_bitmap_high_index(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -39,11 +69,41 @@ int main(void) {
   RUN_TEST(test_page_ref_inc_dec);
   RUN_TEST(test_page_ref_dec_to_zero);
   RUN_TEST(test_page_ref_out_of_range);
+  RUN_TEST(test_page_ref_page_alignment);
+  RUN_TEST(test_page_ref_saturates_at_uint16_max);
+  RUN_TEST(test_page_ref_dec_from_zero_stays_zero);
+  RUN_TEST(test_page_ref_independent_pages);
+  RUN_TEST(test_page_ref_high_boundary);
 
   RUN_TEST(test_checksum_empty);
   RUN_TEST(test_checksum_known);
   RUN_TEST(test_checksum_odd_length);
   RUN_TEST(test_checksum_parts_match_contiguous);
+
+  RUN_TEST(test_dns_encode_simple_name);
+  RUN_TEST(test_dns_encode_rejects_invalid_names);
+  RUN_TEST(test_dns_encode_respects_buffer_size);
+  RUN_TEST(test_dns_skip_name_plain_and_compressed);
+  RUN_TEST(test_dns_skip_name_rejects_malformed);
+  RUN_TEST(test_dns_name_equals_plain);
+  RUN_TEST(test_dns_name_equals_compressed_pointer);
+  RUN_TEST(test_dns_name_equals_rejects_truncated);
+
+  RUN_TEST(test_dhcp_build_discover_layout);
+  RUN_TEST(test_dhcp_parse_offer);
+  RUN_TEST(test_dhcp_parse_rejects_bad_packets);
+  RUN_TEST(test_dhcp_parse_rejects_truncated_option);
+
+  RUN_TEST(test_partition_mbr_signature);
+  RUN_TEST(test_partition_mbr_protective);
+  RUN_TEST(test_partition_parse_mbr_entries);
+  RUN_TEST(test_partition_parse_mbr_rejects_bad_sector);
+  RUN_TEST(test_partition_crc32_known_vector);
+
+  RUN_TEST(test_ext2_bitmap_set_test_clear);
+  RUN_TEST(test_ext2_bitmap_bit_positions);
+  RUN_TEST(test_ext2_bitmap_clear_isolated);
+  RUN_TEST(test_ext2_bitmap_high_index);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {
