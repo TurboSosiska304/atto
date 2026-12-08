@@ -36,7 +36,7 @@ int main(int argc, char **argv, char **envp) {
   (void)argv;
   (void)envp;
 
-  fd = open("/mnt/hello.txt", O_CREAT | O_RDWR);
+  fd = open("/mnt/hello.txt", O_CREAT | O_RDWR, 0644);
   if (fd < 0)
     fail("ext2test: create failed\n");
 

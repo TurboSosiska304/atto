@@ -512,6 +512,7 @@ bool ahci_init(void) {
       name[1] = 'd';
       name[2] = (char)('a' + found);
       name[3] = '\0';
+      length = 3;
 
       if (init_port(controller, port, name))
         found++;

@@ -2570,7 +2570,6 @@ void syscall_dispatch(struct syscall_frame *frame) {
         else
           base = file->offset;
       } else {
-        base = 0;
         ret = -EINVAL;
         break;
       }

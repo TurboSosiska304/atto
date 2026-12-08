@@ -31,7 +31,7 @@ static inline long raw_syscall3(long n, long a1, long a2, long a3) {
 }
 
 int main(int argc, char **argv) {
-  struct stat st;
+  struct stat st = {0};
   struct timespec ts;
   char cwd[64];
   long r;
