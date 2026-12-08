@@ -3,6 +3,14 @@ project(atto LANGUAGES C ASM)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(ATTO_BUILD_HOST_TESTS "Build host-side unit tests" OFF)
+
+if(ATTO_BUILD_HOST_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+  return()
+endif()
+
 if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
   message(FATAL_ERROR "atto currently supports x86_64 only")
 endif()
@@ -88,6 +96,7 @@ add_executable(atto.elf
   fs/pipe.c
   fs/vfs.c
   net/arp.c
+  net/checksum.c
   net/dhcp.c
   net/dns.c
   net/icmp.c
@@ -1109,4 +1118,10 @@ add_custom_target(smp-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/smp-check.sh" "${ATTO_ISO}" 4
   DEPENDS iso
   VERBATIM
+)
+
+add_custom_target(check-unit
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/unit-test.sh"
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  USES_TERMINAL
 )
