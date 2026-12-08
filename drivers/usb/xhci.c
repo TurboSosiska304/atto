@@ -135,6 +135,35 @@
 #define USB_CDC_NTB_MAX USB_CDC_MAX_NTB
 #define USB_CDC_RX_MAX_DATAGRAMS 16
 
+/* USB hub class. */
+#define USB_CLASS_HUB 0x09
+#define USB_DESC_HUB 0x29
+#define USB_DESC_SS_HUB 0x2a
+#define USB_REQ_GET_STATUS 0x00
+#define USB_REQ_CLEAR_FEATURE 0x01
+#define USB_REQ_SET_FEATURE 0x03
+#define USB_REQ_GET_HUB_DESCRIPTOR 0x06
+
+#define USB_HUB_FEATURE_PORT_POWER 8
+#define USB_HUB_FEATURE_C_PORT_CONNECTION 16
+#define USB_HUB_FEATURE_C_PORT_ENABLE 17
+#define USB_HUB_FEATURE_C_PORT_RESET 20
+
+#define USB_PORT_STAT_CONNECTION 0x0001U
+#define USB_PORT_STAT_ENABLE 0x0002U
+#define USB_PORT_STAT_RESET 0x0010U
+#define USB_PORT_STAT_POWER 0x0100U
+#define USB_PORT_STAT_LOW_SPEED 0x0200U
+#define USB_PORT_STAT_HIGH_SPEED 0x0400U
+
+#define USB_PORT_STAT_C_CONNECTION 0x0001U
+#define USB_PORT_STAT_C_ENABLE 0x0002U
+#define USB_PORT_STAT_C_RESET 0x0010U
+
+#define XHCI_MAX_SLOTS_TRACKED 32
+#define XHCI_MAX_ROOT_PORTS 16
+#define XHCI_MAX_HUB_PORTS 8
+
 #define CBW_SIGNATURE 0x43425355U
 #define CSW_SIGNATURE 0x53425355U
 
@@ -293,6 +322,58 @@ static struct xhci_cdc_net *g_cdc_net;
 
 static struct xhci_controller g_ctrl;
 static bool g_ctrl_ready;
+
+enum xhci_slot_kind {
+  XHCI_SLOT_NONE = 0,
+  XHCI_SLOT_MSD,
+  XHCI_SLOT_HID,
+  XHCI_SLOT_CDC,
+  XHCI_SLOT_HUB
+};
+
+struct xhci_slot_info {
+  enum xhci_slot_kind kind;
+  void *ptr;
+  uint8_t root_port;
+  uint8_t hub_slot;
+  uint8_t hub_port;
+};
+
+struct xhci_hub {
+  struct xhci_controller *ctrl;
+  uint8_t slot_id;
+  uint8_t root_port;
+  uint8_t speed;
+  uint16_t max_packet0;
+
+  uint8_t *input_ctx;
+  uint64_t input_ctx_phys;
+  uint8_t *device_ctx;
+  uint64_t device_ctx_phys;
+
+  struct xhci_ring ep0;
+  uint8_t *dma_buf;
+  uint64_t dma_buf_phys;
+
+  uint8_t num_ports;
+  uint8_t port_slot[XHCI_MAX_HUB_PORTS + 1];
+  enum xhci_slot_kind port_kind[XHCI_MAX_HUB_PORTS + 1];
+  bool port_connected[XHCI_MAX_HUB_PORTS + 1];
+};
+
+static struct xhci_slot_info g_slots[XHCI_MAX_SLOTS_TRACKED + 1];
+static struct xhci_hub *g_hubs[4];
+static uint8_t g_root_slot[XHCI_MAX_ROOT_PORTS + 1];
+static enum xhci_slot_kind g_root_kind[XHCI_MAX_ROOT_PORTS + 1];
+static bool g_root_connected[XHCI_MAX_ROOT_PORTS + 1];
+static bool g_hotplug_enabled;
+
+static void xhci_clear_slot_record(uint8_t slot_id);
+static void xhci_record_slot(uint8_t slot_id, enum xhci_slot_kind kind,
+                             void *ptr, uint8_t root_port, uint8_t hub_slot,
+                             uint8_t hub_port);
+struct xhci_hub;
+static void hub_enumerate_port(struct xhci_hub *hub, uint8_t port);
 
 static inline uint32_t mmio_read32(const void *base, uint32_t offset) {
   return *(volatile const uint32_t *)((const uint8_t *)base + offset);
@@ -704,43 +785,54 @@ static bool cmd_disable_slot(struct xhci_controller *ctrl, uint8_t slot_id) {
   return submit_command(ctrl, &trb, XHCI_TIMEOUT);
 }
 
-static bool cmd_address_device(struct xhci_controller *ctrl,
-                               struct xhci_device *dev) {
+static bool cmd_address_device(struct xhci_controller *ctrl, uint8_t slot_id,
+                               uint8_t speed, uint8_t root_port,
+                               uint32_t route_string, uint8_t parent_slot,
+                               uint8_t parent_port, bool mtt,
+                               uint16_t max_packet0, uint8_t *input_ctx,
+                               uint64_t input_ctx_phys, struct xhci_ring *ep0) {
   struct xhci_trb trb;
   uint8_t *ictl;
   uint8_t *slot;
-  uint8_t *ep0;
+  uint8_t *ep0_ctx;
   uint32_t ctx_size = ctrl->context_size;
+  uint32_t slot_dw0;
+  uint32_t slot_dw2 = 0;
 
-  memset(dev->input_ctx, 0, ctx_size * 33);
-  ictl = ctx_ptr(dev->input_ctx, 0, ctx_size);
-  slot = ctx_ptr(dev->input_ctx, 1, ctx_size);
-  ep0 = ctx_ptr(dev->input_ctx, 2, ctx_size);
+  memset(input_ctx, 0, ctx_size * 33);
+  ictl = ctx_ptr(input_ctx, 0, ctx_size);
+  slot = ctx_ptr(input_ctx, 1, ctx_size);
+  ep0_ctx = ctx_ptr(input_ctx, 2, ctx_size);
 
   /* Add slot and EP0 contexts. */
   ctx_set32(ictl, 0, 0);
   ctx_set32(ictl, 4, (1U << 0) | (1U << 1));
 
   /* Slot context. */
-  ctx_set32(slot, 0, (1U << 27) | ((uint32_t)dev->speed << 20));
-  ctx_set32(slot, 4, ((uint32_t)dev->port_id << 16));
+  slot_dw0 = (1U << 27) | ((uint32_t)speed << 20) | (route_string & 0xfffffU);
+  if (mtt)
+    slot_dw0 |= (1U << 25);
+  ctx_set32(slot, 0, slot_dw0);
+  ctx_set32(slot, 4, ((uint32_t)root_port << 16));
+  if (parent_slot != 0) {
+    slot_dw2 = ((uint32_t)parent_slot << 24) | ((uint32_t)parent_port << 16);
+  }
+  ctx_set32(slot, 8, slot_dw2);
 
   /* EP0 context. */
-  ctx_set32(ep0, 0, 0);
-  ctx_set32(ep0, 4,
-            ((uint32_t)dev->max_packet0 << 16) | (ep_type_bits(0, true) << 3) |
+  ctx_set32(ep0_ctx, 0, 0);
+  ctx_set32(ep0_ctx, 4,
+            ((uint32_t)max_packet0 << 16) | (ep_type_bits(0, true) << 3) |
                 (3U << 1));
-  ctx_set32(ep0, 8, (uint32_t)dev->ep0.phys | 1U);
-  ctx_set32(ep0, 12, (uint32_t)(dev->ep0.phys >> 32));
-  ctx_set32(ep0, 16, 8);
+  ctx_set32(ep0_ctx, 8, (uint32_t)ep0->phys | 1U);
+  ctx_set32(ep0_ctx, 12, (uint32_t)(ep0->phys >> 32));
+  ctx_set32(ep0_ctx, 16, 8);
 
   memset(&trb, 0, sizeof(trb));
-  trb.param_lo = (uint32_t)dev->input_ctx_phys;
-  trb.param_hi = (uint32_t)(dev->input_ctx_phys >> 32);
-  trb.control = (TRB_ADDRESS_DEVICE << 10) | ((uint32_t)dev->slot_id << 24);
-  if (!submit_command(ctrl, &trb, XHCI_TIMEOUT))
-    return false;
-  return true;
+  trb.param_lo = (uint32_t)input_ctx_phys;
+  trb.param_hi = (uint32_t)(input_ctx_phys >> 32);
+  trb.control = (TRB_ADDRESS_DEVICE << 10) | ((uint32_t)slot_id << 24);
+  return submit_command(ctrl, &trb, XHCI_TIMEOUT);
 }
 
 static bool ep0_transfer(struct xhci_device *dev, uint8_t request_type,
@@ -1916,14 +2008,23 @@ static void cdc_net_handle_event(struct xhci_cdc_net *net,
 
 static void xhci_handle_keyboard_report(void);
 
+static void xhci_scan_root_ports(void);
+static void xhci_scan_hubs(void);
+
 static void xhci_drain_events(void) {
   struct xhci_controller *ctrl = &g_ctrl;
+  bool port_change = false;
 
   if (!g_ctrl_ready)
     return;
 
   while (poll_event(ctrl, 1)) {
     uint32_t type = trb_type(&ctrl->last_event);
+
+    if (type == TRB_PORT_STATUS_CHANGE) {
+      port_change = true;
+      continue;
+    }
 
     if (type != TRB_TRANSFER_EVENT)
       continue;
@@ -1952,6 +2053,10 @@ static void xhci_drain_events(void) {
   }
 
   ctrl->event_pending = false;
+  if (port_change) {
+    xhci_scan_root_ports();
+    xhci_scan_hubs();
+  }
 }
 
 static void cdc_net_poll_events(struct xhci_cdc_net *net) {
@@ -2052,7 +2157,8 @@ static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
                                  uint8_t config_value, const uint8_t *cfg,
                                  uint16_t cfg_len,
                                  const struct usb_cdc_info *info,
-                                 struct xhci_device *dev_template) {
+                                 struct xhci_device *dev_template,
+                                 uint8_t parent_slot, uint8_t parent_port) {
   struct xhci_cdc_net *net;
   uint8_t mac_desc[256];
   uint8_t mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
@@ -2177,25 +2283,35 @@ static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
   }
 
   memset(&net->netdev, 0, sizeof(net->netdev));
-  net->netdev.name[0] = 'u';
-  net->netdev.name[1] = 's';
-  net->netdev.name[2] = 'b';
-  net->netdev.name[3] = '0';
-  net->netdev.name[4] = '\0';
   memcpy(net->netdev.mac, mac, 6);
   net->netdev.mtu = 1500;
   net->netdev.ops = &cdc_net_ops;
   net->netdev.private_data = net;
 
-  if (!net_register(&net->netdev)) {
-    printk("atto: usb cdc net_register failed\n");
-    ctrl->dcbaa[net->slot_id] = 0;
-    (void)cmd_disable_slot(ctrl, net->slot_id);
-    cdc_net_free(net);
-    return false;
+  {
+    uint32_t n;
+
+    for (n = 0; n < 10; n++) {
+      net->netdev.name[0] = 'u';
+      net->netdev.name[1] = 's';
+      net->netdev.name[2] = 'b';
+      net->netdev.name[3] = (char)('0' + n);
+      net->netdev.name[4] = '\0';
+      if (net_register(&net->netdev))
+        break;
+    }
+    if (n >= 10) {
+      printk("atto: usb cdc net_register failed\n");
+      ctrl->dcbaa[net->slot_id] = 0;
+      (void)cmd_disable_slot(ctrl, net->slot_id);
+      cdc_net_free(net);
+      return false;
+    }
   }
 
   g_cdc_net = net;
+  xhci_record_slot(net->slot_id, XHCI_SLOT_CDC, net, port, parent_slot,
+                   parent_port);
   (void)cdc_net_arm_rx(net);
   printk("atto: usb net %s mac=%02x:%02x:%02x:%02x:%02x:%02x\n",
          net->netdev.name, (unsigned int)mac[0], (unsigned int)mac[1],
@@ -2204,10 +2320,548 @@ static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
   return true;
 }
 
+static bool hub_ep0_transfer(struct xhci_hub *hub, uint8_t request_type,
+                             uint8_t request, uint16_t value, uint16_t index,
+                             void *data, uint16_t length, bool in) {
+  struct xhci_controller *ctrl = hub->ctrl;
+  struct xhci_trb trb;
+  uint64_t data_phys = hub->dma_buf_phys;
+  uint32_t setup0;
+  uint32_t setup1;
+
+  if (length > 4096)
+    return false;
+
+  setup0 = (uint32_t)request_type | ((uint32_t)request << 8) |
+           ((uint32_t)value << 16);
+  setup1 = (uint32_t)index | ((uint32_t)length << 16);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = setup0;
+  trb.param_hi = setup1;
+  trb.status = 8;
+  if (length == 0)
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1);
+  else
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1) |
+                  ((in ? 3U : 2U) << 16);
+  ring_push(&hub->ep0, &trb);
+
+  if (length > 0) {
+    if (in)
+      memset(hub->dma_buf, 0, length);
+    else
+      memcpy(hub->dma_buf, data, length);
+
+    memset(&trb, 0, sizeof(trb));
+    trb.param_lo = (uint32_t)data_phys;
+    trb.param_hi = (uint32_t)(data_phys >> 32);
+    trb.status = length;
+    trb.control = (TRB_DATA_STAGE << 10) | (1U << 1) | (in ? (1U << 16) : 0);
+    ring_push(&hub->ep0, &trb);
+  }
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = 0;
+  trb.param_hi = 0;
+  trb.status = 0;
+  trb.control = (TRB_STATUS_STAGE << 10) | (1U << 5);
+  if (length == 0 || !in)
+    trb.control |= (1U << 16);
+  ring_push(&hub->ep0, &trb);
+
+  cpu_memory_barrier();
+  ring_doorbell(ctrl, hub->slot_id, 1);
+
+  if (!wait_for_event(ctrl, TRB_TRANSFER_EVENT, XHCI_TRANSFER_TIMEOUT)) {
+    printk("atto: usb hub ep0 timeout\n");
+    return false;
+  }
+  if (trb_completion(&ctrl->last_event) != CC_SUCCESS &&
+      trb_completion(&ctrl->last_event) != CC_SHORT_PACKET) {
+    printk("atto: usb hub ep0 cc=%u\n",
+           (unsigned int)trb_completion(&ctrl->last_event));
+    return false;
+  }
+
+  if (length > 0 && in)
+    memcpy(data, hub->dma_buf, length);
+  return true;
+}
+
+static void hub_free(struct xhci_hub *hub) {
+  if (hub == NULL)
+    return;
+  if (hub->dma_buf != NULL)
+    dma_free(hub->dma_buf, 4096);
+  if (hub->ep0.trbs != NULL)
+    dma_free(hub->ep0.trbs, hub->ep0.size * sizeof(struct xhci_trb));
+  if (hub->input_ctx != NULL)
+    dma_free(hub->input_ctx, hub->ctrl->context_size * 33);
+  if (hub->device_ctx != NULL)
+    dma_free(hub->device_ctx, hub->ctrl->context_size * 32);
+  kfree(hub);
+}
+
+static bool hub_get_port_status(struct xhci_hub *hub, uint8_t port,
+                                uint16_t *status, uint16_t *change) {
+  uint8_t buf[4];
+
+  memset(buf, 0, sizeof(buf));
+  if (!hub_ep0_transfer(hub, 0xa3, USB_REQ_GET_STATUS, 0, port, buf,
+                        sizeof(buf), true))
+    return false;
+  *status = (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
+  *change = (uint16_t)buf[2] | ((uint16_t)buf[3] << 8);
+  return true;
+}
+
+static bool hub_clear_port_feature(struct xhci_hub *hub, uint8_t port,
+                                   uint16_t feature) {
+  return hub_ep0_transfer(hub, 0x23, USB_REQ_CLEAR_FEATURE, feature, port, NULL,
+                          0, true);
+}
+
+static bool hub_set_port_feature(struct xhci_hub *hub, uint8_t port,
+                                 uint16_t feature) {
+  return hub_ep0_transfer(hub, 0x23, USB_REQ_SET_FEATURE, feature, port, NULL,
+                          0, true);
+}
+
+static void hub_clear_port_record(struct xhci_hub *hub, uint8_t port) {
+  uint8_t slot_id;
+
+  if (port > XHCI_MAX_HUB_PORTS)
+    return;
+  slot_id = hub->port_slot[port];
+  if (slot_id > 0 && slot_id <= XHCI_MAX_SLOTS_TRACKED) {
+    g_slots[slot_id].kind = XHCI_SLOT_NONE;
+    g_slots[slot_id].ptr = NULL;
+    g_slots[slot_id].root_port = 0;
+    g_slots[slot_id].hub_slot = 0;
+    g_slots[slot_id].hub_port = 0;
+  }
+  hub->port_slot[port] = 0;
+  hub->port_kind[port] = XHCI_SLOT_NONE;
+  hub->port_connected[port] = false;
+}
+
+static void xhci_clear_slot_record(uint8_t slot_id) {
+  uint8_t root_port;
+  uint8_t hub_slot;
+  uint8_t hub_port;
+
+  if (slot_id == 0 || slot_id > XHCI_MAX_SLOTS_TRACKED)
+    return;
+  root_port = g_slots[slot_id].root_port;
+  hub_slot = g_slots[slot_id].hub_slot;
+  hub_port = g_slots[slot_id].hub_port;
+  if (hub_slot == 0 && root_port > 0 && root_port <= XHCI_MAX_ROOT_PORTS &&
+      g_root_slot[root_port] == slot_id) {
+    g_root_slot[root_port] = 0;
+    g_root_kind[root_port] = XHCI_SLOT_NONE;
+    g_root_connected[root_port] = false;
+  }
+  if (hub_slot != 0) {
+    size_t i;
+    for (i = 0; i < sizeof(g_hubs) / sizeof(g_hubs[0]); i++) {
+      struct xhci_hub *hub = g_hubs[i];
+      if (hub != NULL && hub->slot_id == hub_slot &&
+          hub_port <= XHCI_MAX_HUB_PORTS &&
+          hub->port_slot[hub_port] == slot_id) {
+        hub->port_slot[hub_port] = 0;
+        hub->port_kind[hub_port] = XHCI_SLOT_NONE;
+        hub->port_connected[hub_port] = false;
+      }
+    }
+  }
+  g_slots[slot_id].kind = XHCI_SLOT_NONE;
+  g_slots[slot_id].ptr = NULL;
+  g_slots[slot_id].root_port = 0;
+  g_slots[slot_id].hub_slot = 0;
+  g_slots[slot_id].hub_port = 0;
+}
+
+static void xhci_record_slot(uint8_t slot_id, enum xhci_slot_kind kind,
+                             void *ptr, uint8_t root_port, uint8_t hub_slot,
+                             uint8_t hub_port) {
+  if (slot_id == 0 || slot_id > XHCI_MAX_SLOTS_TRACKED)
+    return;
+  g_slots[slot_id].kind = kind;
+  g_slots[slot_id].ptr = ptr;
+  g_slots[slot_id].root_port = root_port;
+  g_slots[slot_id].hub_slot = hub_slot;
+  g_slots[slot_id].hub_port = hub_port;
+  if (hub_slot == 0 && root_port > 0 && root_port <= XHCI_MAX_ROOT_PORTS) {
+    g_root_slot[root_port] = slot_id;
+    g_root_kind[root_port] = kind;
+    g_root_connected[root_port] = true;
+  }
+}
+
+static void cdc_net_detach(struct xhci_cdc_net *net) {
+  if (net == NULL)
+    return;
+  (void)net_unregister(&net->netdev);
+  if (net->ctrl != NULL && net->slot_id != 0) {
+    net->ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(net->ctrl, net->slot_id);
+    xhci_clear_slot_record(net->slot_id);
+  }
+  cdc_net_free(net);
+  if (g_cdc_net == net)
+    g_cdc_net = NULL;
+}
+
+static void hid_detach(struct xhci_hid_keyboard *kbd) {
+  if (kbd == NULL)
+    return;
+  if (kbd->ctrl != NULL && kbd->slot_id != 0) {
+    kbd->ctrl->dcbaa[kbd->slot_id] = 0;
+    (void)cmd_disable_slot(kbd->ctrl, kbd->slot_id);
+    xhci_clear_slot_record(kbd->slot_id);
+  }
+  free_hid_keyboard(kbd);
+  if (g_hid_kbd == kbd)
+    g_hid_kbd = NULL;
+}
+
+static void msd_detach(struct xhci_device *dev) {
+  if (dev == NULL)
+    return;
+  (void)block_unregister(&dev->block);
+  if (dev->ctrl != NULL && dev->slot_id != 0) {
+    dev->ctrl->dcbaa[dev->slot_id] = 0;
+    (void)cmd_disable_slot(dev->ctrl, dev->slot_id);
+    xhci_clear_slot_record(dev->slot_id);
+  }
+  free_device(dev);
+}
+
+static void hub_detach(struct xhci_hub *hub);
+
+static void xhci_teardown_slot(uint8_t slot_id) {
+  struct xhci_slot_info *info;
+
+  if (slot_id == 0 || slot_id > XHCI_MAX_SLOTS_TRACKED)
+    return;
+  info = &g_slots[slot_id];
+  if (info->kind == XHCI_SLOT_NONE || info->ptr == NULL)
+    return;
+
+  switch (info->kind) {
+  case XHCI_SLOT_CDC:
+    cdc_net_detach((struct xhci_cdc_net *)info->ptr);
+    break;
+  case XHCI_SLOT_HID:
+    hid_detach((struct xhci_hid_keyboard *)info->ptr);
+    break;
+  case XHCI_SLOT_MSD:
+    msd_detach((struct xhci_device *)info->ptr);
+    break;
+  case XHCI_SLOT_HUB:
+    hub_detach((struct xhci_hub *)info->ptr);
+    break;
+  default:
+    break;
+  }
+}
+
+static bool hub_update_slot_context(struct xhci_hub *hub) {
+  struct xhci_controller *ctrl = hub->ctrl;
+  struct xhci_trb trb;
+  uint32_t ctx_size = ctrl->context_size;
+  uint8_t *ictl;
+  uint8_t *slot;
+  uint32_t slot_dw0;
+
+  memset(hub->input_ctx, 0, ctx_size * 33);
+  ictl = ctx_ptr(hub->input_ctx, 0, ctx_size);
+  slot = ctx_ptr(hub->input_ctx, 1, ctx_size);
+  ctx_set32(ictl, 0, 0);
+  ctx_set32(ictl, 4, (1U << 0));
+  slot_dw0 = (1U << 27) | ((uint32_t)hub->speed << 20) | (1U << 26);
+  ctx_set32(slot, 0, slot_dw0);
+  ctx_set32(slot, 4,
+            ((uint32_t)hub->root_port << 16) |
+                ((uint32_t)hub->num_ports << 24));
+  ctx_set32(slot, 8, 0);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)hub->input_ctx_phys;
+  trb.param_hi = (uint32_t)(hub->input_ctx_phys >> 32);
+  trb.control = (TRB_EVALUATE_CONTEXT << 10) | ((uint32_t)hub->slot_id << 24);
+  return submit_command(ctrl, &trb, XHCI_TIMEOUT);
+}
+
+static bool setup_hub_from_device(struct xhci_controller *ctrl,
+                                  struct xhci_device *dev, uint8_t config_value,
+                                  uint8_t speed) {
+  struct xhci_hub *hub;
+  uint8_t desc[16];
+  uint8_t dtype = (speed >= 3) ? USB_DESC_SS_HUB : USB_DESC_HUB;
+  size_t i;
+
+  for (i = 0; i < sizeof(g_hubs) / sizeof(g_hubs[0]); i++) {
+    if (g_hubs[i] == NULL)
+      break;
+  }
+  if (i == sizeof(g_hubs) / sizeof(g_hubs[0])) {
+    printk("atto: usb hub limit reached\n");
+    return false;
+  }
+
+  hub = kmalloc(sizeof(*hub));
+  if (hub == NULL)
+    return false;
+  memset(hub, 0, sizeof(*hub));
+  hub->ctrl = ctrl;
+  hub->slot_id = dev->slot_id;
+  hub->root_port = dev->port_id;
+  hub->speed = speed;
+  hub->max_packet0 = dev->max_packet0;
+  hub->input_ctx = dev->input_ctx;
+  hub->input_ctx_phys = dev->input_ctx_phys;
+  hub->device_ctx = dev->device_ctx;
+  hub->device_ctx_phys = dev->device_ctx_phys;
+  hub->ep0 = dev->ep0;
+
+  dev->input_ctx = NULL;
+  dev->device_ctx = NULL;
+  dev->ep0.trbs = NULL;
+
+  hub->dma_buf = dma_alloc(4096, &hub->dma_buf_phys);
+  if (hub->dma_buf == NULL) {
+    ctrl->dcbaa[hub->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, hub->slot_id);
+    hub_free(hub);
+    return false;
+  }
+
+  if (!hub_ep0_transfer(hub, 0x00, USB_REQ_SET_CONFIGURATION, config_value, 0,
+                        NULL, 0, true)) {
+    printk("atto: usb hub set config failed\n");
+    ctrl->dcbaa[hub->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, hub->slot_id);
+    hub_free(hub);
+    return false;
+  }
+
+  memset(desc, 0, sizeof(desc));
+  if (!hub_ep0_transfer(hub, 0xa0, USB_REQ_GET_HUB_DESCRIPTOR,
+                        (uint16_t)(dtype << 8), 0, desc, sizeof(desc), true)) {
+    /* Try the other type as fallback. */
+    dtype = (dtype == USB_DESC_HUB) ? USB_DESC_SS_HUB : USB_DESC_HUB;
+    memset(desc, 0, sizeof(desc));
+    if (!hub_ep0_transfer(hub, 0xa0, USB_REQ_GET_HUB_DESCRIPTOR,
+                          (uint16_t)(dtype << 8), 0, desc, sizeof(desc),
+                          true)) {
+      printk("atto: usb hub descriptor failed\n");
+      ctrl->dcbaa[hub->slot_id] = 0;
+      (void)cmd_disable_slot(ctrl, hub->slot_id);
+      hub_free(hub);
+      return false;
+    }
+  }
+
+  hub->num_ports = desc[2];
+  if (hub->num_ports == 0 || hub->num_ports > XHCI_MAX_HUB_PORTS)
+    hub->num_ports = XHCI_MAX_HUB_PORTS;
+
+  printk("atto: usb hub ports=%u slot=%u speed=%u\n",
+         (unsigned int)hub->num_ports, (unsigned int)hub->slot_id,
+         (unsigned int)hub->speed);
+
+  if (!hub_update_slot_context(hub)) {
+    printk("atto: usb hub evaluate context failed\n");
+    /* Continue anyway; some controllers may not require this. */
+  }
+
+  g_hubs[i] = hub;
+  xhci_record_slot(hub->slot_id, XHCI_SLOT_HUB, hub, hub->root_port, 0, 0);
+
+  for (uint8_t port = 1; port <= hub->num_ports; port++) {
+    (void)hub_set_port_feature(hub, port, USB_HUB_FEATURE_PORT_POWER);
+  }
+
+  /* Give ports time to power up. */
+  for (volatile uint32_t t = 0; t < 5000000; t++)
+    cpu_relax();
+
+  for (uint8_t port = 1; port <= hub->num_ports; port++) {
+    hub_enumerate_port(hub, port);
+  }
+
+  return true;
+}
+
 static bool setup_mass_storage_device(struct xhci_controller *ctrl,
-                                      uint8_t port) {
+                                      uint8_t root_port, uint8_t speed,
+                                      uint32_t route_string,
+                                      uint8_t parent_slot, uint8_t parent_port,
+                                      bool parent_is_hs_hub);
+
+static void hub_detach_children(struct xhci_hub *hub) {
+  uint8_t port;
+
+  if (hub == NULL)
+    return;
+  for (port = 1; port <= hub->num_ports && port <= XHCI_MAX_HUB_PORTS; port++) {
+    if (hub->port_slot[port] != 0)
+      xhci_teardown_slot(hub->port_slot[port]);
+    hub->port_slot[port] = 0;
+    hub->port_kind[port] = XHCI_SLOT_NONE;
+    hub->port_connected[port] = false;
+  }
+}
+
+static void hub_detach(struct xhci_hub *hub) {
+  size_t i;
+
+  if (hub == NULL)
+    return;
+  hub_detach_children(hub);
+  if (hub->ctrl != NULL && hub->slot_id != 0) {
+    hub->ctrl->dcbaa[hub->slot_id] = 0;
+    (void)cmd_disable_slot(hub->ctrl, hub->slot_id);
+    xhci_clear_slot_record(hub->slot_id);
+  }
+  for (i = 0; i < sizeof(g_hubs) / sizeof(g_hubs[0]); i++) {
+    if (g_hubs[i] == hub) {
+      g_hubs[i] = NULL;
+      break;
+    }
+  }
+  hub_free(hub);
+}
+
+static uint8_t hub_port_speed(uint16_t status) {
+  if ((status & USB_PORT_STAT_HIGH_SPEED) != 0)
+    return 3;
+  if ((status & USB_PORT_STAT_LOW_SPEED) != 0)
+    return 2;
+  return 1;
+}
+
+static void hub_enumerate_port(struct xhci_hub *hub, uint8_t port) {
+  uint16_t status = 0;
+  uint16_t change = 0;
+  uint32_t route;
+  uint8_t speed;
+  bool ok;
+
+  if (hub == NULL || port == 0 || port > hub->num_ports)
+    return;
+  if (hub->port_slot[port] != 0)
+    return;
+
+  if (!hub_get_port_status(hub, port, &status, &change))
+    return;
+
+  if ((change & USB_PORT_STAT_C_CONNECTION) != 0)
+    (void)hub_clear_port_feature(hub, port, USB_HUB_FEATURE_C_PORT_CONNECTION);
+  if ((change & USB_PORT_STAT_C_ENABLE) != 0)
+    (void)hub_clear_port_feature(hub, port, USB_HUB_FEATURE_C_PORT_ENABLE);
+  if ((change & USB_PORT_STAT_C_RESET) != 0)
+    (void)hub_clear_port_feature(hub, port, USB_HUB_FEATURE_C_PORT_RESET);
+
+  if ((status & USB_PORT_STAT_CONNECTION) == 0) {
+    hub->port_connected[port] = false;
+    return;
+  }
+
+  if ((status & USB_PORT_STAT_POWER) == 0) {
+    (void)hub_set_port_feature(hub, port, USB_HUB_FEATURE_PORT_POWER);
+    for (volatile uint32_t i = 0; i < 2000000; i++)
+      cpu_relax();
+    if (!hub_get_port_status(hub, port, &status, &change))
+      return;
+  }
+
+  (void)hub_set_port_feature(hub, port, 4 /* PORT_RESET */);
+  for (uint32_t timeout = 0; timeout < 2000000; timeout++) {
+    cpu_relax();
+    if (!hub_get_port_status(hub, port, &status, &change))
+      return;
+    if ((change & USB_PORT_STAT_C_RESET) != 0)
+      break;
+  }
+  (void)hub_clear_port_feature(hub, port, USB_HUB_FEATURE_C_PORT_RESET);
+  if (!hub_get_port_status(hub, port, &status, &change))
+    return;
+
+  if ((status & USB_PORT_STAT_CONNECTION) == 0 ||
+      (status & USB_PORT_STAT_ENABLE) == 0) {
+    printk("atto: usb hub port %u not enabled status=%x\n", (unsigned int)port,
+           (unsigned int)status);
+    return;
+  }
+
+  speed = hub_port_speed(status);
+  route = port; /* one tier: route string is hub port number */
+  printk("atto: usb hub port %u connected speed=%u\n", (unsigned int)port,
+         (unsigned int)speed);
+
+  ok = setup_mass_storage_device(hub->ctrl, hub->root_port, speed, route,
+                                 hub->slot_id, port, hub->speed >= 3);
+  hub->port_connected[port] = true;
+  if (!ok) {
+    /*
+     * setup_mass_storage_device records the slot on success. On failure it
+     * cleans up itself; nothing to record.
+     */
+    printk("atto: usb hub port %u enumerate failed\n", (unsigned int)port);
+  }
+}
+
+static void hub_scan_ports(struct xhci_hub *hub) {
+  uint8_t port;
+
+  if (hub == NULL)
+    return;
+  for (port = 1; port <= hub->num_ports && port <= XHCI_MAX_HUB_PORTS; port++) {
+    uint16_t status = 0;
+    uint16_t change = 0;
+
+    if (!hub_get_port_status(hub, port, &status, &change))
+      continue;
+
+    if ((change & USB_PORT_STAT_C_CONNECTION) != 0) {
+      (void)hub_clear_port_feature(hub, port,
+                                   USB_HUB_FEATURE_C_PORT_CONNECTION);
+      if ((status & USB_PORT_STAT_CONNECTION) == 0) {
+        printk("atto: usb hub port %u disconnected\n", (unsigned int)port);
+        if (hub->port_slot[port] != 0)
+          xhci_teardown_slot(hub->port_slot[port]);
+        hub_clear_port_record(hub, port);
+        continue;
+      }
+      /* Connect: fall through to enumerate. */
+      hub->port_connected[port] = false;
+      if (hub->port_slot[port] != 0) {
+        xhci_teardown_slot(hub->port_slot[port]);
+        hub_clear_port_record(hub, port);
+      }
+    }
+
+    if ((status & USB_PORT_STAT_CONNECTION) != 0 && hub->port_slot[port] == 0 &&
+        !hub->port_connected[port]) {
+      hub_enumerate_port(hub, port);
+    } else if ((status & USB_PORT_STAT_CONNECTION) == 0 &&
+               hub->port_slot[port] != 0) {
+      printk("atto: usb hub port %u lost device\n", (unsigned int)port);
+      xhci_teardown_slot(hub->port_slot[port]);
+      hub_clear_port_record(hub, port);
+    }
+  }
+}
+
+static bool setup_mass_storage_device(struct xhci_controller *ctrl,
+                                      uint8_t root_port, uint8_t speed,
+                                      uint32_t route_string,
+                                      uint8_t parent_slot, uint8_t parent_port,
+                                      bool parent_is_hs_hub) {
   struct xhci_device *dev;
-  uint32_t portsc;
   uint8_t dev_desc[18];
   uint8_t cfg_hdr[9];
   uint8_t cfg[256];
@@ -2217,19 +2871,15 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
   uint8_t config_value;
   size_t name_len;
   char name[16];
-
-  portsc = port_read(ctrl, port);
-  if ((portsc & XHCI_PORTSC_CCS) == 0)
-    return false;
+  bool mtt = false;
 
   dev = kmalloc(sizeof(*dev));
   if (dev == NULL)
     return false;
   memset(dev, 0, sizeof(*dev));
   dev->ctrl = ctrl;
-  dev->port_id = port;
-  dev->speed =
-      (uint8_t)((portsc & XHCI_PORTSC_SPEED_MASK) >> XHCI_PORTSC_SPEED_SHIFT);
+  dev->port_id = root_port;
+  dev->speed = speed;
   dev->max_packet0 = speed_to_max_packet0(dev->speed);
 
   dev->input_ctx = dma_alloc(ctrl->context_size * 33, &dev->input_ctx_phys);
@@ -2253,9 +2903,16 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
 
   ctrl->dcbaa[dev->slot_id] = dev->device_ctx_phys;
 
-  printk("atto: usb addr slot=%u speed=%u mps=%u\n", (unsigned int)dev->slot_id,
-         (unsigned int)dev->speed, (unsigned int)dev->max_packet0);
-  if (!cmd_address_device(ctrl, dev)) {
+  if (parent_is_hs_hub && (dev->speed == 1 || dev->speed == 2))
+    mtt = false;
+  printk("atto: usb addr slot=%u speed=%u mps=%u root=%u route=%x\n",
+         (unsigned int)dev->slot_id, (unsigned int)dev->speed,
+         (unsigned int)dev->max_packet0, (unsigned int)root_port,
+         (unsigned int)route_string);
+  if (!cmd_address_device(ctrl, dev->slot_id, dev->speed, root_port,
+                          route_string, parent_slot, parent_port, mtt,
+                          dev->max_packet0, dev->input_ctx, dev->input_ctx_phys,
+                          &dev->ep0)) {
     printk("atto: usb address device failed\n");
     ctrl->dcbaa[dev->slot_id] = 0;
     (void)cmd_disable_slot(ctrl, dev->slot_id);
@@ -2292,6 +2949,16 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
     total_len = sizeof(cfg);
   config_value = cfg_hdr[5];
 
+  /* Hub class device: configure and enumerate downstream ports. */
+  if (dev_desc[4] == USB_CLASS_HUB) {
+    bool ok = setup_hub_from_device(ctrl, dev, config_value, dev->speed);
+
+    dma_free(dev->dma_buf, USB_DMA_SIZE);
+    dev->dma_buf = NULL;
+    free_device(dev);
+    return ok;
+  }
+
   memset(cfg, 0, sizeof(cfg));
   if (!usb_get_descriptor(dev, USB_DESC_CONFIGURATION, 0, cfg, total_len)) {
     printk("atto: usb get full config failed\n");
@@ -2308,8 +2975,8 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
 
     memset(&cdc_info, 0, sizeof(cdc_info));
     if (usb_cdc_parse_config(cfg, total_len, &cdc_info) && g_cdc_net == NULL) {
-      if (setup_cdc_net_device(ctrl, port, config_value, cfg, total_len,
-                               &cdc_info, dev)) {
+      if (setup_cdc_net_device(ctrl, root_port, config_value, cfg, total_len,
+                               &cdc_info, dev, parent_slot, parent_port)) {
         dma_free(dev->dma_buf, USB_DMA_SIZE);
         dev->dma_buf = NULL;
         free_device(dev);
@@ -2408,6 +3075,8 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
       }
 
       g_hid_kbd = kbd;
+      xhci_record_slot(kbd->slot_id, XHCI_SLOT_HID, kbd, root_port, parent_slot,
+                       parent_port);
       printk("atto: usb hid keyboard configured slot=%u ep=%u\n",
              (unsigned int)kbd->slot_id, (unsigned int)kbd->intr_in_ep);
       return true;
@@ -2470,22 +3139,92 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
   if (!block_register(&dev->block)) {
     printk("atto: usb block register failed\n");
     ctrl->dcbaa[dev->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, dev->slot_id);
+    xhci_clear_slot_record(dev->slot_id);
     free_device(dev);
     return false;
   }
 
+  xhci_record_slot(dev->slot_id, XHCI_SLOT_MSD, dev, root_port, parent_slot,
+                   parent_port);
   printk("atto: usb mass storage %s sectors=%u\n", dev->block.name,
          (unsigned int)dev->block.sectors);
   return true;
 }
 
-static bool setup_port_device(struct xhci_controller *ctrl, uint8_t port) {
-  uint32_t portsc = port_read(ctrl, port);
+static void xhci_scan_hubs(void) {
+  size_t i;
 
-  if ((portsc & XHCI_PORTSC_CCS) == 0)
-    return false;
+  for (i = 0; i < sizeof(g_hubs) / sizeof(g_hubs[0]); i++) {
+    if (g_hubs[i] != NULL)
+      hub_scan_ports(g_hubs[i]);
+  }
+}
 
-  return setup_mass_storage_device(ctrl, port);
+static void xhci_scan_root_ports(void) {
+  struct xhci_controller *ctrl = &g_ctrl;
+  uint8_t port;
+
+  if (!g_ctrl_ready)
+    return;
+
+  for (port = 1; port <= ctrl->max_ports && port <= XHCI_MAX_ROOT_PORTS;
+       port++) {
+    uint32_t portsc = port_read(ctrl, port);
+    bool connected = (portsc & XHCI_PORTSC_CCS) != 0;
+    bool changed = (portsc & XHCI_PORTSC_CSC) != 0;
+
+    if (changed) {
+      port_clear_changes(ctrl, port);
+      portsc = port_read(ctrl, port);
+      connected = (portsc & XHCI_PORTSC_CCS) != 0;
+      printk("atto: usb port %u %s\n", (unsigned int)port,
+             connected ? "connect" : "disconnect");
+      if (g_root_slot[port] != 0) {
+        xhci_teardown_slot(g_root_slot[port]);
+        g_root_slot[port] = 0;
+        g_root_kind[port] = XHCI_SLOT_NONE;
+      }
+      g_root_connected[port] = false;
+      if (!connected)
+        continue;
+    }
+
+    if (connected && g_root_slot[port] == 0 && !g_root_connected[port]) {
+      uint8_t speed;
+
+      if (!port_reset(ctrl, port)) {
+        printk("atto: usb port %u reset failed\n", (unsigned int)port);
+        continue;
+      }
+      portsc = port_read(ctrl, port);
+      speed = (uint8_t)((portsc & XHCI_PORTSC_SPEED_MASK) >>
+                        XHCI_PORTSC_SPEED_SHIFT);
+      if (setup_mass_storage_device(ctrl, port, speed, 0, 0, 0, false)) {
+        g_root_connected[port] = true;
+      } else {
+        /* Mark as connected to avoid retry loop; next CSC will retry. */
+        g_root_connected[port] = true;
+      }
+    } else if (!connected && g_root_slot[port] != 0) {
+      xhci_teardown_slot(g_root_slot[port]);
+      g_root_slot[port] = 0;
+      g_root_kind[port] = XHCI_SLOT_NONE;
+      g_root_connected[port] = false;
+    }
+  }
+}
+
+static void xhci_hotplug_scan(void) {
+  static uint32_t tick;
+
+  if (!g_ctrl_ready || !g_hotplug_enabled)
+    return;
+  tick++;
+  if ((tick % 64U) != 1U)
+    return;
+  xhci_scan_root_ports();
+  xhci_scan_hubs();
 }
 
 static bool init_controller(const struct pci_device *pci_dev) {
@@ -2496,7 +3235,6 @@ static bool init_controller(const struct pci_device *pci_dev) {
   uint32_t dboff;
   uint32_t rtsoff;
   uint32_t port;
-  bool found = false;
   int vector;
 
   memset(ctrl, 0, sizeof(*ctrl));
@@ -2543,8 +3281,12 @@ static bool init_controller(const struct pci_device *pci_dev) {
   if (!xhci_start(ctrl))
     return false;
 
+  g_ctrl_ready = true;
+  g_hotplug_enabled = true;
+
   for (port = 1; port <= ctrl->max_ports; port++) {
     uint32_t portsc = port_read(ctrl, port);
+    uint8_t speed;
 
     if ((portsc & XHCI_PORTSC_CCS) == 0)
       continue;
@@ -2554,12 +3296,21 @@ static bool init_controller(const struct pci_device *pci_dev) {
       printk("atto: usb port %u reset failed\n", (unsigned int)port);
       continue;
     }
-    if (setup_port_device(ctrl, (uint8_t)port))
-      found = true;
+    portsc = port_read(ctrl, port);
+    speed =
+        (uint8_t)((portsc & XHCI_PORTSC_SPEED_MASK) >> XHCI_PORTSC_SPEED_SHIFT);
+    if (setup_mass_storage_device(ctrl, (uint8_t)port, speed, 0, 0, 0, false)) {
+      g_root_connected[port] = true;
+    } else {
+      /*
+       * Keep port marked connected to avoid hotplug retry loops on an
+       * unsupported device; a future connect-status change will retry.
+       */
+      g_root_connected[port] = true;
+    }
   }
 
-  g_ctrl_ready = found;
-  return found;
+  return true;
 }
 
 static void xhci_handle_keyboard_report(void) {
@@ -2578,6 +3329,7 @@ static void xhci_handle_keyboard_report(void) {
 
 void xhci_poll(void) {
   xhci_drain_events();
+  xhci_hotplug_scan();
 }
 
 #ifdef CONFIG_ATTO_TEST_USB_HID
