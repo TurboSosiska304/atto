@@ -105,6 +105,17 @@ static inline uint32_t iwl_ucode_serial(uint32_t ver) {
          0xfffU; /* same low bits; serial not encoded same as api */
 }
 
+struct iwl_fw_section_info {
+  uint32_t type;
+  uint32_t offset;
+  uint32_t len;
+  const uint8_t *data;
+};
+
+int iwl_fw_collect_sections(const void *image, size_t size,
+                            struct iwl_fw_section_info *out, uint32_t max,
+                            uint32_t *count);
+
 /* Firmware path helper (pure/testable). */
 const char *iwl8265_firmware_default_name(void);
 const char *iwl8265_firmware_default_path(void);

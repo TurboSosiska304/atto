@@ -180,6 +180,39 @@ void test_iwl_fw_version_and_sections(void) {
   TEST_ASSERT_EQ_UINT(4, sum.sec_rtf_bytes);
 }
 
+void test_iwl_fw_collect_sections(void) {
+  uint8_t img[512];
+  uint8_t payload[20];
+  struct iwl_fw_section_info secs[8];
+  uint32_t count = 0;
+  size_t off;
+  int rc;
+
+  memset(img, 0, sizeof(img));
+  memset(payload, 0, sizeof(payload));
+  /* devoff = 0x1234, then 16 bytes data */
+  payload[0] = 0x34;
+  payload[1] = 0x12;
+  payload[2] = 0x00;
+  payload[3] = 0x00;
+  for (off = 4; off < 20; off++)
+    payload[off] = (uint8_t)off;
+
+  make_header(img, 36, 0, 0);
+  off = sizeof(struct iwl_ucode_tlv_header);
+  off = add_tlv(img, off, 19 /* SEC_RT */, 20, payload); /* 4+16 */
+  off = add_tlv(img, off, 20 /* SEC_INIT */, 20, payload);
+
+  rc = iwl_fw_collect_sections(img, off, secs, 8, &count);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(2, count);
+  TEST_ASSERT_EQ_UINT(19, secs[0].type);
+  TEST_ASSERT_EQ_UINT(0x1234, secs[0].offset);
+  TEST_ASSERT_EQ_UINT(16, secs[0].len);
+  TEST_ASSERT_EQ_UINT(4, secs[0].data[0]);
+  TEST_ASSERT_EQ_UINT(20, secs[1].type);
+}
+
 void test_iwl_fw_padding_at_end(void) {
   uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
   struct iwl_fw_summary s;

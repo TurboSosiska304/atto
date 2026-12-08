@@ -40,6 +40,9 @@
 #define IWL8265_RX_BUF_SIZE 4096U
 
 #define IWL8265_TIMEOUT_SPINS 1000000U
+#define IWL8265_FW_CHUNK_TIMEOUT 2000000U
+#define IWL8265_ALIVE_TIMEOUT 4000000U
+#define IWL8265_MAX_FW_SECTIONS 64
 
 struct iwl8265_dma_ring {
   void *descs;
@@ -53,6 +56,12 @@ struct iwl8265_dma_ring {
   uint16_t tail;
 };
 
+struct iwl_fw_section {
+  const uint8_t *data;
+  uint32_t len;
+  uint32_t offset;
+};
+
 struct iwl8265 {
   const struct pci_device *pci;
   volatile uint8_t *regs;
@@ -61,12 +70,22 @@ struct iwl8265 {
   bool msi_enabled;
   volatile bool irq_pending;
   volatile uint64_t irq_count;
+  volatile bool fw_chunk_done;
   struct iwl8265_dma_ring cmd;
   struct iwl8265_dma_ring rx;
   struct iwl_fw_summary fw;
   bool fw_loaded;
   bool fw_started;
+  bool apm_ready;
+  bool prph_ready;
+  bool nic_ready;
+  bool fw_load_ok;
+  bool alive_seen;
   char fw_name[64];
+  uint8_t *fw_image;
+  size_t fw_image_size;
+  struct iwl_fw_section sections[IWL8265_MAX_FW_SECTIONS];
+  uint32_t section_count;
 };
 
 static struct iwl8265 g_iwl8265;
@@ -113,6 +132,11 @@ static void iwl8265_irq(void *context) {
   if (fh != 0)
     iwl_write32(dev, IWM_CSR_FH_INT_STATUS, fh);
 
+  if ((inta & IWM_CSR_INT_BIT_FH_TX) != 0)
+    dev->fw_chunk_done = true;
+  if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0)
+    dev->alive_seen = true;
+
   dev->irq_pending = true;
   dev->irq_count++;
 }
@@ -144,6 +168,11 @@ static void iwl8265_dump_state(struct iwl8265 *dev) {
   printk("atto: iwl8265 diag fw_loaded=%s fw_started=%s name=%s\n",
          dev->fw_loaded ? "yes" : "no", dev->fw_started ? "yes" : "no",
          dev->fw_name[0] != '\0' ? dev->fw_name : "(none)");
+  printk("atto: iwl8265 diag steps apm=%s prph=%s nic=%s load=%s alive=%s "
+         "sections=%u\n",
+         dev->apm_ready ? "yes" : "no", dev->prph_ready ? "yes" : "no",
+         dev->nic_ready ? "yes" : "no", dev->fw_load_ok ? "yes" : "no",
+         dev->alive_seen ? "yes" : "no", (unsigned int)dev->section_count);
   if (dev->fw_loaded) {
     printk("atto: iwl8265 diag fw hdr major=%u minor=%u api=%u build=0x%x "
            "tlvs=%u\n",
@@ -286,8 +315,28 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
       (unsigned int)dev->fw.boot_sections,
       (unsigned int)dev->fw.paging_sections, (unsigned int)dev->fw.num_of_cpu);
 
-  if (buf != node->data)
-    dma_free(buf, size);
+  /* Keep image for section loading (stage A bring-up attempt). */
+  dev->fw_image = buf;
+  dev->fw_image_size = size;
+  {
+    struct iwl_fw_section_info infos[IWL8265_MAX_FW_SECTIONS];
+    uint32_t count = 0;
+    uint32_t i;
+    int src = iwl_fw_collect_sections(buf, size, infos, IWL8265_MAX_FW_SECTIONS,
+                                      &count);
+    if (src == 0) {
+      dev->section_count = count;
+      for (i = 0; i < count; i++) {
+        dev->sections[i].data = infos[i].data;
+        dev->sections[i].len = infos[i].len;
+        dev->sections[i].offset = infos[i].offset;
+      }
+      printk("atto: iwl8265 firmware sections collected=%u\n",
+             (unsigned int)count);
+    } else {
+      printk("atto: iwl8265 firmware section collect failed rc=%d\n", src);
+    }
+  }
   return 0;
 }
 
@@ -302,35 +351,352 @@ static bool iwl8265_hw_stop(struct iwl8265 *dev) {
   return true;
 }
 
-/*
- * Stage A safe hardware check (NOT a full bring-up).
- *
- * Only performs operations that are safe without a verified 8000-family
- * sequence: mask/ack interrupts and read CSR state. Firmware-to-device
- * programming is intentionally deferred until the full OpenBSD 8000
- * APM/nic-init/CPU-section-load sequence is ported and validated on X1.
- */
-static int iwl8265_hw_start(struct iwl8265 *dev) {
-  uint32_t hw_rev;
-  uint32_t gp;
+static bool iwl8265_poll(struct iwl8265 *dev, uint32_t offset, uint32_t mask,
+                         uint32_t want, uint32_t timeout) {
+  uint32_t i;
+
+  for (i = 0; i < timeout; i++) {
+    if ((iwl_read32(dev, offset) & mask) == want)
+      return true;
+    cpu_relax();
+  }
+  return false;
+}
+
+static void iwl8265_set_bits(struct iwl8265 *dev, uint32_t off, uint32_t bits) {
+  iwl_write32(dev, off, iwl_read32(dev, off) | bits);
+}
+
+static void iwl8265_clear_bits(struct iwl8265 *dev, uint32_t off,
+                               uint32_t bits) {
+  iwl_write32(dev, off, iwl_read32(dev, off) & ~bits);
+}
+
+static bool iwl8265_nic_lock(struct iwl8265 *dev) {
+  uint32_t i;
+
+  iwl8265_set_bits(dev, IWM_CSR_GP_CNTRL,
+                   IWM_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ);
+  /* 8000 family: small delay after access request (reference: DELAY(2)). */
+  for (i = 0; i < 2000; i++)
+    cpu_relax();
+
+  if (iwl8265_poll(dev, IWM_CSR_GP_CNTRL,
+                   IWM_CSR_GP_CNTRL_REG_VAL_MAC_ACCESS_EN |
+                       IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY |
+                       IWM_CSR_GP_CNTRL_REG_FLAG_GOING_TO_SLEEP,
+                   IWM_CSR_GP_CNTRL_REG_VAL_MAC_ACCESS_EN |
+                       IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY,
+                   IWL8265_TIMEOUT_SPINS)) {
+    return true;
+  }
+
+  printk("atto: iwl8265 nic_lock timeout gp=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+  return false;
+}
+
+static void iwl8265_nic_unlock(struct iwl8265 *dev) {
+  iwl8265_clear_bits(dev, IWM_CSR_GP_CNTRL,
+                     IWM_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ);
+}
+
+static uint32_t iwl8265_prph_read(struct iwl8265 *dev, uint32_t addr) {
+  iwl_write32(dev, IWM_HBUS_TARG_PRPH_RADDR,
+              ((addr & 0x000fffffU) | (3U << 24)));
+  (void)iwl_read32(dev, IWM_HBUS_TARG_PRPH_RADDR);
+  return iwl_read32(dev, IWM_HBUS_TARG_PRPH_RDAT);
+}
+
+static void iwl8265_prph_write(struct iwl8265 *dev, uint32_t addr,
+                               uint32_t val) {
+  iwl_write32(dev, IWM_HBUS_TARG_PRPH_WADDR,
+              ((addr & 0x000fffffU) | (3U << 24)));
+  (void)iwl_read32(dev, IWM_HBUS_TARG_PRPH_WADDR);
+  iwl_write32(dev, IWM_HBUS_TARG_PRPH_WDAT, val);
+}
+
+static bool iwl8265_apm_init(struct iwl8265 *dev) {
+  /* Reference: OpenBSD iwm_apm_init (8000 family). */
+  iwl8265_set_bits(dev, IWM_CSR_GIO_CHICKEN_BITS,
+                   IWM_CSR_GIO_CHICKEN_BITS_REG_BIT_L1A_NO_L0S_RX);
+  iwl8265_set_bits(dev, IWM_CSR_DBG_HPET_MEM_REG, IWM_CSR_DBG_HPET_MEM_REG_VAL);
+  iwl8265_set_bits(dev, IWM_CSR_HW_IF_CONFIG_REG,
+                   IWM_CSR_HW_IF_CONFIG_REG_BIT_HAP_WAKE_L1A);
+
+  /* Take device out of reset / request clocks. */
+  iwl8265_set_bits(dev, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_INIT_DONE);
+
+  if (!iwl8265_poll(
+          dev, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY,
+          IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY, IWL8265_TIMEOUT_SPINS)) {
+    printk("atto: iwl8265 apm init timeout gp=0x%x\n",
+           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+    return false;
+  }
+
+  /* 8000 family: force L1 active disable (reference: iwm_apm_config). */
+  if (iwl8265_nic_lock(dev)) {
+    iwl8265_prph_write(dev, IWM_APMG_CLK_EN_REG, IWM_APMG_CLK_VAL_DMA_CLK_RQT);
+    iwl8265_prph_write(dev, IWM_APMG_PCIDEV_STT_REG,
+                       IWM_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
+    iwl8265_nic_unlock(dev);
+  } else {
+    printk("atto: iwl8265 apm init: nic_lock failed\n");
+    return false;
+  }
+
+  dev->apm_ready = true;
+  printk("atto: iwl8265 apm init ok gp=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+  return true;
+}
+
+static bool iwl8265_wait_fw_chunk(struct iwl8265 *dev) {
+  uint32_t i;
+
+  for (i = 0; i < IWL8265_FW_CHUNK_TIMEOUT; i++) {
+    uint32_t inta = iwl_read32(dev, IWM_CSR_INT);
+    if ((inta & IWM_CSR_INT_BIT_FH_TX) != 0) {
+      iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_FH_TX);
+      dev->fw_chunk_done = true;
+      return true;
+    }
+    if (dev->fw_chunk_done)
+      return true;
+    cpu_relax();
+  }
+  printk("atto: iwl8265 fw chunk timeout int=0x%x fh=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT),
+         (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
+  return false;
+}
+
+static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
+                              const uint8_t *chunk, uint32_t byte_cnt) {
+  void *dma_buf;
+  uint64_t phys = 0;
+
+  if (byte_cnt == 0 || byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
+    return -EINVAL;
+
+  dma_buf = dma_alloc(byte_cnt, &phys);
+  if (dma_buf == NULL)
+    return -ENOMEM;
+  memcpy(dma_buf, chunk, byte_cnt);
+
+  if (dst_addr >= IWM_FW_MEM_EXTENDED_START &&
+      dst_addr <= IWM_FW_MEM_EXTENDED_END) {
+    if (!iwl8265_nic_lock(dev)) {
+      dma_free(dma_buf, byte_cnt);
+      return -ETIMEDOUT;
+    }
+    iwl8265_prph_write(dev, IWM_LMPM_CHICK, IWM_LMPM_CHICK_EXTENDED_ADDR_SPACE);
+    iwl8265_nic_unlock(dev);
+  }
+
+  dev->fw_chunk_done = false;
+  if (!iwl8265_nic_lock(dev)) {
+    dma_free(dma_buf, byte_cnt);
+    return -ETIMEDOUT;
+  }
+
+  iwl_write32(dev, IWM_FH_TCSR_CHNL_TX_CONFIG_REG(IWM_FH_SRVC_CHNL),
+              IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CHNL_PAUSE);
+  (void)iwl_read32(dev, IWM_FH_TCSR_CHNL_TX_CONFIG_REG(IWM_FH_SRVC_CHNL));
+  iwl_write32(dev, IWM_FH_SRVC_CHNL_SRAM_ADDR_REG(IWM_FH_SRVC_CHNL), dst_addr);
+  iwl_write32(dev, IWM_FH_TFDIB_CTRL0_REG(IWM_FH_SRVC_CHNL),
+              (uint32_t)phys & IWM_FH_MEM_TFDIB_DRAM_ADDR_LSB_MSK);
+  iwl_write32(dev, IWM_FH_TFDIB_CTRL1_REG(IWM_FH_SRVC_CHNL),
+              ((uint32_t)(phys >> 32) << IWM_FH_MEM_TFDIB_REG1_ADDR_BITSHIFT) |
+                  byte_cnt);
+  iwl_write32(dev, IWM_FH_TCSR_CHNL_TX_BUF_STS_REG(IWM_FH_SRVC_CHNL),
+              (1U << IWM_FH_TCSR_CHNL_TX_BUF_STS_REG_POS_TB_NUM) |
+                  (1U << IWM_FH_TCSR_CHNL_TX_BUF_STS_REG_POS_TB_IDX) |
+                  IWM_FH_TCSR_CHNL_TX_BUF_STS_REG_VAL_TFDB_VALID);
+  iwl_write32(dev, IWM_FH_TCSR_CHNL_TX_CONFIG_REG(IWM_FH_SRVC_CHNL),
+              IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CHNL_ENABLE |
+                  IWM_FH_TCSR_TX_CONFIG_REG_VAL_DMA_CREDIT_DISABLE |
+                  IWM_FH_TCSR_TX_CONFIG_REG_VAL_CIRQ_HOST_ENDTFD);
+  iwl8265_nic_unlock(dev);
+
+  if (!iwl8265_wait_fw_chunk(dev)) {
+    dma_free(dma_buf, byte_cnt);
+    return -ETIMEDOUT;
+  }
+
+  dma_free(dma_buf, byte_cnt);
+  return 0;
+}
+
+static int iwl8265_load_section(struct iwl8265 *dev, uint32_t dst_addr,
+                                const uint8_t *section, uint32_t byte_cnt) {
+  uint32_t offset = 0;
+
+  while (offset < byte_cnt) {
+    uint32_t len = byte_cnt - offset;
+    int rc;
+    if (len > IWM_FH_MEM_TB_MAX_LENGTH)
+      len = IWM_FH_MEM_TB_MAX_LENGTH;
+    rc = iwl8265_load_chunk(dev, dst_addr + offset, section + offset, len);
+    if (rc < 0)
+      return rc;
+    offset += len;
+  }
+  return 0;
+}
+
+static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
+                                          uint32_t *first) {
+  uint32_t shift = (cpu == 1) ? 0U : 16U;
+  uint32_t sec_num = 1;
+  uint32_t i = *first;
+  uint32_t last = i;
+
+  if (cpu == 2 && i < dev->section_count)
+    i++;
+
+  for (; i < dev->section_count; i++) {
+    uint32_t offset = dev->sections[i].offset;
+    uint32_t dlen = dev->sections[i].len;
+    const uint8_t *data = dev->sections[i].data;
+    int rc;
+
+    last = i;
+    if (data == NULL || offset == 0xFFFFCCCCU || offset == 0xAAAABBBBU)
+      break;
+    if (dlen > IWM_FH_MEM_TB_MAX_LENGTH) {
+      printk("atto: iwl8265 ucode section too large cpu=%d idx=%u len=%u\n",
+             cpu, (unsigned int)i, (unsigned int)dlen);
+      return -E2BIG;
+    }
+
+    printk("atto: iwl8265 ucode section cpu=%d idx=%u off=0x%x len=%u\n", cpu,
+           (unsigned int)i, (unsigned int)offset, (unsigned int)dlen);
+    rc = iwl8265_load_section(dev, offset, data, dlen);
+    if (rc < 0) {
+      printk("atto: iwl8265 ucode section load failed cpu=%d idx=%u rc=%d\n",
+             cpu, (unsigned int)i, rc);
+      return rc;
+    }
+
+    if (!iwl8265_nic_lock(dev))
+      return -ETIMEDOUT;
+    {
+      uint32_t val = iwl_read32(dev, IWM_FH_UCODE_LOAD_STATUS);
+      val |= (sec_num << shift);
+      iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, val);
+    }
+    iwl8265_nic_unlock(dev);
+    sec_num = (sec_num << 1) | 1U;
+  }
+
+  *first = last;
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  if (cpu == 1)
+    iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, 0xFFFF);
+  else
+    iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, 0xFFFFFFFF);
+  iwl8265_nic_unlock(dev);
+  return 0;
+}
+
+static int iwl8265_start_fw(struct iwl8265 *dev) {
+  uint32_t first = 0;
+  int rc;
 
   if (dev == NULL || dev->regs == NULL)
     return -EINVAL;
+  if (!dev->fw_loaded || dev->fw_image == NULL || dev->section_count == 0) {
+    printk("atto: iwl8265 start_fw: no firmware image/sections\n");
+    return -ENOENT;
+  }
+  if (dev->fw_started && dev->alive_seen)
+    return 0;
 
-  /* Disable/ack interrupts (safe). */
+  printk("atto: iwl8265 start_fw: begin\n");
+  dev->fw_started = false;
+  dev->alive_seen = false;
+  dev->fw_load_ok = false;
+
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
+
+  if (!iwl8265_apm_init(dev)) {
+    printk("atto: iwl8265 start_fw: apm init failed\n");
+    return -ETIMEDOUT;
+  }
+
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
+              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
+
+  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
+  (void)iwl_read32(dev, IWM_CSR_INT_MASK);
+
+  if (!iwl8265_nic_lock(dev)) {
+    printk("atto: iwl8265 prph access failed\n");
+    return -ETIMEDOUT;
+  }
+  (void)iwl8265_prph_read(dev, IWM_APMG_PS_CTRL_REG);
+  iwl8265_nic_unlock(dev);
+  dev->prph_ready = true;
+  dev->nic_ready = true;
+  printk("atto: iwl8265 prph ready\n");
+  printk("atto: iwl8265 nic init ok\n");
+
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl8265_prph_write(dev, IWM_RELEASE_CPU_RESET, IWM_RELEASE_CPU_RESET_BIT);
+  iwl8265_nic_unlock(dev);
+
+  rc = iwl8265_load_cpu_sections_8000(dev, 1, &first);
+  if (rc < 0)
+    return rc;
+  rc = iwl8265_load_cpu_sections_8000(dev, 2, &first);
+  if (rc < 0)
+    return rc;
+
+  dev->fw_load_ok = true;
+  printk("atto: iwl8265 ucode loaded, waiting for alive\n");
+
+  {
+    uint32_t i;
+    for (i = 0; i < IWL8265_ALIVE_TIMEOUT; i++) {
+      uint32_t inta = iwl_read32(dev, IWM_CSR_INT);
+      if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0 || dev->alive_seen) {
+        iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_ALIVE);
+        dev->alive_seen = true;
+        dev->fw_started = true;
+        printk("atto: iwl8265 fw alive int=0x%x\n", (unsigned int)inta);
+        return 0;
+      }
+      if ((inta & (IWM_CSR_INT_BIT_HW_ERR | IWM_CSR_INT_BIT_SW_ERR)) != 0) {
+        printk("atto: iwl8265 fw error int=0x%x fh=0x%x\n", (unsigned int)inta,
+               (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
+        return -EIO;
+      }
+      cpu_relax();
+    }
+  }
+
+  printk("atto: iwl8265 alive timeout int=0x%x gp=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT),
+         (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+  return -ETIMEDOUT;
+}
+
+static int iwl8265_hw_start(struct iwl8265 *dev) {
+  if (dev == NULL || dev->regs == NULL)
+    return -EINVAL;
+
   iwl_write32(dev, IWM_CSR_INT_MASK, 0);
   iwl_write32(dev, IWM_CSR_INT, 0xffffffffU);
   (void)iwl_read32(dev, IWM_CSR_INT);
   iwl_write32(dev, IWM_CSR_FH_INT_STATUS, 0xffffffffU);
 
-  hw_rev = iwl_read32(dev, IWM_CSR_HW_REV);
-  gp = iwl_read32(dev, IWM_CSR_GP_CNTRL);
-  printk("atto: iwl8265 hw check: hw_rev=0x%x gp_cntrl=0x%x (no device "
-         "programming)\n",
-         (unsigned int)hw_rev, (unsigned int)gp);
-  printk("atto: iwl8265: firmware-to-device load deferred pending X1 "
-         "validation\n");
-  return 0;
+  return iwl8265_start_fw(dev);
 }
 
 static const char *iwl8265_firmware_path(void) {
@@ -351,8 +717,14 @@ bool iwl8265_init(void) {
   struct iwl8265 *dev = &g_iwl8265;
   uint32_t i;
 
-  if (dev->regs != NULL)
+  if (dev->regs != NULL) {
+    if (dev->fw_loaded && !dev->alive_seen) {
+      int rc = iwl8265_start_fw(dev);
+      if (rc < 0)
+        printk("atto: iwl8265 start_fw retry failed rc=%d\n", rc);
+    }
     return true;
+  }
 
   for (i = 0; i < pci_device_count(); i++) {
     const struct pci_device *candidate = pci_get_device(i);
@@ -439,11 +811,15 @@ bool iwl8265_init(void) {
          (unsigned int)dev->cmd.count, (unsigned int)IWL8265_CMD_BUF_SIZE,
          (unsigned int)dev->rx.count, (unsigned int)IWL8265_RX_BUF_SIZE);
 
-  /* Safe hardware check (no firmware programming). */
-  (void)iwl8265_hw_start(dev);
-
   /* Parse firmware if present. */
   (void)iwl8265_load_firmware_file(dev, iwl8265_firmware_path());
+
+  /* Stage A bring-up attempt (bounded, fail-safe). */
+  {
+    int rc = iwl8265_hw_start(dev);
+    if (rc < 0)
+      printk("atto: iwl8265 hw_start failed rc=%d\n", rc);
+  }
 
   iwl8265_dump_state(dev);
   return true;
