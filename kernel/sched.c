@@ -15,6 +15,7 @@
 #include <atto/smp.h>
 #include <atto/spinlock.h>
 #include <atto/string.h>
+#include <atto/syscall_abi.h>
 #include <atto/user.h>
 #include <atto/user_arch.h>
 #include <atto/wait.h>
@@ -48,8 +49,15 @@ struct task_files {
   struct spinlock lock;
 };
 
+struct task_sigaction {
+  uint64_t handler;
+  uint64_t flags;
+  uint64_t restorer;
+  uint64_t mask;
+};
+
 struct task_signals {
-  uint64_t handlers[32];
+  struct task_sigaction actions[32];
   uint32_t refs;
   struct spinlock lock;
 };
@@ -95,6 +103,13 @@ struct task {
   int exit_status;
   int pending_signal;
   uint64_t signal_handlers[32];
+  uint64_t sig_blocked;
+  uint64_t sig_pending_mask;
+  uint64_t sig_saved_blocked;
+  int32_t sig_pending_code;
+  uint32_t sig_pending_pid;
+  uint32_t sig_pending_uid;
+  int sig_inflight;
   char cwd[TASK_CWD_SIZE];
   struct task *parent;
   struct task *all_next;
@@ -341,7 +356,7 @@ static struct task_signals *task_signals_copy(struct task_signals *source) {
     return signals;
 
   spin_lock(&source->lock);
-  memcpy(signals->handlers, source->handlers, sizeof(signals->handlers));
+  memcpy(signals->actions, source->actions, sizeof(signals->actions));
   spin_unlock(&source->lock);
   return signals;
 }
@@ -785,82 +800,522 @@ int task_dup_min(int oldfd, int minfd) {
   return -EMFILE;
 }
 
-static uint64_t task_signal_handler(const struct task *task, int sig) {
+static struct task_sigaction task_signal_action(const struct task *task,
+                                                int sig) {
+  struct task_sigaction act;
+
+  memset(&act, 0, sizeof(act));
   if (task == NULL || sig <= 0 || sig >= 32)
-    return SIG_DFL;
-  if (task->shared_signals != NULL)
-    return task->shared_signals->handlers[sig];
-  return task->signal_handlers[sig];
+    return act;
+  if (task->shared_signals != NULL) {
+    spin_lock(&task->shared_signals->lock);
+    act = task->shared_signals->actions[sig];
+    spin_unlock(&task->shared_signals->lock);
+  } else {
+    act.handler = task->signal_handlers[sig];
+  }
+  return act;
+}
+
+static uint64_t task_signal_handler(const struct task *task, int sig) {
+  return task_signal_action(task, sig).handler;
+}
+
+static bool signal_can_ignore(int sig, uint64_t handler) {
+  if (sig == SIGKILL || sig == SIGSTOP)
+    return false;
+  if (handler == SIG_IGN)
+    return true;
+  if (handler == SIG_DFL)
+    return sig_default_terminate(sig) == 0;
+  return false;
+}
+
+static void task_queue_signal_locked(struct task *task, int sig, int code,
+                                     uint32_t sender_pid, uint32_t sender_uid) {
+  uint64_t bit;
+
+  if (task == NULL || !sig_valid(sig))
+    return;
+  bit = sig_bit(sig);
+  task->sig_pending_mask |= bit;
+  task->sig_pending_code = code;
+  task->sig_pending_pid = sender_pid;
+  task->sig_pending_uid = sender_uid;
+  if (sig != 0)
+    task->pending_signal = sig;
+  if (task->state == TASK_BLOCKED) {
+    task->wait_interrupted = true;
+    wake_task_locked(task);
+  }
+}
+
+static struct task *pick_signal_target_locked(uint32_t tgid, int sig) {
+  struct task *task = all_tasks;
+  struct task *fallback = NULL;
+
+  while (task != NULL) {
+    uint32_t task_tgid = task->proc != NULL ? task->proc->tgid : task->pid;
+
+    if (task_tgid == tgid && task->state != TASK_ZOMBIE) {
+      if (fallback == NULL)
+        fallback = task;
+      if ((task->sig_blocked & sig_bit(sig)) == 0)
+        return task;
+    }
+    task = task->all_next;
+  }
+  return fallback;
+}
+
+int task_signal_send(int pid, int sig, int code, uint32_t sender_pid) {
+  uint64_t flags = spin_lock_irqsave(&sched_lock);
+  struct task *target;
+  struct task *current = current_task_local();
+  uint32_t sender_uid =
+      current->proc != NULL ? current->proc->uid : current->uid;
+
+  if (sig == 0) {
+    struct task *task = all_tasks;
+    while (task != NULL) {
+      uint32_t tgid = task->proc != NULL ? task->proc->tgid : task->pid;
+      if (tgid == (uint32_t)pid || task->tid == (uint32_t)pid) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return 0;
+      }
+      task = task->all_next;
+    }
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -ESRCH;
+  }
+
+  if (!sig_valid(sig)) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EINVAL;
+  }
+
+  target = pick_signal_target_locked((uint32_t)pid, sig);
+  if (target == NULL) {
+    /* Try matching by tid. */
+    struct task *task = all_tasks;
+    while (task != NULL) {
+      if (task->tid == (uint32_t)pid && task->state != TASK_ZOMBIE) {
+        target = task;
+        break;
+      }
+      task = task->all_next;
+    }
+  }
+  if (target == NULL) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -ESRCH;
+  }
+
+  if (sig_uncatchable(sig)) {
+    task_queue_signal_locked(target, sig, code, sender_pid, sender_uid);
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return 0;
+  }
+
+  if (signal_can_ignore(sig, task_signal_handler(target, sig))) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return 0;
+  }
+
+  task_queue_signal_locked(target, sig, code, sender_pid, sender_uid);
+  spin_unlock_irqrestore(&sched_lock, flags);
+  return 0;
 }
 
 int task_send_signal(int pid, int sig) {
+  struct task *current = current_task_local();
+  uint32_t sender = current->proc != NULL ? current->proc->tgid : current->pid;
+
+  return task_signal_send(pid, sig, SI_USER, sender);
+}
+
+int task_tgkill(int tgid, int tid, int sig) {
   uint64_t flags = spin_lock_irqsave(&sched_lock);
   struct task *task = all_tasks;
-  struct task *match = NULL;
+  struct task *current = current_task_local();
+  uint32_t sender_pid =
+      current->proc != NULL ? current->proc->tgid : current->pid;
+  uint32_t sender_uid =
+      current->proc != NULL ? current->proc->uid : current->uid;
 
-  if (sig <= 0 || sig >= 32) {
+  if (sig == 0) {
+    while (task != NULL) {
+      uint32_t task_tgid = task->proc != NULL ? task->proc->tgid : task->pid;
+      if (task_tgid == (uint32_t)tgid && task->tid == (uint32_t)tid) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return 0;
+      }
+      task = task->all_next;
+    }
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -ESRCH;
+  }
+  if (!sig_valid(sig)) {
     spin_unlock_irqrestore(&sched_lock, flags);
     return -EINVAL;
   }
 
   while (task != NULL) {
-    uint32_t tgid = task->proc != NULL ? task->proc->tgid : task->pid;
+    uint32_t task_tgid = task->proc != NULL ? task->proc->tgid : task->pid;
 
-    if ((tgid == (uint32_t)pid || task->tid == (uint32_t)pid) &&
+    if (task_tgid == (uint32_t)tgid && task->tid == (uint32_t)tid &&
         task->state != TASK_ZOMBIE) {
-      match = task;
-      if (!task->is_thread)
-        break;
+      if (!sig_uncatchable(sig) &&
+          signal_can_ignore(sig, task_signal_handler(task, sig))) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return 0;
+      }
+      task_queue_signal_locked(task, sig, SI_USER, sender_pid, sender_uid);
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return 0;
     }
     task = task->all_next;
   }
-  if (match == NULL) {
-    spin_unlock_irqrestore(&sched_lock, flags);
-    return -ESRCH;
-  }
 
-  if (sig != SIGKILL && task_signal_handler(match, sig) == SIG_IGN) {
-    spin_unlock_irqrestore(&sched_lock, flags);
-    return 0;
-  }
-  if (sig != SIGKILL && task_signal_handler(match, sig) != SIG_DFL) {
-    spin_unlock_irqrestore(&sched_lock, flags);
-    return -ENOSYS;
-  }
-
-  if (match == current_task_local()) {
-    spin_unlock_irqrestore(&sched_lock, flags);
-    task_exit(sig);
-  }
-
-  match->pending_signal = sig;
-  if (match->state == TASK_BLOCKED) {
-    match->wait_interrupted = true;
-    wake_task_locked(match);
-  }
   spin_unlock_irqrestore(&sched_lock, flags);
+  return -ESRCH;
+}
+
+int task_sigaction(int sig, uint64_t handler, uint64_t flags, uint64_t restorer,
+                   uint64_t mask, uint64_t *old_handler, uint64_t *old_flags,
+                   uint64_t *old_restorer, uint64_t *old_mask) {
+  struct task *current = current_task_local();
+  struct task_sigaction *action;
+
+  if (sig <= 0 || sig >= 32 || sig == SIGKILL || sig == SIGSTOP)
+    return -EINVAL;
+  if (current->shared_signals == NULL)
+    return -EINVAL;
+
+  spin_lock(&current->shared_signals->lock);
+  action = &current->shared_signals->actions[sig];
+  if (old_handler != NULL)
+    *old_handler = action->handler;
+  if (old_flags != NULL)
+    *old_flags = action->flags;
+  if (old_restorer != NULL)
+    *old_restorer = action->restorer;
+  if (old_mask != NULL)
+    *old_mask = action->mask;
+  if (handler != (uint64_t)-1) {
+    action->handler = handler;
+    action->flags = flags;
+    action->restorer = restorer;
+    action->mask = mask;
+  }
+  spin_unlock(&current->shared_signals->lock);
   return 0;
 }
 
-int64_t task_set_signal_handler(int sig, uint64_t handler) {
+int task_sigprocmask(int how, uint64_t set, uint64_t *oldset) {
   struct task *current = current_task_local();
-  uint64_t previous;
+  uint64_t blocked = current->sig_blocked;
 
-  if (sig <= 0 || sig >= 32 || sig == SIGKILL)
+  if (oldset != NULL)
+    *oldset = blocked;
+
+  set &= ~(sig_bit(SIGKILL) | sig_bit(SIGSTOP));
+  switch (how) {
+  case SIG_BLOCK:
+    current->sig_blocked = blocked | set;
+    return 0;
+  case SIG_UNBLOCK:
+    current->sig_blocked = blocked & ~set;
+    return 0;
+  case SIG_SETMASK:
+    current->sig_blocked = set;
+    return 0;
+  default:
     return -EINVAL;
-  if (handler != SIG_DFL && handler != SIG_IGN)
-    return -ENOSYS;
-
-  if (current->shared_signals != NULL) {
-    spin_lock(&current->shared_signals->lock);
-    previous = current->shared_signals->handlers[sig];
-    current->shared_signals->handlers[sig] = handler;
-    spin_unlock(&current->shared_signals->lock);
-  } else {
-    previous = current->signal_handlers[sig];
-    current->signal_handlers[sig] = handler;
   }
-  return (int64_t)previous;
+}
+
+uint64_t task_sigpending_mask(void) {
+  return current_task_local()->sig_pending_mask;
+}
+
+int64_t task_set_signal_handler(int sig, uint64_t handler) {
+  uint64_t old_handler = SIG_DFL;
+
+  if (task_sigaction(sig, handler, 0, 0, 0, &old_handler, NULL, NULL, NULL) < 0)
+    return -EINVAL;
+  return (int64_t)old_handler;
+}
+
+struct syscall_frame_layout {
+  uint64_t number;
+  uint64_t arg1;
+  uint64_t arg2;
+  uint64_t arg3;
+  uint64_t arg4;
+  uint64_t arg5;
+  uint64_t arg6;
+  uint64_t user_rsp;
+  uint64_t user_rip;
+  uint64_t user_rflags;
+  uint64_t rbx;
+  uint64_t rbp;
+  uint64_t r12;
+  uint64_t r13;
+  uint64_t r14;
+  uint64_t r15;
+};
+
+static bool copy_to_user(void *dst, const void *src, size_t len) {
+  uintptr_t addr = (uintptr_t)dst;
+
+  if (dst == NULL || addr >= USER_ADDRESS_LIMIT ||
+      len > USER_ADDRESS_LIMIT - addr)
+    return false;
+  cpu_stac();
+  memcpy(dst, src, len);
+  cpu_clac();
+  return true;
+}
+
+static bool copy_from_user(void *dst, const void *src, size_t len) {
+  uintptr_t addr = (uintptr_t)src;
+
+  if (src == NULL || addr >= USER_ADDRESS_LIMIT ||
+      len > USER_ADDRESS_LIMIT - addr)
+    return false;
+  cpu_stac();
+  memcpy(dst, src, len);
+  cpu_clac();
+  return true;
+}
+
+static void save_fpu_current(uint8_t state[512]) {
+  __asm__ volatile("fxsave64 (%0)" : : "r"(state) : "memory");
+}
+
+static void restore_fpu_current(const uint8_t state[512]) {
+  __asm__ volatile("fxrstor64 (%0)" : : "r"(state) : "memory");
+}
+
+static int select_deliverable_signal(struct task *task,
+                                     struct task_sigaction *out) {
+  uint64_t pending;
+  int sig;
+
+  pending = task->sig_pending_mask & ~task->sig_blocked;
+  for (sig = 1; sig < 32; sig++) {
+    uint64_t bit = sig_bit(sig);
+    struct task_sigaction act;
+
+    if ((pending & bit) == 0)
+      continue;
+    if (sig == SIGKILL) {
+      task->sig_pending_mask &= ~bit;
+      return -SIGKILL;
+    }
+    act = task_signal_action(task, sig);
+    if (act.handler == SIG_DFL) {
+      if (sig_default_terminate(sig) == 1) {
+        task->sig_pending_mask &= ~bit;
+        return -sig;
+      }
+      /* Default ignore/stop: consume. */
+      task->sig_pending_mask &= ~bit;
+      continue;
+    }
+    if (act.handler == SIG_IGN) {
+      task->sig_pending_mask &= ~bit;
+      continue;
+    }
+    *out = act;
+    return sig;
+  }
+  if (task->sig_pending_mask == 0)
+    task->pending_signal = 0;
+  return 0;
+}
+
+static bool build_signal_frame(struct syscall_frame_layout *frame,
+                               struct task *task, int sig,
+                               const struct task_sigaction *act) {
+  struct linux_rt_sigframe kframe;
+  uint64_t rsp;
+  uint64_t frame_addr;
+  uint8_t fx[512] __attribute__((aligned(16)));
+
+  memset(&kframe, 0, sizeof(kframe));
+  memset(fx, 0, sizeof(fx));
+  save_fpu_current(fx);
+
+  rsp = frame->user_rsp;
+  frame_addr = (rsp - sizeof(struct linux_rt_sigframe)) & ~0xFULL;
+  /* ABI: handler entry expects (%rsp) == return address. */
+  if (frame_addr < 4096)
+    return false;
+
+  kframe.pretcode = (char *)act->restorer;
+  kframe.info.si_signo = sig;
+  kframe.info.si_code = task->sig_pending_code;
+  kframe.info._sifields._kill.pid = (int)task->sig_pending_pid;
+  kframe.info._sifields._kill.uid = task->sig_pending_uid;
+
+  kframe.uc.uc_flags = 0;
+  kframe.uc.uc_link = NULL;
+  kframe.uc.uc_stack.ss_sp = NULL;
+  kframe.uc.uc_stack.ss_flags = 1; /* SS_DISABLE */
+  kframe.uc.uc_stack.ss_size = 0;
+  kframe.uc.uc_sigmask[0] = task->sig_blocked;
+
+  kframe.uc.uc_mcontext.r8 = frame->arg5;
+  kframe.uc.uc_mcontext.r9 = frame->arg6;
+  kframe.uc.uc_mcontext.r10 = frame->arg4;
+  kframe.uc.uc_mcontext.r11 = frame->user_rflags;
+  kframe.uc.uc_mcontext.r12 = frame->r12;
+  kframe.uc.uc_mcontext.r13 = frame->r13;
+  kframe.uc.uc_mcontext.r14 = frame->r14;
+  kframe.uc.uc_mcontext.r15 = frame->r15;
+  kframe.uc.uc_mcontext.rdi = frame->arg1;
+  kframe.uc.uc_mcontext.rsi = frame->arg2;
+  kframe.uc.uc_mcontext.rbp = frame->rbp;
+  kframe.uc.uc_mcontext.rbx = frame->rbx;
+  kframe.uc.uc_mcontext.rdx = frame->arg3;
+  kframe.uc.uc_mcontext.rax = frame->number;
+  kframe.uc.uc_mcontext.rcx = frame->user_rip;
+  kframe.uc.uc_mcontext.rsp = frame->user_rsp;
+  kframe.uc.uc_mcontext.rip = frame->user_rip;
+  kframe.uc.uc_mcontext.eflags = frame->user_rflags;
+  kframe.uc.uc_mcontext.cs = 0x1b;
+  kframe.uc.uc_mcontext.gs = 0;
+  kframe.uc.uc_mcontext.fs = 0;
+  kframe.uc.uc_mcontext.err = 0;
+  kframe.uc.uc_mcontext.trapno = 0;
+  kframe.uc.uc_mcontext.oldmask = task->sig_blocked;
+  kframe.uc.uc_mcontext.cr2 = 0;
+  kframe.uc.uc_mcontext.fpstate =
+      frame_addr + __builtin_offsetof(struct linux_rt_sigframe, fpstate);
+
+  memcpy(&kframe.fpstate, fx, sizeof(fx));
+
+  if (!copy_to_user((void *)frame_addr, &kframe, sizeof(kframe)))
+    return false;
+
+  /* Update current task saved fpu state too. */
+  memcpy(task->fpu_state, fx, sizeof(task->fpu_state));
+
+  task->sig_saved_blocked = task->sig_blocked;
+  task->sig_blocked |= act->mask | sig_bit(sig);
+  if ((act->flags & SA_NODEFER) != 0)
+    task->sig_blocked &= ~sig_bit(sig);
+  task->sig_blocked &= ~(sig_bit(SIGKILL) | sig_bit(SIGSTOP));
+
+  if ((act->flags & SA_RESETHAND) != 0) {
+    if (task->shared_signals != NULL) {
+      spin_lock(&task->shared_signals->lock);
+      task->shared_signals->actions[sig].handler = SIG_DFL;
+      task->shared_signals->actions[sig].flags &= ~SA_SIGINFO;
+      task->shared_signals->actions[sig].mask = 0;
+      spin_unlock(&task->shared_signals->lock);
+    }
+  }
+
+  task->sig_pending_mask &= ~sig_bit(sig);
+  if (task->sig_pending_mask == 0)
+    task->pending_signal = 0;
+  task->sig_inflight = sig;
+
+  frame->user_rip = act->handler;
+  frame->user_rsp = frame_addr;
+  frame->arg1 = (uint64_t)sig;
+  frame->arg2 = frame_addr + __builtin_offsetof(struct linux_rt_sigframe, info);
+  frame->arg3 = frame_addr + __builtin_offsetof(struct linux_rt_sigframe, uc);
+  frame->number = 0;
+  frame->user_rflags &= ~(1ULL << 12); /* clear DF, tidy flags */
+  frame->user_rflags |= 0x202;
+  return true;
+}
+
+void task_deliver_signals_syscall(void *frame_ptr) {
+  struct syscall_frame_layout *frame = frame_ptr;
+  struct task *current = current_task_local();
+  struct task_sigaction act;
+  int sig;
+
+  if (frame == NULL || current == NULL || !current->is_user)
+    return;
+  if (current->sig_inflight != 0)
+    return;
+
+  for (;;) {
+    memset(&act, 0, sizeof(act));
+    sig = select_deliverable_signal(current, &act);
+    if (sig == 0)
+      return;
+    if (sig < 0) {
+      current->pending_signal = 0;
+      task_exit(-sig);
+    }
+
+    if (act.restorer == 0) {
+      /*
+       * No restorer: cannot safely return from handler. Fall back to
+       * default action to avoid jumping back to undefined user code.
+       */
+      if (sig_default_terminate(sig) == 1)
+        task_exit(sig);
+      current->sig_pending_mask &= ~sig_bit(sig);
+      continue;
+    }
+
+    if (!build_signal_frame(frame, current, sig, &act)) {
+      /* Bad user stack/frame: terminate with SIGSEGV-like failure. */
+      task_exit(SIGSEGV);
+    }
+    return;
+  }
+}
+
+int task_rt_sigreturn(void *frame_ptr) {
+  struct syscall_frame_layout *frame = frame_ptr;
+  struct task *current = current_task_local();
+  struct linux_rt_sigframe kframe;
+  uint64_t frame_addr;
+
+  if (frame == NULL || current == NULL || !current->is_user)
+    return -EINVAL;
+
+  /*
+   * Handler returned via `ret`, popping pretcode. RSP now points just after
+   * pretcode, so the frame base is RSP - 8.
+   */
+  frame_addr = frame->user_rsp - 8;
+  if (!copy_from_user(&kframe, (const void *)frame_addr, sizeof(kframe)))
+    return -EFAULT;
+
+  frame->user_rip = kframe.uc.uc_mcontext.rip;
+  frame->user_rsp = kframe.uc.uc_mcontext.rsp;
+  frame->user_rflags = (kframe.uc.uc_mcontext.eflags | 0x202) & ~0x3f0000ULL;
+  frame->number = kframe.uc.uc_mcontext.rax;
+  frame->arg1 = kframe.uc.uc_mcontext.rdi;
+  frame->arg2 = kframe.uc.uc_mcontext.rsi;
+  frame->arg3 = kframe.uc.uc_mcontext.rdx;
+  frame->arg4 = kframe.uc.uc_mcontext.r10;
+  frame->arg5 = kframe.uc.uc_mcontext.r8;
+  frame->arg6 = kframe.uc.uc_mcontext.r9;
+  frame->rbx = kframe.uc.uc_mcontext.rbx;
+  frame->rbp = kframe.uc.uc_mcontext.rbp;
+  frame->r12 = kframe.uc.uc_mcontext.r12;
+  frame->r13 = kframe.uc.uc_mcontext.r13;
+  frame->r14 = kframe.uc.uc_mcontext.r14;
+  frame->r15 = kframe.uc.uc_mcontext.r15;
+
+  current->sig_blocked =
+      kframe.uc.uc_sigmask[0] & ~(sig_bit(SIGKILL) | sig_bit(SIGSTOP));
+  current->sig_inflight = 0;
+
+  restore_fpu_current((const uint8_t *)&kframe.fpstate);
+  memcpy(current->fpu_state, &kframe.fpstate, sizeof(current->fpu_state));
+  return 0;
 }
 
 static void task_detach_locked(struct task *task) {
@@ -1195,18 +1650,50 @@ static void wake_timeouts_locked(uint64_t now) {
   }
 }
 
+static void task_deliver_pending_default(void) {
+  struct task *current = current_task_local();
+  uint64_t pending;
+  int sig;
+
+  if (current == NULL)
+    return;
+
+  pending = current->sig_pending_mask & ~current->sig_blocked;
+  for (sig = 1; sig < 32; sig++) {
+    uint64_t bit = sig_bit(sig);
+    struct task_sigaction act;
+
+    if ((pending & bit) == 0)
+      continue;
+    if (sig == SIGKILL) {
+      current->sig_pending_mask &= ~bit;
+      current->pending_signal = 0;
+      task_exit(sig);
+    }
+    act = task_signal_action(current, sig);
+    if (act.handler == SIG_DFL) {
+      if (sig_default_terminate(sig) == 1) {
+        current->sig_pending_mask &= ~bit;
+        current->pending_signal = 0;
+        task_exit(sig);
+      }
+      /* ignore/stop default: clear */
+      current->sig_pending_mask &= ~bit;
+      if (current->sig_pending_mask == 0)
+        current->pending_signal = 0;
+    }
+    /* User handler: delivered at syscall/exception return. */
+  }
+}
+
 void sched_tick(void) {
   struct task *current = current_task_local();
 
   if (current == NULL)
     return;
 
-  if (current->pending_signal != 0) {
-    int sig = current->pending_signal;
-
-    current->pending_signal = 0;
-    task_exit(sig);
-  }
+  if (current->pending_signal != 0 || current->sig_pending_mask != 0)
+    task_deliver_pending_default();
 
   {
     uint64_t flags = spin_lock_irqsave(&sched_lock);
@@ -1403,6 +1890,13 @@ struct task *task_fork_current(uint64_t cr3,
             sizeof(child->proc->cwd));
   child->parent = current;
   child->fs_base = current->fs_base;
+  child->sig_blocked = current->sig_blocked;
+  child->sig_pending_mask = 0;
+  child->sig_saved_blocked = 0;
+  child->sig_inflight = 0;
+  child->sig_pending_code = 0;
+  child->sig_pending_pid = 0;
+  child->sig_pending_uid = 0;
   fpu_save(current);
   memcpy(child->fpu_state, current->fpu_state, sizeof(child->fpu_state));
   task_register(child);
@@ -1450,6 +1944,13 @@ struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
   thread->clear_child_tid = (flags & 0x00200000ULL) != 0
                                 ? (uint32_t *)(uintptr_t)ctid
                                 : NULL; /* CLONE_CHILD_CLEARTID */
+  thread->sig_blocked = current->sig_blocked;
+  thread->sig_pending_mask = 0;
+  thread->sig_saved_blocked = 0;
+  thread->sig_inflight = 0;
+  thread->sig_pending_code = 0;
+  thread->sig_pending_pid = 0;
+  thread->sig_pending_uid = 0;
   fpu_save(current);
   memcpy(thread->fpu_state, current->fpu_state, sizeof(thread->fpu_state));
 

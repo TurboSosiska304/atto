@@ -84,9 +84,21 @@ struct sockaddr_in6 {
 #define SIGSEGV 11
 #define SIGTERM 15
 #define SIGCHLD 17
+#define SIGUSR1 10
+#define SIGUSR2 12
 
 #define SIG_DFL 0UL
 #define SIG_IGN 1UL
+
+#define SA_NOCLDSTOP 1U
+#define SA_SIGINFO 4U
+#define SA_RESTORER 0x04000000U
+#define SA_NODEFER 0x40000000U
+#define SA_RESETHAND 0x80000000U
+
+#define SIG_BLOCK 0
+#define SIG_UNBLOCK 1
+#define SIG_SETMASK 2
 
 struct stat {
   uint64_t st_dev;
@@ -157,8 +169,34 @@ int unlink(const char *path);
 int stat(const char *path, struct stat *buf);
 int fstat(int fd, struct stat *buf);
 int access(const char *path, int mode);
+typedef struct atto_sigset {
+  unsigned long bits[1];
+} atto_sigset_t;
+
+typedef struct atto_siginfo {
+  int si_signo;
+  int si_errno;
+  int si_code;
+  int __pad0;
+  unsigned char __pad[128 - 16];
+} atto_siginfo_t;
+
+struct atto_sigaction {
+  void (*sa_handler)(int);
+  unsigned long sa_flags;
+  void (*sa_restorer)(void);
+  unsigned long sa_mask;
+};
+
 int kill(int pid, int sig);
 unsigned long signal(int sig, unsigned long handler);
+int sigaction(int sig, const struct atto_sigaction *act,
+              struct atto_sigaction *oldact);
+int sigprocmask(int how, const atto_sigset_t *set, atto_sigset_t *oldset);
+int sigemptyset(atto_sigset_t *set);
+int sigfillset(atto_sigset_t *set);
+int sigaddset(atto_sigset_t *set, int sig);
+int raise(int sig);
 int sync(void);
 int socket(int domain, int type, int protocol);
 int bind(int fd, const void *address, unsigned int length);

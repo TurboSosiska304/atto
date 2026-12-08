@@ -300,3 +300,100 @@ struct linux_sigaction {
 #define LINUX_FUTEX_PRIVATE_FLAG 128
 #define LINUX_FUTEX_WAIT_PRIVATE (LINUX_FUTEX_WAIT | LINUX_FUTEX_PRIVATE_FLAG)
 #define LINUX_FUTEX_WAKE_PRIVATE (LINUX_FUTEX_WAKE | LINUX_FUTEX_PRIVATE_FLAG)
+
+/*
+ * Linux x86_64 signal frame structures.
+ * Layout follows the Linux userspace ABI for rt_sigreturn.
+ */
+
+typedef struct linux_stack {
+  void *ss_sp;
+  int ss_flags;
+  uint64_t ss_size;
+} linux_stack_t;
+
+typedef struct linux_siginfo {
+  int si_signo;
+  int si_errno;
+  int si_code;
+  int __pad0;
+  union {
+    char __pad[128 - 16];
+    struct {
+      int pid;
+      uint32_t uid;
+    } _kill;
+    struct {
+      int pid;
+      uint32_t uid;
+      int status;
+      int utime;
+      int stime;
+    } _sigchld;
+    struct {
+      void *addr;
+      short addr_lsb;
+      char __pad2[6];
+    } _sigfault;
+  } _sifields;
+} linux_siginfo_t;
+
+struct linux_fpstate {
+  uint16_t cwd;
+  uint16_t swd;
+  uint16_t twd;
+  uint16_t fop;
+  uint64_t rip;
+  uint64_t rdp;
+  uint32_t mxcsr;
+  uint32_t mxcsr_mask;
+  uint32_t st_space[32];
+  uint32_t xmm_space[64];
+  uint32_t __reserved2[24];
+};
+
+struct linux_sigcontext {
+  uint64_t r8;
+  uint64_t r9;
+  uint64_t r10;
+  uint64_t r11;
+  uint64_t r12;
+  uint64_t r13;
+  uint64_t r14;
+  uint64_t r15;
+  uint64_t rdi;
+  uint64_t rsi;
+  uint64_t rbp;
+  uint64_t rbx;
+  uint64_t rdx;
+  uint64_t rax;
+  uint64_t rcx;
+  uint64_t rsp;
+  uint64_t rip;
+  uint64_t eflags;
+  uint16_t cs;
+  uint16_t gs;
+  uint16_t fs;
+  uint16_t __pad0;
+  uint64_t err;
+  uint64_t trapno;
+  uint64_t oldmask;
+  uint64_t cr2;
+  uint64_t fpstate; /* pointer to struct linux_fpstate */
+  uint64_t reserved1[8];
+};
+
+struct linux_ucontext {
+  uint64_t uc_flags;
+  struct linux_ucontext *uc_link;
+  linux_stack_t uc_stack;
+  struct linux_sigcontext uc_mcontext;
+  uint64_t uc_sigmask[16];
+};
+
+struct linux_rt_sigframe {
+  char *pretcode;
+  struct linux_ucontext uc;
+  linux_siginfo_t info;
+  struct linux_fpstate fpstate;
+};

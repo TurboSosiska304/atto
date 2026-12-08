@@ -15,6 +15,8 @@
 #define SYS_munmap 11
 #define SYS_brk 12
 #define SYS_rt_sigaction 13
+#define SYS_rt_sigprocmask 14
+#define SYS_rt_sigreturn 15
 #define SYS_ioctl 16
 #define SYS_access 21
 #define SYS_pipe 22
@@ -254,6 +256,46 @@ unsigned long signal(int sig, unsigned long handler) {
   if (r < 0)
     return (unsigned long)-1;
   return old.sa_handler;
+}
+
+int sigaction(int sig, const struct atto_sigaction *act,
+              struct atto_sigaction *oldact) {
+  long r = syscall4(SYS_rt_sigaction, (long)sig, (long)act, (long)oldact, 8);
+  if (r < 0)
+    return -1;
+  return 0;
+}
+
+int sigprocmask(int how, const atto_sigset_t *set, atto_sigset_t *oldset) {
+  long r = syscall4(SYS_rt_sigprocmask, (long)how, (long)set, (long)oldset, 8);
+  if (r < 0)
+    return -1;
+  return 0;
+}
+
+int sigemptyset(atto_sigset_t *set) {
+  if (set == NULL)
+    return -1;
+  set->bits[0] = 0;
+  return 0;
+}
+
+int sigfillset(atto_sigset_t *set) {
+  if (set == NULL)
+    return -1;
+  set->bits[0] = ~0UL;
+  return 0;
+}
+
+int sigaddset(atto_sigset_t *set, int sig) {
+  if (set == NULL || sig <= 0 || sig >= 64)
+    return -1;
+  set->bits[0] |= 1UL << (sig - 1);
+  return 0;
+}
+
+int raise(int sig) {
+  return kill(getpid(), sig);
 }
 
 int sync(void) {

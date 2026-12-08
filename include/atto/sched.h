@@ -69,6 +69,15 @@ int task_dup2_file(int oldfd, int newfd);
 int task_dup_min(int oldfd, int minfd);
 int task_send_signal(int pid, int sig);
 int64_t task_set_signal_handler(int sig, uint64_t handler);
+int task_sigaction(int sig, uint64_t handler, uint64_t flags, uint64_t restorer,
+                   uint64_t mask, uint64_t *old_handler, uint64_t *old_flags,
+                   uint64_t *old_restorer, uint64_t *old_mask);
+int task_sigprocmask(int how, uint64_t set, uint64_t *oldset);
+uint64_t task_sigpending_mask(void);
+int task_signal_send(int pid, int sig, int code, uint32_t sender_pid);
+int task_tgkill(int tgid, int tid, int sig);
+int task_rt_sigreturn(void *frame);
+void task_deliver_signals_syscall(void *frame);
 int64_t task_futex_wait(uint32_t *uaddr, uint32_t expected);
 int64_t task_futex_wake(uint32_t *uaddr, uint32_t count);
 

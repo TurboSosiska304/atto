@@ -6,6 +6,7 @@
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/signal.h>
 #include <atto/string.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
@@ -363,6 +364,31 @@ static bool read_interp_path(const uint8_t *image, size_t image_size,
   return true;
 }
 
+static bool map_sigreturn_trampoline(uint64_t cr3) {
+  static const uint8_t code[] = {
+      0xb8, 0x0f, 0x00, 0x00, 0x00, /* mov $15, %eax (SYS_rt_sigreturn) */
+      0x0f, 0x05,                   /* syscall */
+      0xcc                          /* int3 guard */
+  };
+  uint64_t phys = phys_alloc_page();
+  uint8_t *page;
+
+  if (phys == 0)
+    return false;
+
+  page_ref_set(phys, 1);
+  page = phys_to_virt(phys);
+  memset(page, 0, ATTO_PAGE_SIZE);
+  memcpy(page, code, sizeof(code));
+
+  if (!paging_map_page_in(cr3, USER_SIGRETURN_TRAMPOLINE, phys, PAGING_USER)) {
+    phys_free_page(phys);
+    return false;
+  }
+
+  return true;
+}
+
 bool user_load_program(const char *path, const struct user_args *args,
                        uint64_t *cr3, uint64_t *entry, uint64_t *stack) {
   struct vfs_node *node = vfs_lookup(path);
@@ -407,6 +433,9 @@ bool user_load_program(const char *path, const struct user_args *args,
   address_space = paging_create_address_space();
   if (address_space == 0)
     return false;
+
+  if (!map_sigreturn_trampoline(address_space))
+    goto fail;
 
   if (!load_elf_image(address_space, image, image_size, main_bias, &main_entry,
                       &min_vaddr, &found_load))
