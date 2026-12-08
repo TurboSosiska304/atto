@@ -50,6 +50,20 @@ fi
 files=$(printf '%s\n' "$files" |
   grep -v -E '^(userland/(musl|dash)/|external/|third_party/)' || true)
 
+# Custom-built user programs (muslhello, ssetest, dash, ...) are not part of
+# the CMake compile database; clang-tidy cannot analyze them without flags.
+files=$(printf '%s\n' "$files" | python3 -c '
+import json
+import os
+import sys
+
+database = {os.path.abspath(entry["file"]) for entry in json.load(open(sys.argv[1]))}
+for line in sys.stdin:
+    name = line.strip()
+    if name and os.path.abspath(name) in database:
+        print(name)
+' "$build/compile_commands.json")
+
 if [ -z "$files" ]; then
   echo "static-analysis: no C files to analyze"
   exit 0
