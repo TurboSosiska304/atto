@@ -68,3 +68,9 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - Host-side unit tests cover pure helpers (string, page_ref, checksum) via
   CTest; CI and nightly run them without QEMU. See
   `Documentation/unit-tests.md`.
+- Dynamic userland groundwork landed: `MAP_PRIVATE` file-backed `mmap`
+  (eager page population, EOF zero-fill, page-aligned offset), refcount-aware
+  `munmap`/`mprotect` on those mappings, and ELF `ET_DYN`/`PT_INTERP` loader
+  plumbing with Linux-style auxv (`AT_BASE`/`AT_ENTRY`/`AT_PHDR`/`AT_PHNUM`).
+  The real dynamic linker, shared libraries, and `dlopen` remain 0.4.0 work.
+  See `Documentation/dynamic-base.md`.
