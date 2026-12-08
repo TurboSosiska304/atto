@@ -1239,6 +1239,9 @@ static int syscall_atto_wifi(uint64_t cmd) {
   case ATTO_WIFI_CMD_DIAG:
     iwl8265_diag();
     return 0;
+  case ATTO_WIFI_CMD_PATH:
+    printk("atto: iwl8265 firmware_path=%s\n", iwl8265_firmware_path_name());
+    return 0;
   default:
     return -EINVAL;
   }

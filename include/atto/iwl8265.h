@@ -18,3 +18,6 @@ bool iwl8265_init(void);
 
 /** Print driver diagnostics to the kernel log. */
 void iwl8265_diag(void);
+
+/** Return configured firmware path (for diagnostics). */
+const char *iwl8265_firmware_path_name(void);

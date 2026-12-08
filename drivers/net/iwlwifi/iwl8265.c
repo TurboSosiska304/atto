@@ -317,18 +317,16 @@ static int iwl8265_hw_start(struct iwl8265 *dev) {
   return 0;
 }
 
-#define IWL8265_STR_(x) #x
-#define IWL8265_STR(x) IWL8265_STR_(x)
-
 static const char *iwl8265_firmware_path(void) {
-#ifdef CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME
-  return IWL8265_STR(CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME);
-#else
-  return "/lib/firmware/iwlwifi-8265-36.ucode";
-#endif
+  return iwl8265_firmware_default_path();
+}
+
+const char *iwl8265_firmware_path_name(void) {
+  return iwl8265_firmware_path();
 }
 
 void iwl8265_diag(void) {
+  printk("atto: iwl8265 firmware_path=%s\n", iwl8265_firmware_path());
   iwl8265_dump_state(&g_iwl8265);
 }
 

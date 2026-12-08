@@ -131,6 +131,13 @@ void test_iwl_fw_trailing_garbage(void) {
   TEST_ASSERT_EQ_INT(-6, iwl_fw_parse(img, sizeof(img), NULL));
 }
 
+void test_iwl_fw_path_default(void) {
+  TEST_ASSERT(
+      strcmp(iwl8265_firmware_default_name(), "iwlwifi-8265-36.ucode") == 0);
+  TEST_ASSERT(strcmp(iwl8265_firmware_default_path(),
+                     "/lib/firmware/iwlwifi-8265-36.ucode") == 0);
+}
+
 void test_iwl_fw_padding_at_end(void) {
   uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
   struct iwl_fw_summary s;

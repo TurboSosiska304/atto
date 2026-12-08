@@ -281,8 +281,17 @@ static void run_line(char *line) {
         write_uint((unsigned int)(-rc));
         write_str("\n");
       }
+    } else if (strcmp(arg, "path") == 0) {
+      int rc = atto_wifi(ATTO_WIFI_CMD_PATH);
+      if (rc == -38)
+        write_str("wifi: not available in this build\n");
+      else if (rc < 0) {
+        write_str("wifi: path failed rc=");
+        write_uint((unsigned int)(-rc));
+        write_str("\n");
+      }
     } else {
-      write_str("usage: wifi init|diag\n");
+      write_str("usage: wifi init|diag|path\n");
     }
   } else {
     run_external(cmd, arg);
