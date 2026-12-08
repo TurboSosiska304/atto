@@ -85,6 +85,9 @@ jobs:
       - name: Debug PS/2 keyboard check
         run: ./tools/ps2-kbd-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug PS/2 IRQ check
+        run: ./tools/ps2-irq-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug framebuffer check
         run: ./tools/fb-check.sh build/x86_64-debug/atto.iso
 

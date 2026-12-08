@@ -9,6 +9,7 @@
 #include <atto/fb.h>
 #include <atto/ps2.h>
 #include <atto/sched.h>
+#include <atto/spinlock.h>
 #include <atto/wait.h>
 #include <atto/xhci.h>
 
@@ -24,6 +25,7 @@ static uint32_t console_input_head;
 static uint32_t console_input_tail;
 static struct wait_queue console_wait;
 static bool console_wait_ready;
+static struct spinlock console_input_lock = SPINLOCK_INIT("console");
 
 static inline void outb(uint16_t port, uint8_t value) {
   __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
@@ -44,20 +46,29 @@ static void serial_wait_for_tx(void) {
 }
 
 static bool console_input_pop(char *c) {
-  if (console_input_head == console_input_tail)
-    return false;
-  *c = console_input_ring[console_input_tail % CONSOLE_INPUT_RING];
-  console_input_tail++;
-  return true;
+  uint64_t flags = spin_lock_irqsave(&console_input_lock);
+  bool ok = false;
+
+  if (console_input_head != console_input_tail) {
+    *c = console_input_ring[console_input_tail % CONSOLE_INPUT_RING];
+    console_input_tail++;
+    ok = true;
+  }
+  spin_unlock_irqrestore(&console_input_lock, flags);
+  return ok;
 }
 
 void console_inject_char(char c) {
+  uint64_t flags = spin_lock_irqsave(&console_input_lock);
   uint32_t next = console_input_head + 1;
 
-  if (next - console_input_tail > CONSOLE_INPUT_RING)
+  if (next - console_input_tail > CONSOLE_INPUT_RING) {
+    spin_unlock_irqrestore(&console_input_lock, flags);
     return;
+  }
   console_input_ring[console_input_head % CONSOLE_INPUT_RING] = c;
   console_input_head = next;
+  spin_unlock_irqrestore(&console_input_lock, flags);
   if (console_wait_ready)
     wait_queue_wake_all(&console_wait);
 }

@@ -4,6 +4,7 @@
 
 #include <atto/console.h>
 #include <atto/io.h>
+#include <atto/ioapic.h>
 #include <atto/irq.h>
 #include <atto/printk.h>
 #include <atto/ps2.h>
@@ -51,8 +52,11 @@ static bool ps2_right_alt;
 static bool ps2_caps_lock;
 static bool ps2_set2;
 static bool ps2_first_scancode_logged;
-static uint32_t ps2_decode_errors;
-static int ps2_irq_vector = -1;
+static int ps2_irq1_vector = -1;
+static int ps2_irq12_vector = -1;
+static volatile bool ps2_irq_mode;
+static volatile uint32_t ps2_irq1_count;
+static volatile uint32_t ps2_irq12_count;
 
 static bool ps2_wait_input_empty(void) {
   uint32_t spins = PS2_TIMEOUT;
@@ -443,8 +447,23 @@ static void ps2_drain_output(void) {
   }
 }
 
-static void ps2_irq_handler(void *context) {
+static void ps2_irq1_handler(void *context) {
+  uint32_t count;
+
   (void)context;
+  count = __atomic_fetch_add(&ps2_irq1_count, 1, __ATOMIC_RELAXED) + 1U;
+  if (count == 1U)
+    printk("atto: ps2 irq1 first count=1\n");
+  ps2_drain_output();
+}
+
+static void ps2_irq12_handler(void *context) {
+  uint32_t count;
+
+  (void)context;
+  count = __atomic_fetch_add(&ps2_irq12_count, 1, __ATOMIC_RELAXED) + 1U;
+  if (count == 1U)
+    printk("atto: ps2 irq12 first count=1\n");
   ps2_drain_output();
 }
 
@@ -467,8 +486,11 @@ void ps2_init(void) {
   ps2_caps_lock = false;
   ps2_set2 = false;
   ps2_first_scancode_logged = false;
-  ps2_decode_errors = 0;
-  ps2_irq_vector = -1;
+  ps2_irq1_vector = -1;
+  ps2_irq12_vector = -1;
+  ps2_irq_mode = false;
+  ps2_irq1_count = 0;
+  ps2_irq12_count = 0;
 
   status = inb(PS2_STATUS_PORT);
   if (status == 0xFFU) {
@@ -486,9 +508,8 @@ void ps2_init(void) {
     config = PS2_CFG_TRANSLATION;
 
   /*
-   * Keep IRQs masked here: atto has no legacy PIC/IOAPIC routing yet, and the
-   * keyboard is drained by polling. Translation stays enabled so QEMU's
-   * default scancode set 1 works.
+   * Keep IRQs masked until ioapic routing is configured. Translation stays
+   * enabled so QEMU's default scancode set 1 works.
    */
   config &= (uint8_t)~(PS2_CFG_IRQ_PORT1 | PS2_CFG_IRQ_PORT2);
   config |= PS2_CFG_TRANSLATION;
@@ -515,23 +536,56 @@ void ps2_init(void) {
   (void)ps2_send_kbd(PS2_KBD_ENABLE_SCANNING);
 
   ps2_present = true;
-
-  ps2_irq_vector = irq_alloc(ps2_irq_handler, NULL);
-  if (ps2_irq_vector >= 0) {
-    printk("atto: ps2 kbd irq vector=%d (polling mode)\n", ps2_irq_vector);
-  } else {
-    printk("atto: ps2 kbd irq vector unavailable\n");
-  }
-
-  if (ps2_decode_errors != 0U) {
-    printk("atto: ps2 kbd decode errors=%u\n", (unsigned int)ps2_decode_errors);
-  }
-
   printk("atto: ps2 kbd ready (translated set1, polling)\n");
 }
 
+void ps2_enable_irqs(void) {
+  uint8_t config;
+
+  if (!ps2_present || ps2_irq_mode)
+    return;
+  if (!ioapic_available()) {
+    printk("atto: ps2 irq unavailable, polling\n");
+    return;
+  }
+
+  ps2_drain_output();
+
+  ps2_irq1_vector = ioapic_route_isa_irq(1, ps2_irq1_handler, NULL);
+  ps2_irq12_vector = ioapic_route_isa_irq(12, ps2_irq12_handler, NULL);
+  if (ps2_irq1_vector < 0) {
+    printk("atto: ps2 irq1 routing failed, polling\n");
+    ps2_irq12_vector = -1;
+    return;
+  }
+  if (ps2_irq12_vector < 0)
+    printk("atto: ps2 irq12 routing failed, mouse polling only\n");
+
+  if (!ps2_write_cmd(PS2_CMD_READ_CONFIG) || !ps2_read_data(&config))
+    config = PS2_CFG_TRANSLATION;
+  config |= PS2_CFG_IRQ_PORT1;
+  if (ps2_irq12_vector >= 0)
+    config |= PS2_CFG_IRQ_PORT2;
+  config |= PS2_CFG_TRANSLATION;
+  if (!ps2_write_cmd(PS2_CMD_WRITE_CONFIG) || !ps2_write_data(config)) {
+    printk("atto: ps2 irq config write failed, polling\n");
+    ps2_irq1_vector = -1;
+    ps2_irq12_vector = -1;
+    return;
+  }
+
+  ps2_drain_output();
+  ps2_irq_mode = true;
+  printk("atto: ps2 irq mode active irq1=%d irq12=%d\n", ps2_irq1_vector,
+         ps2_irq12_vector);
+}
+
+bool ps2_irq_active(void) {
+  return ps2_irq_mode;
+}
+
 void ps2_poll(void) {
-  if (!ps2_present)
+  if (!ps2_present || ps2_irq_mode)
     return;
   ps2_drain_output();
 }
