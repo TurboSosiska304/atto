@@ -16,3 +16,14 @@ void ps2_init(void);
 
 /** Poll the PS/2 keyboard and inject decoded ASCII into the console. */
 void ps2_poll(void);
+
+/**
+ * Route PS/2 keyboard/mouse IRQs through the IOAPIC.
+ *
+ * Enables controller IRQ1/IRQ12 bits when routing succeeds. Polling remains
+ * active as a fallback when routing is unavailable.
+ */
+void ps2_enable_irqs(void);
+
+/** Returns true when PS/2 keyboard input is interrupt-driven. */
+bool ps2_irq_active(void);

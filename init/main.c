@@ -13,6 +13,7 @@
 #include <atto/gdt.h>
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
+#include <atto/ioapic.h>
 #include <atto/lapic.h>
 #include <atto/net.h>
 #include <atto/nvme.h>
@@ -308,9 +309,14 @@ void kernel_main(const struct boot_info *info) {
 
   bool lapic_available = lapic_init();
 
-  if (lapic_available)
+  if (lapic_available) {
     printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
            (unsigned int)lapic_version());
+    if (ioapic_init(info))
+      ps2_enable_irqs();
+    else
+      printk("atto: ioapic unavailable, ps2 polling\n");
+  }
 
   if (pci_init())
     printk("atto: pci devices=%u\n", (unsigned int)pci_device_count());

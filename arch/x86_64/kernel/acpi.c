@@ -62,6 +62,14 @@ struct madt_ioapic {
   uint32_t gsi_base;
 } __attribute__((packed));
 
+struct madt_iso {
+  struct madt_entry_header header;
+  uint8_t bus;
+  uint8_t source;
+  uint32_t gsi;
+  uint16_t flags;
+} __attribute__((packed));
+
 struct madt_lapic64 {
   struct madt_entry_header header;
   uint16_t reserved;
@@ -138,6 +146,17 @@ static bool parse_madt(const struct madt *madt, struct acpi_info *out) {
         io->id = ioapic->ioapic_id;
         io->address = ioapic->ioapic_address;
         io->gsi_base = ioapic->gsi_base;
+      }
+    } else if (entry->type == 2 && entry->length >= sizeof(struct madt_iso)) {
+      const struct madt_iso *iso = (const struct madt_iso *)ptr;
+
+      if (out->iso_count < ACPI_MAX_ISO) {
+        struct acpi_iso_info *o = &out->isos[out->iso_count++];
+
+        o->bus = iso->bus;
+        o->source = iso->source;
+        o->gsi = iso->gsi;
+        o->flags = iso->flags;
       }
     } else if (entry->type == 5 &&
                entry->length >= sizeof(struct madt_lapic64)) {
