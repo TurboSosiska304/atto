@@ -68,19 +68,19 @@ int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out) {
     size_t payload = offset + sizeof(struct iwl_ucode_tlv);
     size_t aligned;
 
-    if (length > tlv_end - payload)
-      return -4;
+    {
+      size_t remaining = tlv_end - payload;
+      size_t pad;
 
-    /* TLVs are padded to a multiple of 4 bytes. */
-    aligned = (size_t)length;
-    if ((aligned & 3U) != 0) {
-      size_t pad = 4U - (aligned & 3U);
-      if (aligned > tlv_end - payload - pad)
+      if ((size_t)length > remaining)
+        return -4;
+
+      /* TLVs are padded to a multiple of 4 bytes. */
+      pad = (4U - ((size_t)length & 3U)) & 3U;
+      if (pad > remaining - (size_t)length)
         return -5;
-      aligned += pad;
+      aligned = (size_t)length + pad;
     }
-    if (aligned > tlv_end - payload)
-      return -5;
 
     local.tlv_count++;
     switch (type) {

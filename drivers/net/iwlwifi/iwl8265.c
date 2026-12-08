@@ -71,11 +71,26 @@ struct iwl8265 {
 
 static struct iwl8265 g_iwl8265;
 
+#define IWL8265_MIN_BAR0_SIZE 0x100U
+
+static bool iwl8265_can_access(const struct iwl8265 *dev, uint32_t offset,
+                               uint32_t size) {
+  if (dev == NULL || dev->regs == NULL)
+    return false;
+  if ((uint64_t)offset + (uint64_t)size > (uint64_t)dev->regs_size)
+    return false;
+  return true;
+}
+
 static uint32_t iwl_read32(struct iwl8265 *dev, uint32_t offset) {
+  if (!iwl8265_can_access(dev, offset, sizeof(uint32_t)))
+    return 0xffffffffU;
   return *(volatile uint32_t *)(dev->regs + offset);
 }
 
 static void iwl_write32(struct iwl8265 *dev, uint32_t offset, uint32_t value) {
+  if (!iwl8265_can_access(dev, offset, sizeof(uint32_t)))
+    return;
   *(volatile uint32_t *)(dev->regs + offset) = value;
   cpu_memory_barrier();
 }
@@ -189,7 +204,6 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
   struct vfs_node *node;
   uint8_t *buf;
   size_t size;
-  size_t read = 0;
   int rc;
 
   if (dev == NULL || path == NULL)
@@ -258,7 +272,6 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
 
   if (buf != node->data)
     dma_free(buf, size);
-  (void)read;
   return 0;
 }
 
@@ -304,9 +317,12 @@ static int iwl8265_hw_start(struct iwl8265 *dev) {
   return 0;
 }
 
+#define IWL8265_STR_(x) #x
+#define IWL8265_STR(x) IWL8265_STR_(x)
+
 static const char *iwl8265_firmware_path(void) {
 #ifdef CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME
-  return CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME;
+  return IWL8265_STR(CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME);
 #else
   return "/lib/firmware/iwlwifi-8265-36.ucode";
 #endif
@@ -364,6 +380,14 @@ bool iwl8265_init(void) {
 
   printk("atto: iwl8265 bar0 mapped %p size=0x%lx\n", (void *)dev->regs,
          (unsigned long)dev->regs_size);
+
+  if (dev->regs_size < IWL8265_MIN_BAR0_SIZE) {
+    printk("atto: iwl8265 bar0 too small: 0x%lx (need >= 0x%x)\n",
+           (unsigned long)dev->regs_size, (unsigned int)IWL8265_MIN_BAR0_SIZE);
+    dev->regs = NULL;
+    dev->regs_size = 0;
+    return false;
+  }
 
   /* Mask device interrupts before enabling MSI-X. */
   iwl_write32(dev, IWM_CSR_INT_MASK, 0);

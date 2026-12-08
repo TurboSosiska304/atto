@@ -130,3 +130,31 @@ void test_iwl_fw_trailing_garbage(void) {
   img[sizeof(struct iwl_ucode_tlv_header) + 1] = 1;
   TEST_ASSERT_EQ_INT(-6, iwl_fw_parse(img, sizeof(img), NULL));
 }
+
+void test_iwl_fw_padding_at_end(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
+  struct iwl_fw_summary s;
+  size_t off;
+
+  memset(img, 0, sizeof(img));
+  make_header(img, 36, 1, 22);
+  off = sizeof(struct iwl_ucode_tlv_header);
+  /* Length 3 means 1 byte padding would be needed, but buffer ends exactly
+   * after payload (no room for padding). Must fail. */
+  wr_le32(img + off, IWL_UCODE_TLV_PROBE_MAX_LEN);
+  wr_le32(img + off + 4, 3);
+  img[off + 8] = 1;
+  img[off + 9] = 2;
+  img[off + 10] = 3;
+  TEST_ASSERT_EQ_INT(-5, iwl_fw_parse(img, sizeof(img), &s));
+
+  /* Aligned length exactly at end is valid. */
+  memset(img, 0, sizeof(img));
+  make_header(img, 36, 1, 22);
+  off = sizeof(struct iwl_ucode_tlv_header);
+  wr_le32(img + off, IWL_UCODE_TLV_PROBE_MAX_LEN);
+  wr_le32(img + off + 4, 4);
+  TEST_ASSERT_EQ_INT(
+      0, iwl_fw_parse(img, sizeof(struct iwl_ucode_tlv_header) + 12, &s));
+  TEST_ASSERT_EQ_UINT(1, s.tlv_count);
+}
