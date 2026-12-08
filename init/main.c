@@ -32,6 +32,7 @@
 #include <atto/syscall.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
+#include <atto/virtio_gpu.h>
 #include <atto/virtio_net.h>
 #include <atto/xhci.h>
 
@@ -322,6 +323,7 @@ void kernel_main(const struct boot_info *info) {
   (void)xhci_init();
   (void)e1000_init();
   (void)virtio_net_init();
+  (void)virtio_gpu_init();
   if (hda_init()) {
 #ifdef CONFIG_ATTO_TEST_AUDIO
     (void)hda_play_test_tone();
