@@ -39,8 +39,7 @@
 #define DHCP_MAX_OPTIONS 128
 #define DHCP_PACKET_SIZE (DHCP_FIXED_SIZE + 4 + DHCP_MAX_OPTIONS)
 
-#define DHCP_TICKS_PER_SEC 100U
-#define DHCP_RETRY_TICKS (5U * DHCP_TICKS_PER_SEC)
+#define DHCP_RETRY_TICKS (5U * LAPIC_TIMER_HZ)
 
 enum dhcp_state {
   DHCP_STATE_INIT = 0,
@@ -218,7 +217,7 @@ static void dhcp_log_ipv4(const char *prefix, uint32_t address) {
 }
 
 static uint64_t dhcp_seconds_to_ticks(uint32_t seconds) {
-  return (uint64_t)seconds * DHCP_TICKS_PER_SEC;
+  return (uint64_t)seconds * LAPIC_TIMER_HZ;
 }
 
 static void dhcp_set_timers(struct dhcp_client *client,

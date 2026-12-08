@@ -146,7 +146,7 @@ void smp_ap_entry(uint32_t cpu_index) {
   printk("atto: cpu%u online lapic=%u\n", (unsigned int)cpu_index,
          (unsigned int)cpu->lapic_id);
 
-  lapic_timer_start(10000000);
+  lapic_timer_start(lapic_timer_initial_count());
   sched_ap_entry(cpu);
 }
 

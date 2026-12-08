@@ -307,10 +307,16 @@ void kernel_main(const struct boot_info *info) {
 #endif
 
   bool lapic_available = lapic_init();
+  uint32_t timer_count = 0;
 
-  if (lapic_available)
+  if (lapic_available) {
     printk("atto: lapic id=%u version=0x%x\n", (unsigned int)lapic_id(),
            (unsigned int)lapic_version());
+    timer_count = lapic_timer_calibrate();
+    if (timer_count == 0)
+      printk("atto: lapic timer using fallback count=%u\n",
+             (unsigned int)lapic_timer_initial_count());
+  }
 
   if (pci_init())
     printk("atto: pci devices=%u\n", (unsigned int)pci_device_count());
@@ -357,7 +363,7 @@ void kernel_main(const struct boot_info *info) {
 
 #ifdef CONFIG_ATTO_TEST_SMP
   if (lapic_available) {
-    lapic_timer_start(1000000);
+    lapic_timer_start(lapic_timer_initial_count());
     cpu_enable_interrupts();
     smp_self_test();
     cpu_disable_interrupts();
@@ -388,7 +394,7 @@ void kernel_main(const struct boot_info *info) {
   }
 
   if (lapic_available) {
-    lapic_timer_start(1000000);
+    lapic_timer_start(lapic_timer_initial_count());
     printk("atto: scheduler started\n");
 
     cpu_enable_interrupts();
