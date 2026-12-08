@@ -847,6 +847,22 @@ add_custom_command(
 
 add_custom_target(iso ALL DEPENDS "${ATTO_ISO}" "${ATTO_INITRAMFS}")
 
+set(ATTO_USB_IMG "${CMAKE_BINARY_DIR}/atto-usb.img")
+
+add_custom_command(
+  OUTPUT "${ATTO_USB_IMG}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/mk-usb.sh"
+          "${CMAKE_BINARY_DIR}"
+          "${CMAKE_SOURCE_DIR}"
+          "${ATTO_LIMINE_DIR}"
+          "${ATTO_USB_IMG}"
+  DEPENDS atto.elf "${ATTO_LIMINE_DIR}/BOOTX64.EFI" "${ATTO_INITRAMFS}"
+  COMMENT "Building bootable USB image"
+  VERBATIM
+)
+
+add_custom_target(usb-image DEPENDS "${ATTO_USB_IMG}")
+
 add_custom_target(run
   COMMAND "${CMAKE_SOURCE_DIR}/tools/run-qemu.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
@@ -926,6 +942,24 @@ add_custom_target(ext2-check
 
 add_custom_target(fb-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/fb-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(uefi-boot-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/uefi-boot-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(usb-uefi-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-uefi-check.sh" "${ATTO_USB_IMG}"
+  DEPENDS "${ATTO_USB_IMG}"
+  USES_TERMINAL
+)
+
+add_custom_target(fb-check-uefi
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/fb-check.sh" "${ATTO_ISO}" uefi
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
