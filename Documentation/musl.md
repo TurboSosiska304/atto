@@ -108,10 +108,10 @@ FPU image for new tasks.
 - Filesystem/process ABI remains limited compared to Linux (no symlink/rename,
   limited permissions/job control).
 
-## Using the sysroot for a later dash port
+## Using the sysroot for dash
 
-dash should be built as a static x86_64 Linux binary against the atto musl
-sysroot, not against the atto in-tree libc:
+dash is built as a static x86_64 Linux binary against the atto musl sysroot,
+not against the atto in-tree libc (see `Documentation/dash.md`):
 
 1. Build musl: `tools/build-musl.sh userland/musl <build> <sysroot>`.
 2. Compile/link dash with the sysroot:
@@ -121,7 +121,6 @@ sysroot, not against the atto in-tree libc:
 3. Place the resulting ELF in the initramfs as `/bin/dash` (or a test name)
    and boot with the existing QEMU scripts.
 
-Before replacing `/bin/sh`, dash will need the currently implemented ABI plus
-careful verification of fork/exec/wait, pipes/dup, `getdents64`, signal
-handling, `ioctl` terminal behavior, and filesystem syscalls used by its
-built-ins. This commit does not port dash and does not replace `/bin/sh`.
+`tools/dash-check.sh` verifies fork/exec/wait, pipes/dup, redirection, and
+script execution. dash is installed as `/bin/dash`; `/bin/sh` remains the atto
+shell until job control, signal frames, and terminal behavior are validated.
