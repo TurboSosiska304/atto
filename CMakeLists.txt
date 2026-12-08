@@ -73,6 +73,7 @@ add_executable(atto.elf
   drivers/net/virtio_net.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
+  drivers/usb/usb_cdc.c
   drivers/usb/xhci.c
   drivers/video/fb.c
   drivers/video/font8x8.c
@@ -884,6 +885,12 @@ add_custom_target(partition-check
 
 add_custom_target(usb-hid-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-hid-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(usb-net-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/usb-net-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
