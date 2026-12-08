@@ -4,16 +4,20 @@ atto kernel extensions use the **`.ao`** suffix. They are not Linux `.ko`
 modules and do not implement the Linux module ABI. Userland shared libraries
 remain ELF `.so` files; the two namespaces are deliberately separate.
 
+The normative format contract is [ao-abi.md](ao-abi.md). This file is a short
+overview.
+
 ## Format
 
 An `.ao` is an ELF64 relocatable object (`ET_REL`) with atto-specific
 metadata:
 
-- `.atto.modinfo`: ABI version, module name, license, author, description,
-  dependency list, optional parameters.
-- `.atto.export`: exported symbols and their kernel ABI tags.
-- `.atto.init` / `.atto.exit`: optional entry points.
-- Standard ELF sections and a symbol table.
+- `.atto.modinfo`: canonical metadata section (ABI version, module name,
+  version, license, author/description, dependencies, export records, and
+  init/exit entry point names). See [ao-abi.md](ao-abi.md) for the binary
+  layout.
+- Standard ELF sections (`.text`, `.rodata`, `.data`, `.bss`, symbol/string
+  tables, and `SHT_RELA` relocations).
 - A build ID and the atto kernel ABI version; a mismatch is rejected.
 
 The file extension is a convention; the kernel loader validates the ELF type,
