@@ -42,7 +42,8 @@ if [ ! -f "$log" ]; then
 fi
 
 for marker in \
-  "atto: iwl8265 pci 8086:24fd" \
+  "atto: iwl8265 pci " \
+  "id=8086:24fd" \
   "atto: iwl8265 bar0 mapped" \
   "atto: iwl8265 diag hw_rev=" \
   "atto: iwl8265 rings cmd="; do
@@ -56,6 +57,10 @@ if grep -q "atto: iwl8265 firmware parsed" "$log"; then
   echo "wifi-check: firmware parse marker present"
 else
   echo "wifi-check: note: firmware parse marker not present (firmware may not be embedded)" >&2
+fi
+
+if grep -q "atto: iwl8265: firmware-to-device load deferred pending X1 validation" "$log"; then
+  echo "wifi-check: deferred-load marker present (expected for stage A)"
 fi
 
 echo "wifi-check: stage-A markers OK"

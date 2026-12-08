@@ -82,8 +82,6 @@ add_executable(atto.elf
   drivers/input/ps2_mouse.c
   drivers/net/e1000.c
   drivers/net/virtio_net.c
-  drivers/net/iwlwifi/iwl8265.c
-  drivers/net/iwlwifi/iwl8265_fw.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/usb_cdc.c
@@ -149,6 +147,18 @@ target_compile_options(atto.elf PRIVATE
   -Wextra
   -Werror
 )
+
+if(ATTO_IWLWIFI)
+  target_sources(atto.elf PRIVATE
+    drivers/net/iwlwifi/iwl8265.c
+    drivers/net/iwlwifi/iwl8265_fw.c)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_IWLWIFI=1)
+  target_compile_definitions(atto.elf PRIVATE
+    CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME=${ATTO_IWLWIFI_FIRMWARE_NAME})
+  if(ATTO_IWLWIFI_FIRMWARE)
+    target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_IWLWIFI_FIRMWARE=1)
+  endif()
+endif()
 
 if(ATTO_TEST_PANIC)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_PANIC=1)
