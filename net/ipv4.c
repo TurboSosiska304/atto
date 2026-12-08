@@ -59,22 +59,6 @@ void net_ipv4_poll(void) {
   }
 }
 
-uint16_t net_checksum(const void *data, size_t length) {
-  const uint8_t *bytes = data;
-  uint32_t sum = 0;
-  size_t index;
-
-  for (index = 0; index + 1 < length; index += 2)
-    sum += ((uint16_t)bytes[index] << 8) | bytes[index + 1];
-  if (index < length)
-    sum += (uint16_t)bytes[index] << 8;
-
-  while ((sum >> 16) != 0)
-    sum = (sum & 0xffffU) + (sum >> 16);
-
-  return (uint16_t)~sum;
-}
-
 static void build_ipv4(uint8_t *packet, uint32_t source, uint32_t destination,
                        uint8_t protocol, const void *payload, size_t length) {
   memset(packet, 0, NET_IPV4_HEADER);
