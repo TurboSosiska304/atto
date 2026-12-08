@@ -304,3 +304,55 @@ int iwl_rx_parse_alive(const void *payload, uint32_t len,
     out->scd_base_ptr = rd_le32(p + 44);
   return 0;
 }
+
+/*
+ * Reference: OpenBSD if_iwmreg.h / if_iwm.c iwm_nic_config() v1.419.
+ * CSR_HW_IF_CONFIG_REG bit layout:
+ *   MAC_DASH bits [1:0], MAC_STEP bits [3:2]
+ *   PHY_TYPE bits [11:10], PHY_DASH bits [13:12], PHY_STEP bits [15:14]
+ *   RADIO_SI bit 28, MAC_SI bit 29
+ * HW_REV: DASH = hw_rev[1:0], STEP = hw_rev[3:2]
+ * PHY_SKU: RADIO_TYPE [1:0], RADIO_STEP [3:2], RADIO_DASH [5:4]
+ */
+#define IWL_HW_IF_MAC_DASH_MSK 0x00000003U
+#define IWL_HW_IF_MAC_STEP_MSK 0x0000000CU
+#define IWL_HW_IF_PHY_TYPE_MSK 0x00000C00U
+#define IWL_HW_IF_PHY_DASH_MSK 0x00003000U
+#define IWL_HW_IF_PHY_STEP_MSK 0x0000C000U
+#define IWL_HW_IF_RADIO_SI_BIT 0x10000000U
+#define IWL_HW_IF_MAC_SI_BIT 0x20000000U
+
+#define IWL_HW_IF_MAC_DASH_POS 0U
+#define IWL_HW_IF_MAC_STEP_POS 2U
+#define IWL_HW_IF_PHY_TYPE_POS 10U
+#define IWL_HW_IF_PHY_DASH_POS 12U
+#define IWL_HW_IF_PHY_STEP_POS 14U
+
+#define IWL_HW_REV_DASH(v) (((v) & 0x00000003U) >> 0)
+#define IWL_HW_REV_STEP(v) (((v) & 0x0000000CU) >> 2)
+
+#define IWL_PHY_CFG_TYPE(v) (((v) & 0x00000003U) >> 0)
+#define IWL_PHY_CFG_STEP(v) (((v) & 0x0000000CU) >> 2)
+#define IWL_PHY_CFG_DASH(v) (((v) & 0x00000030U) >> 4)
+
+uint32_t iwl_hw_if_config_mask(void) {
+  return IWL_HW_IF_MAC_DASH_MSK | IWL_HW_IF_MAC_STEP_MSK |
+         IWL_HW_IF_PHY_TYPE_MSK | IWL_HW_IF_PHY_DASH_MSK |
+         IWL_HW_IF_PHY_STEP_MSK | IWL_HW_IF_RADIO_SI_BIT | IWL_HW_IF_MAC_SI_BIT;
+}
+
+uint32_t iwl_hw_if_config_value(uint32_t hw_rev, uint32_t phy_sku) {
+  uint32_t reg_val = 0;
+
+  reg_val |= (IWL_HW_REV_STEP(hw_rev) << IWL_HW_IF_MAC_STEP_POS) &
+             IWL_HW_IF_MAC_STEP_MSK;
+  reg_val |= (IWL_HW_REV_DASH(hw_rev) << IWL_HW_IF_MAC_DASH_POS) &
+             IWL_HW_IF_MAC_DASH_MSK;
+  reg_val |= (IWL_PHY_CFG_TYPE(phy_sku) << IWL_HW_IF_PHY_TYPE_POS) &
+             IWL_HW_IF_PHY_TYPE_MSK;
+  reg_val |= (IWL_PHY_CFG_STEP(phy_sku) << IWL_HW_IF_PHY_STEP_POS) &
+             IWL_HW_IF_PHY_STEP_MSK;
+  reg_val |= (IWL_PHY_CFG_DASH(phy_sku) << IWL_HW_IF_PHY_DASH_POS) &
+             IWL_HW_IF_PHY_DASH_MSK;
+  return reg_val;
+}
