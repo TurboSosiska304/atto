@@ -317,8 +317,14 @@ unsigned int ntohl(unsigned int value) {
 }
 
 int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns) {
-  return (int)syscall4(SYS_atto_dhcp, (long)ip, (long)netmask, (long)gateway,
-                       (long)dns);
+  return (int)syscall6(SYS_atto_dhcp, (long)ip, (long)netmask, (long)gateway,
+                       (long)dns, 0, 0);
+}
+
+int dhcp_on(const char *device, uint32_t *ip, uint32_t *netmask,
+            uint32_t *gateway, uint32_t *dns) {
+  return (int)syscall6(SYS_atto_dhcp, (long)ip, (long)netmask, (long)gateway,
+                       (long)dns, (long)device, 0);
 }
 
 int dns_resolve(const char *name, uint32_t *address) {

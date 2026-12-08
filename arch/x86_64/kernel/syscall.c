@@ -1224,11 +1224,13 @@ static int64_t syscall_accept(uint64_t fd, void *user,
 }
 
 static int64_t syscall_dhcp(void *user_ip, void *user_netmask,
-                            void *user_gateway, void *user_dns) {
+                            void *user_gateway, void *user_dns,
+                            const char *user_device) {
   uint32_t ip = 0;
   uint32_t netmask = 0;
   uint32_t gateway = 0;
   uint32_t dns = 0;
+  struct net_device *device = NULL;
   int result;
 
   if (user_ip != NULL && !valid_user_pointer(user_ip, sizeof(uint32_t)))
@@ -1242,7 +1244,29 @@ static int64_t syscall_dhcp(void *user_ip, void *user_netmask,
   if (user_dns != NULL && !valid_user_pointer(user_dns, sizeof(uint32_t)))
     return -EFAULT;
 
-  result = net_dhcp_configure(NULL, &ip, &netmask, &gateway, &dns);
+  if (user_device != NULL) {
+    char device_name[16];
+
+    if (copy_user_string(device_name, user_device, sizeof(device_name)) &&
+        device_name[0] != '\0') {
+      {
+        struct net_device *found = NULL;
+
+        for (found = net_first(); found != NULL; found = net_next(found)) {
+          if (strcmp(found->name, device_name) == 0) {
+            device = found;
+            break;
+          }
+        }
+      }
+      /*
+       * Unknown/garbage name: ignore for backward compatibility with
+       * 4-arg callers whose arg5 register may be uninitialized.
+       */
+    }
+  }
+
+  result = net_dhcp_configure(device, &ip, &netmask, &gateway, &dns);
   if (result < 0)
     return result;
 
@@ -2866,7 +2890,8 @@ void syscall_dispatch(struct syscall_frame *frame) {
     break;
   case SYS_atto_dhcp:
     ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
-                       (void *)frame->arg3, (void *)frame->arg4);
+                       (void *)frame->arg3, (void *)frame->arg4,
+                       (const char *)frame->arg5);
     break;
   default:
     ret = -ENOSYS;

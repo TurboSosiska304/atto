@@ -71,6 +71,11 @@ pthreads:
   atto driver needs USB bulk endpoints, NCM descriptors, and the CDC-NCM
   data path. RTL8153/AX88179 docks and the Intel I219-V are not part of the
   0.2.0 gate.
+  Status: xHCI CDC-ECM/CDC-NCM driver added (`usb0`, bulk control/data path,
+  NTH16/NDP16 framing). `tools/usb-net-check.sh` is provided, but QEMU 11.1.3
+  `usb-net` on this host exposes RNDIS/ACM descriptors (not CDC-ECM/NCM), so
+  no fake QEMU pass is claimed; Pixel 7 Pro NCM (`18d1:4eeb`) is implemented
+  but real-hardware validation is pending.
 - Deferred to 0.3.0: Wi-Fi/Intel 8265, TCPv6, DNS AAAA/CNAME, SLAAC/router
   discovery, and IPv6 fragmentation.
 
