@@ -213,6 +213,16 @@ void test_iwl_fw_collect_sections(void) {
   TEST_ASSERT_EQ_UINT(20, secs[1].type);
 }
 
+void test_iwl_fw_chunk_count(void) {
+  TEST_ASSERT_EQ_UINT(1, iwl_fw_chunk_count(696, 131072));
+  TEST_ASSERT_EQ_UINT(1, iwl_fw_chunk_count(38304, 131072));
+  TEST_ASSERT_EQ_UINT(3, iwl_fw_chunk_count(327680, 131072));
+  TEST_ASSERT_EQ_UINT(0, iwl_fw_chunk_count(0, 131072));
+  TEST_ASSERT_EQ_UINT(1, iwl_fw_chunk_count(131072, 131072));
+  TEST_ASSERT_EQ_UINT(2, iwl_fw_chunk_count(131073, 131072));
+  TEST_ASSERT_EQ_UINT(0, iwl_fw_chunk_count(10, 0));
+}
+
 void test_iwl_fw_padding_at_end(void) {
   uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
   struct iwl_fw_summary s;

@@ -38,6 +38,7 @@ void test_iwl_fw_padding_at_end(void);
 void test_iwl_fw_path_default(void);
 void test_iwl_fw_version_and_sections(void);
 void test_iwl_fw_collect_sections(void);
+void test_iwl_fw_chunk_count(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -68,6 +69,7 @@ int main(void) {
   RUN_TEST(test_iwl_fw_path_default);
   RUN_TEST(test_iwl_fw_version_and_sections);
   RUN_TEST(test_iwl_fw_collect_sections);
+  RUN_TEST(test_iwl_fw_chunk_count);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

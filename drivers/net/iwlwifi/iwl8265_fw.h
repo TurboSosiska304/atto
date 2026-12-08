@@ -116,6 +116,9 @@ int iwl_fw_collect_sections(const void *image, size_t size,
                             struct iwl_fw_section_info *out, uint32_t max,
                             uint32_t *count);
 
+/* Return number of DMA chunks needed for a byte count (pure/testable). */
+uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
+
 /* Firmware path helper (pure/testable). */
 const char *iwl8265_firmware_default_name(void);
 const char *iwl8265_firmware_default_path(void);
