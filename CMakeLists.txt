@@ -979,6 +979,12 @@ add_custom_target(fb-check-uefi
   USES_TERMINAL
 )
 
+add_custom_target(virtio-gpu-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/virtio-gpu-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
 add_custom_target(net-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
