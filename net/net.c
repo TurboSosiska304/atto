@@ -61,6 +61,28 @@ bool net_register(struct net_device *device) {
   return true;
 }
 
+bool net_unregister(struct net_device *device) {
+  struct net_device *cursor;
+  struct net_device *prev = NULL;
+
+  if (device == NULL)
+    return false;
+
+  for (cursor = devices; cursor != NULL; prev = cursor, cursor = cursor->next) {
+    if (cursor != device)
+      continue;
+    if (prev == NULL)
+      devices = cursor->next;
+    else
+      prev->next = cursor->next;
+    cursor->next = NULL;
+    cursor->up = false;
+    return true;
+  }
+
+  return false;
+}
+
 struct net_device *net_first(void) {
   return devices;
 }
