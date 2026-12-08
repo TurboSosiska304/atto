@@ -116,6 +116,7 @@ struct task {
   uint64_t wake_tick;
   bool wait_timed_out;
   bool wait_interrupted;
+  uint8_t fpu_state[512] __attribute__((aligned(16)));
 };
 
 static struct task boot_task;
@@ -127,11 +128,39 @@ static uint32_t next_pid = 1;
 static struct spinlock sched_lock = SPINLOCK_INIT("sched");
 static struct wait_queue child_wait_queue;
 static struct task *futex_waiters;
+static uint8_t fpu_default_state[512] __attribute__((aligned(16)));
+static bool fpu_default_ready;
 
 static void wake_task_locked(struct task *task);
 
 extern void context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 void task_start(void);
+
+static void fpu_init_default_state(void) {
+  if (fpu_default_ready)
+    return;
+  __asm__ volatile("fninit" ::: "memory");
+  __asm__ volatile("fxsave (%0)" : : "r"(fpu_default_state) : "memory");
+  fpu_default_ready = true;
+}
+
+static void fpu_init_task_state(struct task *task) {
+  if (task == NULL)
+    return;
+  if (!fpu_default_ready)
+    fpu_init_default_state();
+  memcpy(task->fpu_state, fpu_default_state, sizeof(task->fpu_state));
+}
+
+static inline void fpu_save(struct task *task) {
+  if (task != NULL)
+    __asm__ volatile("fxsave (%0)" : : "r"(task->fpu_state) : "memory");
+}
+
+static inline void fpu_restore(const struct task *task) {
+  if (task != NULL)
+    __asm__ volatile("fxrstor (%0)" : : "r"(task->fpu_state) : "memory");
+}
 
 static struct task *current_task_local(void) {
   struct cpu_local *cpu = cpu_local();
@@ -394,6 +423,8 @@ void sched_init(void) {
   boot_task.wait_interrupted = false;
   boot_task.shared_files = task_files_alloc_console();
   boot_task.shared_signals = task_signals_alloc();
+  fpu_init_default_state();
+  fpu_init_task_state(&boot_task);
   boot_task.proc = task_proc_alloc(0);
   boot_task.mm = task_mm_alloc(boot_task.cr3);
 
@@ -1054,6 +1085,8 @@ static void sched_switch(struct task *previous, struct task *next,
                      : "c"(0xc0000100U), "a"(low), "d"(high)
                      : "memory");
   }
+  fpu_save(previous);
+  fpu_restore(next);
   context_switch(&previous->rsp, next->rsp);
   spin_unlock(&sched_lock);
   cpu_restore_flags(flags);
@@ -1202,6 +1235,7 @@ static struct task *task_alloc_common(const char *name, unsigned int quantum) {
   task->wake_tick = 0;
   task->wait_timed_out = false;
   task->wait_interrupted = false;
+  fpu_init_task_state(task);
   return task;
 }
 
@@ -1335,6 +1369,8 @@ struct task *task_fork_current(uint64_t cr3,
             sizeof(child->proc->cwd));
   child->parent = current;
   child->fs_base = current->fs_base;
+  fpu_save(current);
+  memcpy(child->fpu_state, current->fpu_state, sizeof(child->fpu_state));
   task_register(child);
 
   sched_enqueue(child);
@@ -1380,6 +1416,8 @@ struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
   thread->clear_child_tid = (flags & 0x00200000ULL) != 0
                                 ? (uint32_t *)(uintptr_t)ctid
                                 : NULL; /* CLONE_CHILD_CLEARTID */
+  fpu_save(current);
+  memcpy(thread->fpu_state, current->fpu_state, sizeof(thread->fpu_state));
 
   thread->mm = current->mm;
   task_mm_ref(thread->mm);
