@@ -94,11 +94,11 @@ Two real kernel bugs surfaced while bringing dash up:
 `posix-check`, `smoke`, `pthread-check` (1 and 4 CPUs), `smp-check 4`, and the
 IPv4/IPv6 network checks also pass on the same image.
 
-## Switching `/bin/sh` later
+## `/bin/sh` policy
 
-1. Make `dash-check.sh` pass reliably (including fork/exec/wait, pipes,
-   redirection, and script execution).
-2. Re-run existing atto checks (`shell-check`, musl/abi/posix/pthread/sse/smoke).
-3. Change initramfs `/bin/sh` to dash (or make `/bin/sh` a symlink) and update
-   `shell-check` expectations.
-4. Keep the atto shell available as `/bin/ash` or similar during transition.
+`/bin/sh` intentionally remains the atto shell. It owns the startup path and
+the builtins used by the atto checks (`net`, `dhcp`, `nslookup`, `stat`, ...);
+switching the boot shell to dash is not planned for 0.2.0. dash stays
+available as `/bin/dash` for scripts and as a Linux-ABI userland test.
+Removing this policy requires a separate decision and an interactive dash
+check that covers the console, job control, and signal delivery.
