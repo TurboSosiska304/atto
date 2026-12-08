@@ -393,11 +393,10 @@ static void free_port(struct ahci_port *port) {
 }
 
 static bool init_port(struct ahci_controller *controller, uint32_t index,
-                      const char *name) {
+                      const char *name, size_t name_len) {
   struct ahci_hba *hba = controller->hba;
   struct ahci_port_regs *regs = port_regs(hba, index);
   struct ahci_port *port;
-  size_t length;
 
   if ((regs->ssts & AHCI_PX_SSTS_DET_MASK) != AHCI_PX_SSTS_DET_PRESENT)
     return false;
@@ -436,11 +435,10 @@ static bool init_port(struct ahci_controller *controller, uint32_t index,
     return false;
   }
 
-  length = strlen(name);
-  if (length >= sizeof(port->block.name))
-    length = sizeof(port->block.name) - 1;
-  memcpy(port->block.name, name, length);
-  port->block.name[length] = '\0';
+  if (name_len >= sizeof(port->block.name))
+    name_len = sizeof(port->block.name) - 1;
+  memcpy(port->block.name, name, name_len);
+  port->block.name[name_len] = '\0';
   port->block.ops = &ahci_ops;
   port->block.private_data = port;
 
@@ -512,9 +510,8 @@ bool ahci_init(void) {
       name[1] = 'd';
       name[2] = (char)('a' + found);
       name[3] = '\0';
-      length = 3;
 
-      if (init_port(controller, port, name))
+      if (init_port(controller, port, name, 3))
         found++;
     }
 
