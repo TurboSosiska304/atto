@@ -79,6 +79,12 @@ pthreads:
 Target machine: ThinkPad X1 Carbon Gen6 (20KG family), UEFI, Intel 8th
 generation CPU, NVMe, Intel HDA/Realtek codec.
 
+Status update (UEFI/USB/framebuffer): QEMU/OVMF UEFI boot checks, a GPT FAT32
+USB image target (`atto-usb.img`), and defensive Limine framebuffer selection
+are implemented. The checks cover serial shell reachability and framebuffer
+rendering over BIOS and OVMF GOP. Real ThinkPad X1 Carbon Gen6 validation is
+still pending hardware access; see [uefi.md](uefi.md).
+
 Must work in 0.2.0:
 
 - UEFI boot from a USB drive to the shell through Limine.

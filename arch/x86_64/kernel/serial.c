@@ -78,8 +78,12 @@ void console_init(const struct boot_info *info) {
   outb(COM1_BASE + 2, 0xc7);
   outb(COM1_BASE + 4, 0x03);
 
-  if (info != NULL && info->framebuffer_available)
-    (void)fb_init(&info->framebuffer);
+  if (info != NULL && info->framebuffer_available) {
+    if (!fb_init(&info->framebuffer))
+      console_write("atto: framebuffer present but unusable\n");
+  } else if (info != NULL && !info->framebuffer_available) {
+    console_write("atto: no usable framebuffer\n");
+  }
 }
 
 void console_putc(char c) {

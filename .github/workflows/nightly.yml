@@ -24,7 +24,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             clang lld clang-format cmake ninja-build \
-            qemu-system-x86 xorriso cpio curl tar make python3             netcat-openbsd iproute2
+            qemu-system-x86 qemu-utils ovmf xorriso cpio curl tar make python3 \
+            mtools dosfstools gdisk \
+            netcat-openbsd iproute2
 
       - name: Configure (x86_64-debug)
         run: cmake --preset x86_64-debug
@@ -32,11 +34,17 @@ jobs:
       - name: Build (x86_64-debug)
         run: cmake --build --preset x86_64-debug
 
+      - name: Build USB image (x86_64-debug)
+        run: cmake --build --preset x86_64-debug --target usb-image
+
       - name: Configure (x86_64-release)
         run: cmake --preset x86_64-release
 
       - name: Build (x86_64-release)
         run: cmake --build --preset x86_64-release
+
+      - name: Build USB image (x86_64-release)
+        run: cmake --build --preset x86_64-release --target usb-image
 
       - name: Debug smoke
         run: ./tools/smoke.sh build/x86_64-debug/atto.iso boot
@@ -70,6 +78,15 @@ jobs:
 
       - name: Debug framebuffer check
         run: ./tools/fb-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug UEFI boot check
+        run: ./tools/uefi-boot-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug UEFI framebuffer check
+        run: ./tools/fb-check.sh build/x86_64-debug/atto.iso uefi
+
+      - name: Debug USB UEFI boot check
+        run: ./tools/usb-uefi-check.sh build/x86_64-debug/atto-usb.img
 
       - name: Debug pointer check
         run: ./tools/pointer-check.sh build/x86_64-debug/atto.iso
@@ -136,6 +153,15 @@ jobs:
       - name: Release shell check
         run: ./tools/shell-check.sh build/x86_64-release/atto.iso
 
+      - name: Release UEFI boot check
+        run: ./tools/uefi-boot-check.sh build/x86_64-release/atto.iso
+
+      - name: Release UEFI framebuffer check
+        run: ./tools/fb-check.sh build/x86_64-release/atto.iso uefi
+
+      - name: Release USB UEFI boot check
+        run: ./tools/usb-uefi-check.sh build/x86_64-release/atto-usb.img
+
       - name: Release network loopback check
         run: ./tools/net-check.sh build/x86_64-release/atto.iso
 
@@ -200,6 +226,8 @@ jobs:
           mkdir -p build/nightly-assets
           cp build/x86_64-debug/atto.iso build/nightly-assets/atto-x86_64-debug.iso
           cp build/x86_64-release/atto.iso build/nightly-assets/atto-x86_64-release.iso
+          cp build/x86_64-debug/atto-usb.img build/nightly-assets/atto-x86_64-debug-usb.img
+          cp build/x86_64-release/atto-usb.img build/nightly-assets/atto-x86_64-release-usb.img
 
       - name: Upload ISOs (workflow artifacts)
         uses: actions/upload-artifact@v4
@@ -208,6 +236,8 @@ jobs:
           path: |
             build/nightly-assets/atto-x86_64-debug.iso
             build/nightly-assets/atto-x86_64-release.iso
+            build/nightly-assets/atto-x86_64-debug-usb.img
+            build/nightly-assets/atto-x86_64-release-usb.img
           if-no-files-found: error
 
       - name: Move dev tag and publish nightly release
@@ -230,4 +260,6 @@ jobs:
           gh release upload dev \
             build/nightly-assets/atto-x86_64-debug.iso \
             build/nightly-assets/atto-x86_64-release.iso \
+            build/nightly-assets/atto-x86_64-debug-usb.img \
+            build/nightly-assets/atto-x86_64-release-usb.img \
             --clobber
