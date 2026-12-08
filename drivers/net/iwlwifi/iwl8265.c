@@ -130,6 +130,13 @@ static void iwl_write32(struct iwl8265 *dev, uint32_t offset, uint32_t value) {
   cpu_memory_barrier();
 }
 
+static void iwl_write8(struct iwl8265 *dev, uint32_t offset, uint8_t value) {
+  if (!iwl8265_can_access(dev, offset, sizeof(uint8_t)))
+    return;
+  *(volatile uint8_t *)(dev->regs + offset) = value;
+  cpu_memory_barrier();
+}
+
 static void iwl8265_rx_drain(struct iwl8265 *dev);
 
 static void iwl8265_irq(void *context) {
@@ -714,6 +721,41 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
   }
 }
 
+static void iwl8265_rx_dump(struct iwl8265 *dev, const char *tag) {
+  uint8_t *st = (uint8_t *)dev->rx_rb_status;
+
+  if (dev == NULL)
+    return;
+  printk("atto: iwl8265 rx %s cfg=0x%x bd_base=0x%x stts=0x%x wptr=%u rdptr=%u "
+         "rbdcb_wptr=0x%x\n",
+         tag, (unsigned int)iwl_read32(dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG),
+         (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_BASE_REG),
+         (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_STTS_WPTR_REG),
+         (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_WPTR),
+         (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RDPTR),
+         (unsigned int)iwl_read32(dev, IWM_FH_MEM_RCSR_CHNL0_RBDCB_WPTR));
+  printk(
+      "atto: iwl8265 rx %s csr_int=0x%x fh_int=0x%x closed=%u read=%u\n", tag,
+      (unsigned int)iwl_read32(dev, IWM_CSR_INT),
+      (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS),
+      (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
+      (unsigned int)dev->rx_read);
+  if (st != NULL) {
+    printk("atto: iwl8265 rx %s rb_stts=%02x%02x%02x%02x %02x%02x%02x%02x "
+           "%02x%02x%02x%02x %02x%02x%02x%02x\n",
+           tag, (unsigned int)st[0], (unsigned int)st[1], (unsigned int)st[2],
+           (unsigned int)st[3], (unsigned int)st[4], (unsigned int)st[5],
+           (unsigned int)st[6], (unsigned int)st[7], (unsigned int)st[8],
+           (unsigned int)st[9], (unsigned int)st[10], (unsigned int)st[11],
+           (unsigned int)st[12], (unsigned int)st[13], (unsigned int)st[14],
+           (unsigned int)st[15]);
+  }
+  if (dev->rx_bd != NULL) {
+    printk("atto: iwl8265 rx %s bd[0]=0x%x bd[1]=0x%x\n", tag,
+           (unsigned int)dev->rx_bd[0], (unsigned int)dev->rx_bd[1]);
+  }
+}
+
 static bool iwl8265_rx_init(struct iwl8265 *dev) {
   uint32_t i;
 
@@ -773,6 +815,11 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   iwl_write32(dev, IWM_FH_RSCSR_CHNL0_STTS_WPTR_REG,
               (uint32_t)(dev->rx_rb_status_phys >> 4));
 
+  /*
+   * Enable RX. Bit layout matches OpenBSD iwm_nic_rx_legacy_init():
+   * ENABLE | IGNORE_RXF_EMPTY | IRQ_DEST_INT_HOST | RB_TIMEOUT<<4 |
+   * RB_SIZE_4K | QUEUE_SIZE_LOG<<20.
+   */
   iwl_write32(
       dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG,
       IWM_FH_RCSR_RX_CONFIG_CHNL_EN_ENABLE_VAL |
@@ -783,16 +830,24 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
           (IWL8265_RX_QUEUE_LOG << IWM_FH_RCSR_RX_CONFIG_RBDCB_SIZE_POS));
 
   (void)iwl_read32(dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG);
+
+  /* Coalescing like OpenBSD (8-bit, CSR 0x004). */
+  iwl_write8(dev, IWM_CSR_INT_COALESCING, IWM_HOST_INT_TIMEOUT_DEF);
+
   iwl8265_nic_unlock(dev);
 
-  /* Tell device 8 buffers are available. */
+  /*
+   * OpenBSD: "initially 0 ... and should be 8 after preparing the first 8 RBs".
+   * Written after unlock.
+   */
   iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, 8);
   dev->rx_read = 0;
   dev->rx_ready = true;
 
-  printk("atto: iwl8265 rx ring dma bd=%lx stts=%lx bufs=%u size=4k\n",
+  printk("atto: iwl8265 rx ring dma bd=0x%lx stts=0x%lx bufs=%u size=4k\n",
          (unsigned long)dev->rx_bd_phys, (unsigned long)dev->rx_rb_status_phys,
          (unsigned int)IWL8265_RX_BUFS);
+  iwl8265_rx_dump(dev, "armed");
   return true;
 }
 
@@ -900,6 +955,7 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
       (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
       (unsigned int)dev->rx_read,
       (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
+  iwl8265_rx_dump(dev, "timeout");
   return -ETIMEDOUT;
 }
 
