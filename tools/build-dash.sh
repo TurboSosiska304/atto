@@ -100,6 +100,7 @@ mkdir -p "$build"
 "$target_cc" \
   --target=x86_64-unknown-linux-gnu \
   -static -no-pie -O2 -g -Wall \
+  -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f \
   -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -DBSD=1 -DSHELL -DSMALL=1 -DHAVE_CONFIG_H \
   -include "$build/config.h" \
   -I"$build" -I"$src/src" -I"$src/src/bltin" \
