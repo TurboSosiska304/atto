@@ -43,8 +43,9 @@ whitelist, relocation support, and unload/refcount tests. Signing, module
 parameters, live dependency graphs, and automatic loading via `modprobe` are
 later.
 
-`.ao` files are not part of 0.2.0 or 0.3.0. The extension is fixed now so
-build and documentation do not drift toward `.ko`.
+Basic `.ao` loading is not part of 0.2.0 or 0.3.0. 0.3.0 only documents the
+ABI; the loader itself is later. The extension is fixed now so build and
+documentation do not drift toward `.ko`.
 
 ## Licensing
 
