@@ -5,6 +5,7 @@
 #include <atto/page_ref.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
+#include <atto/printk.h>
 #include <atto/string.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
@@ -19,10 +20,15 @@
 #define USER_LIMIT 0x0000800000000000ULL
 
 #define ELF_ET_EXEC 2
+#define ELF_ET_DYN 3
 #define ELF_EM_X86_64 62
 #define ELF_PT_LOAD 1
+#define ELF_PT_INTERP 3
 #define ELF_PF_X 1
 #define ELF_PF_W 2
+
+#define USER_PIE_BASE 0x0000000000400000ULL
+#define USER_INTERP_BASE 0x0000007f00000000ULL
 
 struct elf64_ehdr {
   unsigned char e_ident[16];
@@ -63,7 +69,8 @@ static uint64_t align_up_page(uint64_t value) {
 }
 
 static bool load_segment(uint64_t cr3, const uint8_t *image, size_t image_size,
-                         const struct elf64_phdr *phdr) {
+                         const struct elf64_phdr *phdr, uint64_t bias) {
+  uint64_t vaddr;
   uint64_t segment_end;
   uint64_t page_start;
   uint64_t page_end;
@@ -80,17 +87,23 @@ static bool load_segment(uint64_t cr3, const uint8_t *image, size_t image_size,
     return false;
   if (phdr->p_vaddr + phdr->p_memsz < phdr->p_vaddr)
     return false;
+  if (bias + phdr->p_vaddr < bias)
+    return false;
 
-  segment_end = phdr->p_vaddr + phdr->p_memsz;
+  vaddr = bias + phdr->p_vaddr;
+  if (vaddr + phdr->p_memsz < vaddr)
+    return false;
+
+  segment_end = vaddr + phdr->p_memsz;
   if (segment_end >= USER_LIMIT || segment_end > USER_STACK_BASE)
     return false;
 
-  page_start = align_down_page(phdr->p_vaddr);
+  page_start = align_down_page(vaddr);
   page_end = align_up_page(segment_end);
 
   for (page = page_start; page < page_end; page += ATTO_PAGE_SIZE) {
-    uint64_t file_start = phdr->p_vaddr;
-    uint64_t file_end = phdr->p_vaddr + phdr->p_filesz;
+    uint64_t file_start = vaddr;
+    uint64_t file_end = vaddr + phdr->p_filesz;
     uint64_t copy_start = page > file_start ? page : file_start;
     uint64_t copy_end =
         page + ATTO_PAGE_SIZE < file_end ? page + ATTO_PAGE_SIZE : file_end;
@@ -107,7 +120,7 @@ static bool load_segment(uint64_t cr3, const uint8_t *image, size_t image_size,
 
     if (copy_end > copy_start) {
       memcpy(destination + (copy_start - page),
-             image + phdr->p_offset + (copy_start - phdr->p_vaddr),
+             image + phdr->p_offset + (copy_start - vaddr),
              (size_t)(copy_end - copy_start));
     }
 
@@ -146,6 +159,7 @@ struct user_auxv_info {
   uint64_t phent;
   uint64_t phnum;
   uint64_t entry;
+  uint64_t base;
   uint64_t uid;
   uint64_t gid;
 };
@@ -222,7 +236,7 @@ static bool build_stack(uint64_t cr3, uint64_t stack_phys,
   auxv[auxc++] = AT_PAGESZ;
   auxv[auxc++] = ATTO_PAGE_SIZE;
   auxv[auxc++] = AT_BASE;
-  auxv[auxc++] = 0;
+  auxv[auxc++] = aux->base;
   auxv[auxc++] = AT_FLAGS;
   auxv[auxc++] = 0;
   auxv[auxc++] = AT_ENTRY;
@@ -270,6 +284,85 @@ static bool build_stack(uint64_t cr3, uint64_t stack_phys,
   return true;
 }
 
+static bool elf_validate(const struct elf64_ehdr *header, size_t image_size) {
+  if (image_size < sizeof(struct elf64_ehdr))
+    return false;
+  if (memcmp(header->e_ident,
+             "\x7f"
+             "ELF",
+             4) != 0)
+    return false;
+  if (header->e_ident[4] != 2 || header->e_ident[5] != 1)
+    return false;
+  if ((header->e_type != ELF_ET_EXEC && header->e_type != ELF_ET_DYN) ||
+      header->e_machine != ELF_EM_X86_64)
+    return false;
+  if (header->e_phentsize < sizeof(struct elf64_phdr) || header->e_phnum == 0)
+    return false;
+  if (header->e_phoff > image_size ||
+      header->e_phnum > (image_size - header->e_phoff) / header->e_phentsize)
+    return false;
+  return true;
+}
+
+static bool load_elf_image(uint64_t cr3, const uint8_t *image,
+                           size_t image_size, uint64_t bias,
+                           uint64_t *entry_out, uint64_t *min_vaddr_out,
+                           bool *found_load_out) {
+  const struct elf64_ehdr *header = (const struct elf64_ehdr *)image;
+  uint16_t index;
+  uint64_t min_vaddr = (uint64_t)-1;
+  bool found_load = false;
+
+  if (!elf_validate(header, image_size))
+    return false;
+
+  for (index = 0; index < header->e_phnum; index++) {
+    const struct elf64_phdr *phdr =
+        (const struct elf64_phdr *)(image + header->e_phoff +
+                                    (uint64_t)index * header->e_phentsize);
+
+    if (phdr->p_type != ELF_PT_LOAD)
+      continue;
+    if (!found_load || phdr->p_vaddr < min_vaddr)
+      min_vaddr = phdr->p_vaddr;
+    found_load = true;
+    if (!load_segment(cr3, image, image_size, phdr, bias))
+      return false;
+  }
+
+  if (!found_load)
+    return false;
+  if (bias + header->e_entry < bias || bias + header->e_entry >= USER_LIMIT)
+    return false;
+
+  *entry_out = bias + header->e_entry;
+  *min_vaddr_out = min_vaddr;
+  *found_load_out = true;
+  return true;
+}
+
+static bool read_interp_path(const uint8_t *image, size_t image_size,
+                             const struct elf64_phdr *phdr, char *path,
+                             size_t path_size) {
+  size_t length;
+
+  if (phdr->p_filesz == 0 || phdr->p_filesz > path_size)
+    return false;
+  if (phdr->p_offset > image_size ||
+      phdr->p_filesz > image_size - phdr->p_offset)
+    return false;
+
+  length = (size_t)phdr->p_filesz;
+  memcpy(path, image + phdr->p_offset, length);
+  if (path[length - 1] == '\0')
+    return true;
+  if (length >= path_size)
+    return false;
+  path[length] = '\0';
+  return true;
+}
+
 bool user_load_program(const char *path, const struct user_args *args,
                        uint64_t *cr3, uint64_t *entry, uint64_t *stack) {
   struct vfs_node *node = vfs_lookup(path);
@@ -281,8 +374,15 @@ bool user_load_program(const char *path, const struct user_args *args,
   uint64_t address_space;
   uint16_t index;
   uint64_t stack_phys;
-  uint64_t min_vaddr = (uint64_t)-1;
+  uint64_t min_vaddr = 0;
+  uint64_t main_bias = 0;
+  uint64_t interp_bias = 0;
+  uint64_t main_entry = 0;
+  uint64_t interp_entry = 0;
+  uint64_t phdr_addr = 0;
   bool found_load = false;
+  bool has_interp = false;
+  char interp_path[128];
 
   if (node == NULL)
     return false;
@@ -296,66 +396,88 @@ bool user_load_program(const char *path, const struct user_args *args,
 
   image = vfs_data(node);
   image_size = vfs_size(node);
-  if (image == NULL || image_size < sizeof(struct elf64_ehdr))
+  if (image == NULL ||
+      !elf_validate((const struct elf64_ehdr *)image, image_size))
     return false;
 
   header = (const struct elf64_ehdr *)image;
-  if (memcmp(header->e_ident,
-             "\x7f"
-             "ELF",
-             4) != 0)
-    return false;
-  if (header->e_ident[4] != 2 || header->e_ident[5] != 1)
-    return false;
-  if ((header->e_type != ELF_ET_EXEC && header->e_type != 3) ||
-      header->e_machine != ELF_EM_X86_64)
-    return false;
-  if (header->e_phentsize < sizeof(struct elf64_phdr) || header->e_phnum == 0)
-    return false;
-  if (header->e_phoff > image_size ||
-      header->e_phnum > (image_size - header->e_phoff) / header->e_phentsize)
-    return false;
-  if (header->e_entry >= USER_LIMIT)
-    return false;
+  if (header->e_type == ELF_ET_DYN)
+    main_bias = USER_PIE_BASE;
 
   address_space = paging_create_address_space();
   if (address_space == 0)
     return false;
+
+  if (!load_elf_image(address_space, image, image_size, main_bias, &main_entry,
+                      &min_vaddr, &found_load))
+    goto fail;
+
+  phdr_addr = main_bias + min_vaddr + header->e_phoff;
 
   for (index = 0; index < header->e_phnum; index++) {
     const struct elf64_phdr *phdr =
         (const struct elf64_phdr *)(image + header->e_phoff +
                                     (uint64_t)index * header->e_phentsize);
 
-    if (phdr->p_type != ELF_PT_LOAD)
+    if (phdr->p_type != ELF_PT_INTERP)
       continue;
-    if (!found_load || phdr->p_vaddr < min_vaddr)
-      min_vaddr = phdr->p_vaddr;
-    found_load = true;
-    if (!load_segment(address_space, image, image_size, phdr))
+    if (has_interp)
       goto fail;
+    if (!read_interp_path(image, image_size, phdr, interp_path,
+                          sizeof(interp_path)))
+      goto fail;
+    has_interp = true;
   }
 
-  if (!found_load)
-    goto fail;
+  memset(&aux, 0, sizeof(aux));
+  aux.phdr = phdr_addr;
+  aux.phent = header->e_phentsize;
+  aux.phnum = header->e_phnum;
+  aux.entry = main_entry;
+  aux.base = 0;
+  aux.uid = 0;
+  aux.gid = 0;
+
+  if (has_interp) {
+    struct vfs_node *interp_node = vfs_lookup(interp_path);
+    const uint8_t *interp_image;
+    size_t interp_size;
+    const struct elf64_ehdr *interp_header;
+    uint64_t interp_min = 0;
+    bool interp_loaded = false;
+
+    if (interp_node == NULL) {
+      printk("atto: missing PT_INTERP %s for %s\n", interp_path, path);
+      goto fail;
+    }
+
+    interp_image = vfs_data(interp_node);
+    interp_size = vfs_size(interp_node);
+    if (interp_image == NULL ||
+        !elf_validate((const struct elf64_ehdr *)interp_image, interp_size))
+      goto fail;
+
+    interp_header = (const struct elf64_ehdr *)interp_image;
+    interp_bias = interp_header->e_type == ELF_ET_DYN ? USER_INTERP_BASE : 0;
+    if (!load_elf_image(address_space, interp_image, interp_size, interp_bias,
+                        &interp_entry, &interp_min, &interp_loaded)) {
+      printk("atto: failed to load PT_INTERP %s for %s\n", interp_path, path);
+      goto fail;
+    }
+
+    aux.base = interp_bias;
+  }
 
   stack_phys = phys_alloc_pages(USER_STACK_PAGES);
   if (stack_phys == 0)
     goto fail;
 
   memset(phys_to_virt(stack_phys), 0, USER_STACK_PAGES * ATTO_PAGE_SIZE);
-  memset(&aux, 0, sizeof(aux));
-  aux.phdr = min_vaddr + header->e_phoff;
-  aux.phent = header->e_phentsize;
-  aux.phnum = header->e_phnum;
-  aux.entry = header->e_entry;
-  aux.uid = 0;
-  aux.gid = 0;
   if (!build_stack(address_space, stack_phys, args, &aux, stack))
     goto fail;
 
   *cr3 = address_space;
-  *entry = header->e_entry;
+  *entry = has_interp ? interp_entry : main_entry;
   return true;
 
 fail:
