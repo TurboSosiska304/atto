@@ -78,6 +78,7 @@ add_executable(atto.elf
   drivers/usb/xhci.c
   drivers/video/fb.c
   drivers/video/font8x8.c
+  drivers/video/virtio_gpu.c
   fs/ext2.c
   fs/file.c
   fs/initramfs.c
