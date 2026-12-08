@@ -50,6 +50,9 @@ pthreads:
 
 ## 3. Userland
 
+- User-facing syscalls switch to the **Linux x86_64 syscall ABI**: Linux
+  numbers and Linux-compatible semantics. This intentionally breaks the
+  v0.1.0 custom numbering; all atto user programs are rebuilt from source.
 - Port **musl** as the static libc.
 - Port **dash** as the shell.
 - Keep the existing atto test programs working.
@@ -141,6 +144,14 @@ v0.2.0 is cut when all of the following are true on one commit:
 7. virtio-gpu modeset and cursor pass the QEMU check.
 8. Per-push CI, nightly CI, unit tests, and static analysis are green.
 9. Documentation, `STATE.md`, and known limitations are current.
+
+## ABI decision
+
+The 0.2.0 userland ABI is Linux x86_64, not the historical atto numbering.
+The kernel keeps internal helper names, but the syscall table, struct layouts,
+flags, errno returns, `clone`/`futex`, `mmap`/`brk`, signals, and `ioctl`
+follow Linux. This is the porting contract for musl, dash, and future
+Linux-adjacent software.
 
 ## Out of scope for 0.2.0
 
