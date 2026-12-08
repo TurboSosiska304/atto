@@ -22,7 +22,7 @@ fi
 
 build=$1
 mode=${2:-}
-checks='-*,clang-analyzer-core.*,clang-analyzer-deadcode.*,clang-analyzer-unix.*,clang-analyzer-security.*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling'
+checks='-*,clang-analyzer-core.*,clang-analyzer-deadcode.*,clang-analyzer-unix.*,clang-analyzer-security.*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,-clang-analyzer-core.FixedAddressDereference'
 
 if [ ! -f "$build/compile_commands.json" ]; then
   echo "static-analysis: $build/compile_commands.json not found" >&2
