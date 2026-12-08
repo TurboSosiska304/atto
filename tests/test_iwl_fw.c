@@ -295,6 +295,45 @@ void test_iwl_rx_parse_alive_truncated(void) {
   TEST_ASSERT(iwl_rx_parse_alive(payload, sizeof(payload), &alive) < 0);
 }
 
+void test_iwl_hw_if_config_value(void) {
+  uint32_t v;
+  uint32_t mask = iwl_hw_if_config_mask();
+
+  /*
+   * X1 case: hw_rev=0x230, phy_sku=0x330010.
+   * hw_rev STEP=(0x230&0xC)>>2=0, DASH=(0x230&0x3)>>0=0.
+   * phy_sku TYPE=(0x330010&0x3)=0, STEP=(0x330010&0xC)>>2=0,
+   *         DASH=(0x330010&0x30)>>4=1.
+   * => MAC_STEP=0, MAC_DASH=0, PHY_TYPE=0, PHY_STEP=0, PHY_DASH=1 -> 0x1000.
+   */
+  v = iwl_hw_if_config_value(0x230U, 0x00330010U);
+  TEST_ASSERT_EQ_UINT(0x00001000U, v);
+  TEST_ASSERT((v & ~mask) == 0);
+
+  /* Nonzero MAC dash: hw_rev dash=1, step=0. */
+  v = iwl_hw_if_config_value(0x1U, 0x0U);
+  TEST_ASSERT_EQ_UINT(0x00000001U, v);
+  TEST_ASSERT((v & ~mask) == 0);
+
+  /* Nonzero MAC step: hw_rev step=3 (bits 3:2), dash=0 => 0xC. */
+  v = iwl_hw_if_config_value(0xCU, 0x0U);
+  TEST_ASSERT_EQ_UINT(0x0000000CU, v);
+  TEST_ASSERT((v & ~mask) == 0);
+
+  /* Non-zero radio type/step/dash: type=1, step=2, dash=3. */
+  v = iwl_hw_if_config_value(0x0U, (1U << 0) | (2U << 2) | (3U << 4));
+  TEST_ASSERT_EQ_UINT((1U << 10) | (2U << 14) | (3U << 12), v);
+  TEST_ASSERT((v & ~mask) == 0);
+
+  /* Zero/absent PHY SKU. */
+  v = iwl_hw_if_config_value(0x230U, 0x0U);
+  TEST_ASSERT_EQ_UINT(0x00000000U, v);
+  TEST_ASSERT((v & ~mask) == 0);
+
+  /* Mask itself must not include unknown bits outside documented fields. */
+  TEST_ASSERT_EQ_UINT(0x3000FC0FU, mask);
+}
+
 void test_iwl_fw_phy_sku_tlv(void) {
   uint8_t img[256];
   uint8_t payload[4];

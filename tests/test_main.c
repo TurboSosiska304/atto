@@ -44,6 +44,7 @@ void test_iwl_rx_parse_packet_truncated(void);
 void test_iwl_rx_parse_alive_bad_status(void);
 void test_iwl_rx_parse_alive_truncated(void);
 void test_iwl_fw_phy_sku_tlv(void);
+void test_iwl_hw_if_config_value(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -80,6 +81,7 @@ int main(void) {
   RUN_TEST(test_iwl_rx_parse_alive_bad_status);
   RUN_TEST(test_iwl_rx_parse_alive_truncated);
   RUN_TEST(test_iwl_fw_phy_sku_tlv);
+  RUN_TEST(test_iwl_hw_if_config_value);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

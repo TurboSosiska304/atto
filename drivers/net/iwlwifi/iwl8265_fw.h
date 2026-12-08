@@ -122,6 +122,13 @@ int iwl_fw_collect_sections(const void *image, size_t size,
 /* Return number of DMA chunks needed for a byte count (pure/testable). */
 uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
 
+/*
+ * Compute CSR_HW_IF_CONFIG_REG value for 8000-family nic_config.
+ * Reference: OpenBSD iwm_nic_config() (if_iwm.c v1.419).
+ */
+uint32_t iwl_hw_if_config_value(uint32_t hw_rev, uint32_t phy_sku);
+uint32_t iwl_hw_if_config_mask(void);
+
 struct iwl_rx_pkt_info {
   uint32_t len;
   uint8_t cmd;

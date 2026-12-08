@@ -760,51 +760,39 @@ static void iwl8265_rx_dump(struct iwl8265 *dev, const char *tag) {
 }
 
 static void iwl8265_nic_config(struct iwl8265 *dev) {
-  uint32_t radio_type;
-  uint32_t radio_step;
-  uint32_t radio_dash;
-  uint32_t reg_val = 0;
-  uint32_t hw_rev;
+  uint32_t reg_val;
+  uint32_t mask;
   uint32_t before;
+  uint32_t after;
+  uint32_t hw_rev;
 
   if (dev == NULL || dev->regs == NULL)
     return;
 
   hw_rev = iwl_read32(dev, IWM_CSR_HW_REV);
-  radio_type = (dev->fw.phy_sku & IWM_FW_PHY_CFG_RADIO_TYPE) >>
-               IWM_FW_PHY_CFG_RADIO_TYPE_POS;
-  radio_step = (dev->fw.phy_sku & IWM_FW_PHY_CFG_RADIO_STEP) >>
-               IWM_FW_PHY_CFG_RADIO_STEP_POS;
-  radio_dash = (dev->fw.phy_sku & IWM_FW_PHY_CFG_RADIO_DASH) >>
-               IWM_FW_PHY_CFG_RADIO_DASH_POS;
-
-  reg_val |= IWM_CSR_HW_REV_STEP(hw_rev)
-             << IWM_CSR_HW_IF_CONFIG_REG_POS_MAC_STEP;
-  reg_val |= IWM_CSR_HW_REV_DASH(hw_rev)
-             << IWM_CSR_HW_IF_CONFIG_REG_POS_MAC_DASH;
-  reg_val |= radio_type << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_TYPE;
-  reg_val |= radio_step << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_STEP;
-  reg_val |= radio_dash << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_DASH;
-
+  reg_val = iwl_hw_if_config_value(hw_rev, dev->fw.phy_sku);
+  mask = iwl_hw_if_config_mask();
   before = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
+
   /*
-   * OpenBSD iwm_nic_config() (if_iwm.c v1.419, ~2149-2215): computes
-   * MAC/PHY step/dash/type from hw_rev + sc_fw_phy_config and does masked
-   * RMW of CSR_HW_IF_CONFIG_REG for all families; only the APMG PS_CTRL
-   * early-power-off W/A is guarded to 7000 family. No 8000-only exclusion.
-   *
-   * X1 a8 regression: this RMW broke section DMA load (first FH chunk
-   * timeout, int=0 fh=0) and HW_IF_CONFIG_REG read back 0x00089000 (bits
-   * 15/19 set, written MAC/PHY fields not visible). Restore section loading
-   * first: log reference value/readback but do not write until 8000 register
-   * semantics are confirmed on hardware.
+   * OpenBSD iwm_nic_config() (if_iwm.c v1.419, ~2149-2215): masked RMW of
+   * CSR_HW_IF_CONFIG_REG for all families (7000-only guard is only the APMG
+   * PS_CTRL early-power-off W/A). a8 regressed because ref_val was computed
+   * with wrong bit assumptions; use reference-derived helper and write only
+   * documented mask bits. CSR_MAC_SHADOW_REG_CTRL is intentionally NOT set
+   * here (one-variable rule; a8 changed two regs).
    */
+  after = before & ~mask;
+  after |= reg_val;
+  iwl_write32(dev, IWM_CSR_HW_IF_CONFIG_REG, after);
+  after = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
+
   printk("atto: iwl8265 nic_config hw_rev=0x%x phy_sku=0x%x has_phy=%s\n",
          (unsigned int)hw_rev, (unsigned int)dev->fw.phy_sku,
          dev->fw.has_phy_sku ? "yes" : "no");
   printk("atto: iwl8265 nic_config ref_val=0x%x before=0x%x after=0x%x "
-         "(no-write)\n",
-         (unsigned int)reg_val, (unsigned int)before, (unsigned int)before);
+         "(rmw)\n",
+         (unsigned int)reg_val, (unsigned int)before, (unsigned int)after);
 }
 
 static bool iwl8265_rx_init(struct iwl8265 *dev) {
@@ -976,6 +964,15 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
 
   dev->fw_load_ok = true;
   printk("atto: iwl8265 ucode loaded, waiting for alive\n");
+  printk(
+      "atto: iwl8265 pre-alive gp1=0x%x gp_cntrl=0x%x int_mask=0x%x int=0x%x "
+      "rx_closed=%u rbdcb_wptr=0x%x\n",
+      (unsigned int)iwl_read32(dev, IWM_CSR_UCODE_DRV_GP1),
+      (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL),
+      (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK),
+      (unsigned int)iwl_read32(dev, IWM_CSR_INT),
+      (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
+      (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG));
 
   {
     uint32_t i;
