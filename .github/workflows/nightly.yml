@@ -62,6 +62,9 @@ jobs:
       - name: Debug USB HID check
         run: ./tools/usb-hid-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug USB network check
+        run: ./tools/usb-net-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug ext2 check
         run: ./tools/ext2-check.sh build/x86_64-debug/atto.iso
 
