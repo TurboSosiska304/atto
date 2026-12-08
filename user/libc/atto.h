@@ -137,7 +137,7 @@ long write(int fd, const void *buf, size_t count);
 long read(int fd, void *buf, size_t count);
 void exit(int status) __attribute__((noreturn));
 long execve(const char *path, char *const argv[], char *const envp[]);
-int open(const char *path, int flags);
+int open(const char *path, int flags, ...);
 int close(int fd);
 int fork(void);
 int wait(int *status);

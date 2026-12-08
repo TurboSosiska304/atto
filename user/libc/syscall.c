@@ -150,7 +150,7 @@ long execve(const char *path, char *const argv[], char *const envp[]) {
   return syscall3(SYS_execve, (long)path, (long)argv, (long)envp);
 }
 
-int open(const char *path, int flags) {
+int open(const char *path, int flags, ...) {
   return (int)syscall3(SYS_open, (long)path, (long)flags, 0);
 }
 
