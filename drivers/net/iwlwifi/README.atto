@@ -1,0 +1,22 @@
+iwlwifi 8265 (stage A skeleton)
+===============================
+
+Source reference (not a verbatim copy of driver logic):
+- OpenBSD src `sys/dev/pci/if_iwmreg.h` (revision referenced during
+  development: 1.70) and `sys/dev/pci/if_iwm.c` as behavioral reference for
+  Intel 8000-family (8265 / IWM_DEVICE_FAMILY_8000) init flow.
+- Upstream license: dual BSD/GPLv2 (Intel). The BSD license option is
+  selected for code/constants derived into this directory.
+
+Files:
+- `iwl8265_hw.h`: small curated subset of register/structure/constant
+  definitions derived from OpenBSD if_iwmreg.h for the 8265/8000 stage A path.
+  Keeps the Intel BSD license notice. Reduced for atto (full header was not
+  vendored; only needed values were copied).
+- `iwl8265.c`, `iwl8265_fw.h`: atto-native implementation (MPL-2.0), written
+  for atto interfaces. No OpenBSD .c code copied.
+
+Notes:
+- Linux iwlwifi is GPL and was not copied.
+- Firmware is Intel proprietary/non-redistributable and is not included.
+- Stage A is not hardware-verified.

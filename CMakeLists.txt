@@ -82,6 +82,8 @@ add_executable(atto.elf
   drivers/input/ps2_mouse.c
   drivers/net/e1000.c
   drivers/net/virtio_net.c
+  drivers/net/iwlwifi/iwl8265.c
+  drivers/net/iwlwifi/iwl8265_fw.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/usb_cdc.c
@@ -767,6 +769,14 @@ add_custom_command(
   VERBATIM
 )
 
+option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
+set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
+set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
+set(_ATTO_IWLWIFI_FW_DEP)
+if(ATTO_IWLWIFI_FIRMWARE)
+  set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
+endif()
+
 set(ATTO_INITRAMFS "${CMAKE_BINARY_DIR}/initramfs.cpio")
 set(ATTO_INITRAMFS_ROOT "${CMAKE_BINARY_DIR}/initramfs-root")
 file(GLOB_RECURSE ATTO_INITRAMFS_FILES CONFIGURE_DEPENDS
@@ -869,10 +879,15 @@ add_custom_command(
           "${ATTO_DASH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dash"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/install-iwlwifi-firmware.sh"
+          "${ATTO_IWLWIFI_FIRMWARE}"
+          "${ATTO_INITRAMFS_ROOT}"
+          "${ATTO_IWLWIFI_FIRMWARE_NAME}"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
           "${ATTO_INITRAMFS}"
   DEPENDS ${ATTO_INITRAMFS_FILES}
+          ${_ATTO_IWLWIFI_FW_DEP}
           "${ATTO_INIT_ELF}"
           "${ATTO_SH_ELF}"
           "${ATTO_HELLO_ELF}"
@@ -1069,6 +1084,11 @@ add_custom_target(static-analysis
 add_custom_target(net-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(wifi-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/wifi-check.sh"
   USES_TERMINAL
 )
 

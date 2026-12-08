@@ -27,6 +27,14 @@ void test_checksum_known(void);
 void test_checksum_odd_length(void);
 void test_checksum_parts_match_contiguous(void);
 
+void test_iwl_fw_header_only(void);
+void test_iwl_fw_tlvs(void);
+void test_iwl_fw_bad_magic(void);
+void test_iwl_fw_bad_zero(void);
+void test_iwl_fw_truncated_header(void);
+void test_iwl_fw_truncated_tlv(void);
+void test_iwl_fw_trailing_garbage(void);
+
 int main(void) {
   RUN_TEST(test_strlen_basic);
   RUN_TEST(test_strcmp_ordering);
@@ -44,6 +52,14 @@ int main(void) {
   RUN_TEST(test_checksum_known);
   RUN_TEST(test_checksum_odd_length);
   RUN_TEST(test_checksum_parts_match_contiguous);
+
+  RUN_TEST(test_iwl_fw_header_only);
+  RUN_TEST(test_iwl_fw_tlvs);
+  RUN_TEST(test_iwl_fw_bad_magic);
+  RUN_TEST(test_iwl_fw_bad_zero);
+  RUN_TEST(test_iwl_fw_truncated_header);
+  RUN_TEST(test_iwl_fw_truncated_tlv);
+  RUN_TEST(test_iwl_fw_trailing_garbage);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {
