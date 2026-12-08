@@ -223,6 +223,78 @@ void test_iwl_fw_chunk_count(void) {
   TEST_ASSERT_EQ_UINT(0, iwl_fw_chunk_count(10, 0));
 }
 
+static void wr16(uint8_t *p, uint16_t v) {
+  p[0] = (uint8_t)v;
+  p[1] = (uint8_t)(v >> 8);
+}
+static void wr32p(uint8_t *p, uint32_t v) {
+  p[0] = (uint8_t)(v & 0xffU);
+  p[1] = (uint8_t)((v >> 8) & 0xffU);
+  p[2] = (uint8_t)((v >> 16) & 0xffU);
+  p[3] = (uint8_t)((v >> 24) & 0xffU);
+}
+
+void test_iwl_rx_parse_packet_alive(void) {
+  uint8_t buf[64];
+  struct iwl_rx_pkt_info info;
+  int rc;
+
+  memset(buf, 0, sizeof(buf));
+  /* len_n_flags: frame len = 4 (cmd hdr) + 32 (alive payload) = 36 */
+  wr32p(buf + 0, 36);
+  buf[4] = 0x01; /* IWM_ALIVE */
+  buf[5] = 0x00;
+  wr16(buf + 6, 0x1234);
+  /* alive payload */
+  wr16(buf + 8 + 0, 0xCAFE);       /* status */
+  wr16(buf + 8 + 2, 0);            /* flags */
+  wr32p(buf + 8 + 24, 0x11110000); /* error_event_table_ptr */
+  wr32p(buf + 8 + 28, 0x22220000); /* log_event_table_ptr */
+  wr32p(buf + 8 + 44, 0x33330000); /* scd_base_ptr */
+
+  rc = iwl_rx_parse_packet(buf, sizeof(buf), &info);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(36, info.len);
+  TEST_ASSERT_EQ_UINT(0x01, info.cmd);
+  TEST_ASSERT_EQ_UINT(0x1234, info.seq);
+  TEST_ASSERT_EQ_UINT(32, info.payload_len);
+  TEST_ASSERT(info.payload == buf + 8);
+}
+
+void test_iwl_rx_parse_packet_truncated(void) {
+  uint8_t buf[16];
+  struct iwl_rx_pkt_info info;
+  int rc;
+  memset(buf, 0, sizeof(buf));
+  wr32p(buf, 20); /* claims 20 but buffer too small */
+  rc = iwl_rx_parse_packet(buf, 16, &info);
+  TEST_ASSERT(rc < 0);
+}
+
+void test_iwl_rx_parse_alive_bad_status(void) {
+  uint8_t payload[48];
+  struct iwl_alive_info alive;
+  int rc;
+  memset(payload, 0, sizeof(payload));
+  wr16(payload + 0, 0xDEAD);
+  wr32p(payload + 24, 0x10);
+  wr32p(payload + 28, 0x20);
+  wr32p(payload + 44, 0x30);
+  rc = iwl_rx_parse_alive(payload, sizeof(payload), &alive);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(0xDEAD, alive.status);
+  TEST_ASSERT_EQ_UINT(0x10, alive.error_event_table_ptr);
+  TEST_ASSERT_EQ_UINT(0x20, alive.log_event_table_ptr);
+  TEST_ASSERT_EQ_UINT(0x30, alive.scd_base_ptr);
+}
+
+void test_iwl_rx_parse_alive_truncated(void) {
+  uint8_t payload[16];
+  struct iwl_alive_info alive;
+  memset(payload, 0, sizeof(payload));
+  TEST_ASSERT(iwl_rx_parse_alive(payload, sizeof(payload), &alive) < 0);
+}
+
 void test_iwl_fw_padding_at_end(void) {
   uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
   struct iwl_fw_summary s;

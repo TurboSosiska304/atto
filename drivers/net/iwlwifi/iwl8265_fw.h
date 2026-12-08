@@ -119,6 +119,34 @@ int iwl_fw_collect_sections(const void *image, size_t size,
 /* Return number of DMA chunks needed for a byte count (pure/testable). */
 uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
 
+struct iwl_rx_pkt_info {
+  uint32_t len;
+  uint8_t cmd;
+  uint8_t flags;
+  uint16_t seq;
+  const uint8_t *payload;
+  uint32_t payload_len;
+};
+
+/*
+ * Parse a legacy RX packet buffer (len_n_flags + cmd_header + payload).
+ * Returns 0 on success, negative on malformed/truncated input.
+ */
+int iwl_rx_parse_packet(const void *buf, uint32_t buf_len,
+                        struct iwl_rx_pkt_info *out);
+
+struct iwl_alive_info {
+  uint16_t status;
+  uint16_t flags;
+  uint32_t error_event_table_ptr;
+  uint32_t log_event_table_ptr;
+  uint32_t scd_base_ptr;
+};
+
+/* Parse ALIVE response payload (v1/v2/v3-compatible prefix). */
+int iwl_rx_parse_alive(const void *payload, uint32_t len,
+                       struct iwl_alive_info *out);
+
 /* Firmware path helper (pure/testable). */
 const char *iwl8265_firmware_default_name(void);
 const char *iwl8265_firmware_default_path(void);

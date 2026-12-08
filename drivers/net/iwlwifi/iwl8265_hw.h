@@ -166,4 +166,87 @@ struct iwm_tfd {
   uint32_t pad;
 } __attribute__((packed));
 
+#define IWM_FH_MEM_RCSR_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0xC00)
+#define IWM_FH_MEM_RCSR_CHNL0 (IWM_FH_MEM_RCSR_LOWER_BOUND)
+#define IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG (IWM_FH_MEM_RCSR_CHNL0)
+#define IWM_FH_MEM_RCSR_CHNL0_RBDCB_WPTR (IWM_FH_MEM_RCSR_CHNL0 + 0x8)
+#define IWM_FH_MEM_RCSR_CHNL0_FLUSH_RB_REQ (IWM_FH_MEM_RCSR_CHNL0 + 0x10)
+
+#define IWM_FH_RCSR_RX_CONFIG_REG_IRQ_RBTH_POS 4
+#define IWM_RX_RB_TIMEOUT 0x11
+#define IWM_FH_RCSR_RX_CONFIG_CHNL_EN_ENABLE_VAL 0x80000000
+#define IWM_FH_RCSR_RX_CONFIG_REG_VAL_RB_SIZE_4K 0x00000000
+#define IWM_FH_RCSR_CHNL0_RX_IGNORE_RXF_EMPTY 0x00000004
+#define IWM_FH_RCSR_CHNL0_RX_CONFIG_IRQ_DEST_INT_HOST_VAL 0x00001000
+#define IWM_FH_RCSR_RX_CONFIG_RBDCB_SIZE_POS 20
+
+#define IWM_FH_MEM_RSCSR_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0xBC0)
+#define IWM_FH_MEM_RSCSR_CHNL0 (IWM_FH_MEM_RSCSR_LOWER_BOUND)
+#define IWM_FH_RSCSR_CHNL0_STTS_WPTR_REG (IWM_FH_MEM_RSCSR_CHNL0)
+#define IWM_FH_RSCSR_CHNL0_RBDCB_BASE_REG (IWM_FH_MEM_RSCSR_CHNL0 + 0x004)
+#define IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG (IWM_FH_MEM_RSCSR_CHNL0 + 0x008)
+#define IWM_FH_RSCSR_CHNL0_WPTR IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG
+#define IWM_FW_RSCSR_CHNL0_RXDCB_RDPTR_REG (IWM_FH_MEM_RSCSR_CHNL0 + 0x00c)
+#define IWM_FH_RSCSR_CHNL0_RDPTR IWM_FW_RSCSR_CHNL0_RXDCB_RDPTR_REG
+
+#define IWM_FH_MEM_RSSR_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0xC40)
+#define IWM_FH_MEM_RSSR_RX_STATUS_REG (IWM_FH_MEM_RSSR_LOWER_BOUND + 0x004)
+#define IWM_FH_RSSR_CHNL0_RX_STATUS_CHNL_IDLE (0x01000000)
+
+#define IWM_RX_QUEUE_SIZE 256
+#define IWM_RX_QUEUE_SIZE_LOG 8
+#define IWM_RB_SIZE_4K 4096
+
+#define IWM_ALIVE 0x1
+#define IWM_ALIVE_STATUS_OK 0xCAFE
+
+struct iwm_rb_status {
+  uint16_t closed_rb_num;
+  uint16_t closed_fr_num;
+  uint16_t finished_rb_num;
+  uint16_t finished_fr_nam;
+  uint32_t unused;
+} __attribute__((packed));
+
+struct iwm_cmd_header {
+  uint8_t cmd;
+  uint8_t flags;
+  uint16_t sequence;
+} __attribute__((packed));
+
+struct iwm_rx_packet {
+  uint32_t len_n_flags;
+  struct iwm_cmd_header hdr;
+  uint8_t data[];
+} __attribute__((packed));
+
+#define IWM_FH_RSCSR_FRAME_SIZE_MSK 0x00003fff
+
+struct iwm_alive_resp_v3 {
+  uint16_t status;
+  uint16_t flags;
+  uint8_t ucode_minor;
+  uint8_t ucode_major;
+  uint16_t id;
+  uint8_t api_minor;
+  uint8_t api_major;
+  uint8_t ver_subtype;
+  uint8_t ver_type;
+  uint8_t mac;
+  uint8_t opt;
+  uint16_t reserved2;
+  uint32_t timestamp;
+  uint32_t error_event_table_ptr;
+  uint32_t log_event_table_ptr;
+  uint32_t cpu_register_ptr;
+  uint32_t dbgm_config_ptr;
+  uint32_t alive_counter_ptr;
+  uint32_t scd_base_ptr;
+  uint32_t st_fwrd_addr;
+  uint32_t st_fwrd_size;
+  uint32_t umac_error_event_table_ptr;
+  uint32_t umac_log_event_table_ptr;
+  uint32_t umac_error_info_addr;
+  uint32_t umac_recovery_timer;
+} __attribute__((packed));
 #endif
