@@ -42,13 +42,35 @@ int main(int argc, char **argv, char **envp) {
   uint32_t netmask = 0;
   uint32_t gateway = 0;
   uint32_t dns_server = 0;
+  const char *device = NULL;
+  int result;
 
-  (void)argc;
-  (void)argv;
   (void)envp;
 
-  if (dhcp(&ip, &netmask, &gateway, &dns_server) < 0) {
-    write(1, "dhcp: failed\n", 13);
+  if (argc > 1 && argv != NULL && argv[1] != NULL)
+    device = argv[1];
+
+  if (device != NULL)
+    result = dhcp_on(device, &ip, &netmask, &gateway, &dns_server);
+  else
+    result = dhcp(&ip, &netmask, &gateway, &dns_server);
+
+  if (result < 0) {
+    char buf[16];
+    size_t i = sizeof(buf);
+    unsigned int v = (unsigned int)(-result);
+
+    write(1, "dhcp: failed rc=-", 17);
+    if (v == 0) {
+      buf[--i] = '0';
+    } else {
+      while (v > 0 && i > 0) {
+        buf[--i] = (char)('0' + (v % 10U));
+        v /= 10U;
+      }
+    }
+    write(1, buf + i, sizeof(buf) - i);
+    write(1, "\n", 1);
     return 1;
   }
 
