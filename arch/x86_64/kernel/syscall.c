@@ -427,6 +427,69 @@ static int64_t syscall_read(uint64_t fd, void *buffer, uint64_t count) {
   return (int64_t)total;
 }
 
+struct linux_iovec {
+  void *iov_base;
+  uint64_t iov_len;
+};
+
+static int64_t syscall_readv(uint64_t fd, const struct linux_iovec *iov,
+                             uint64_t iovcnt) {
+  uint64_t i;
+  int64_t total = 0;
+
+  if (iovcnt > 64)
+    return -EINVAL;
+  if (!valid_user_pointer(iov, iovcnt * sizeof(struct linux_iovec)))
+    return -EFAULT;
+
+  for (i = 0; i < iovcnt; i++) {
+    struct linux_iovec v;
+    int64_t r;
+
+    cpu_stac();
+    memcpy(&v, &iov[i], sizeof(v));
+    cpu_clac();
+    if (v.iov_len == 0)
+      continue;
+    r = syscall_read(fd, v.iov_base, v.iov_len);
+    if (r < 0)
+      return total > 0 ? total : r;
+    total += r;
+    if ((uint64_t)r < v.iov_len)
+      break;
+  }
+  return total;
+}
+
+static int64_t syscall_writev(uint64_t fd, const struct linux_iovec *iov,
+                              uint64_t iovcnt) {
+  uint64_t i;
+  int64_t total = 0;
+
+  if (iovcnt > 64)
+    return -EINVAL;
+  if (!valid_user_pointer(iov, iovcnt * sizeof(struct linux_iovec)))
+    return -EFAULT;
+
+  for (i = 0; i < iovcnt; i++) {
+    struct linux_iovec v;
+    int64_t r;
+
+    cpu_stac();
+    memcpy(&v, &iov[i], sizeof(v));
+    cpu_clac();
+    if (v.iov_len == 0)
+      continue;
+    r = syscall_write(fd, v.iov_base, v.iov_len);
+    if (r < 0)
+      return total > 0 ? total : r;
+    total += r;
+    if ((uint64_t)r < v.iov_len)
+      break;
+  }
+  return total;
+}
+
 static int64_t syscall_open(const char *path, uint64_t flags) {
   char user_path[128];
   char kernel_path[PATH_BUFFER_SIZE];
@@ -696,6 +759,9 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
   paging_switch(cr3);
   paging_destroy_address_space(old_cr3);
   task_set_fs_base(0);
+  task_set_current_brk(0);
+  task_set_current_mmap_next(0x0000001000000000ULL);
+  task_current_set_tid_address(NULL);
 
   frame->user_rip = entry;
   frame->user_rsp = stack;
@@ -2460,6 +2526,14 @@ void syscall_dispatch(struct syscall_frame *frame) {
     break;
   case SYS_ioctl:
     ret = syscall_ioctl(frame->arg1, frame->arg2, frame->arg3);
+    break;
+  case SYS_readv:
+    ret = syscall_readv(frame->arg1, (const struct linux_iovec *)frame->arg2,
+                        frame->arg3);
+    break;
+  case SYS_writev:
+    ret = syscall_writev(frame->arg1, (const struct linux_iovec *)frame->arg2,
+                         frame->arg3);
     break;
   case SYS_access:
     ret = syscall_access_linux((const char *)frame->arg1, (int)frame->arg2);

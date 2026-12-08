@@ -212,6 +212,45 @@ set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
+set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
+
+set(ATTO_MUSL_SRC "${CMAKE_SOURCE_DIR}/userland/musl")
+set(ATTO_MUSL_BUILD "${CMAKE_BINARY_DIR}/musl-build")
+set(ATTO_MUSL_SYSROOT "${CMAKE_BINARY_DIR}/musl-sysroot")
+set(ATTO_MUSL_LIBC "${ATTO_MUSL_SYSROOT}/lib/libc.a")
+
+add_custom_command(
+  OUTPUT "${ATTO_MUSL_LIBC}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/build-musl.sh"
+          "${ATTO_MUSL_SRC}"
+          "${ATTO_MUSL_BUILD}"
+          "${ATTO_MUSL_SYSROOT}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/build-musl.sh"
+          "${ATTO_MUSL_SRC}/configure"
+          "${ATTO_MUSL_SRC}/Makefile"
+  COMMENT "Building musl sysroot"
+  VERBATIM
+)
+
+add_custom_target(musl-sysroot DEPENDS "${ATTO_MUSL_LIBC}")
+
+add_custom_command(
+  OUTPUT "${ATTO_MUSLHELLO_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -static -no-pie -O2 -g -nostdlib
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/user/muslhello.c"
+          "${ATTO_MUSL_SYSROOT}/lib/libc.a"
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -o "${ATTO_MUSLHELLO_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/user/muslhello.c"
+  COMMENT "Building musl hello"
+  VERBATIM
+)
 
 set(ATTO_USER_CFLAGS
   --target=x86_64-unknown-none-elf
@@ -679,6 +718,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_ABITEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/abitest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MUSLHELLO_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/muslhello"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -707,6 +749,7 @@ add_custom_command(
           "${ATTO_POSIXTEST_ELF}"
           "${ATTO_PTHREADTEST_ELF}"
           "${ATTO_ABITEST_ELF}"
+          "${ATTO_MUSLHELLO_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -845,6 +888,12 @@ add_custom_target(dhcp-check
 
 add_custom_target(dns-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/dns-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(musl-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/musl-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

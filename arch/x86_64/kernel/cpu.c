@@ -54,24 +54,31 @@ void cpu_enable_hardening(void) {
   uint32_t ebx;
   uint32_t ecx;
   uint32_t edx;
+  uint64_t cr0;
   uint64_t cr4;
 
-  cpuid(0, 0, &eax, &ebx, &ecx, &edx);
-  if (eax < 7)
-    return;
-
-  cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+  __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
+  cr0 &= ~(1ULL << 2); /* EM */
+  cr0 |= (1ULL << 1);  /* MP */
+  __asm__ volatile("mov %0, %%cr0" : : "r"(cr0) : "memory");
 
   __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+  cr4 |= (1ULL << 9);  /* OSFXSR */
+  cr4 |= (1ULL << 10); /* OSXMMEXCPT */
 
-  if ((ebx & (1U << 7)) != 0) {
-    cr4 |= 1ULL << 20;
-    smep_enabled = true;
-  }
+  cpuid(0, 0, &eax, &ebx, &ecx, &edx);
+  if (eax >= 7) {
+    cpuid(7, 0, &eax, &ebx, &ecx, &edx);
 
-  if ((ebx & (1U << 20)) != 0) {
-    cr4 |= 1ULL << 21;
-    smap_enabled = true;
+    if ((ebx & (1U << 7)) != 0) {
+      cr4 |= 1ULL << 20;
+      smep_enabled = true;
+    }
+
+    if ((ebx & (1U << 20)) != 0) {
+      cr4 |= 1ULL << 21;
+      smap_enabled = true;
+    }
   }
 
   __asm__ volatile("mov %0, %%cr4" : : "r"(cr4) : "memory");
