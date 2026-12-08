@@ -117,6 +117,12 @@ Not in 0.2.0:
 - No windows, compositor, or GUI toolkit in 0.2.0.
 - On the ThinkPad, graphics remains the Limine framebuffer.
 
+Status: initial virtio-gpu driver merged on the `virtio-gpu` branch (modern
+PCI transport, control/cursor queues, GET_DISPLAY_INFO modeset with 1024x768
+fallback, BGRA/XRGB scanout, cursor resource/update/move). `tools/virtio-gpu-check.sh`
+is added; execution requires a QEMU build with `virtio-gpu-pci` (not present in
+the current dev QEMU).
+
 ## 7. CI and verification
 
 GitHub Actions:
