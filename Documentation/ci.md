@@ -8,7 +8,7 @@ atto has three different kinds of verification. They must not be confused.
 - Boot smoke and the shell check.
 - SMP boot checks with 1 and 4 CPUs, plus the shell under 4 CPUs.
 - POSIX wait/select, pthread, static musl, and SSE context checks.
-- Unit tests.
+- Host unit tests (`tools/unit-test.sh`, no QEMU/root/network).
 - Static analysis on changed files.
 - Fast network checks that do not require root.
 
