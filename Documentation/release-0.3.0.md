@@ -72,8 +72,10 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   (eager page population, EOF zero-fill, page-aligned offset), refcount-aware
   `munmap`/`mprotect` on those mappings, and ELF `ET_DYN`/`PT_INTERP` loader
   plumbing with Linux-style auxv (`AT_BASE`/`AT_ENTRY`/`AT_PHDR`/`AT_PHNUM`).
-  The real dynamic linker, shared libraries, and `dlopen` remain 0.4.0 work.
-  See `Documentation/dynamic-base.md`.
+  `tools/interp-check.sh` runtime-tests PT_INTERP handoff with a tiny ET_DYN
+  stub interpreter (no relocations/libc). The real dynamic linker, shared
+  libraries, `dlopen`, ASLR, and RELRO remain 0.4.0 work. See
+  `Documentation/dynamic-base.md`.
 
 - Signal frame delivery landed for x86_64: `rt_sigaction` stores
   handler/flags/restorer/mask, `rt_sigprocmask` manages blocked masks, signals
