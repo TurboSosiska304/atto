@@ -72,7 +72,11 @@ set, and clears the action when `SA_RESETHAND` is set.
   arbitrary interrupt return to a userspace busy loop is not guaranteed.
 - `sigaltstack` is not implemented.
 - `SA_RESTART` is accepted but automatic syscall restart is not implemented.
-- `SIGSTOP`/job-control stop/continue semantics are incomplete.
+- Stop/continue job control is implemented in minimal form (process groups,
+  sessions, console foreground pgrp, `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`,
+  `SIGCONT`, and `wait4` stop/continue reporting). Full tty line discipline,
+  orphaned process-group rules, and PTYs are still out of scope. See
+  `Documentation/job-control.md`.
 - Signal queues are bitmask-based (no reliable queued-signal payload queue).
 - Exception-generated `SIGSEGV` uses the default terminate action unless
   delivered through a supported return path.
