@@ -227,3 +227,11 @@ int iwl_fw_collect_sections(const void *image, size_t size,
     *count = n;
   return 0;
 }
+
+uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max) {
+  if (chunk_max == 0)
+    return 0;
+  if (byte_count == 0)
+    return 0;
+  return (byte_count + chunk_max - 1U) / chunk_max;
+}

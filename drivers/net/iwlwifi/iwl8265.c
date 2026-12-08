@@ -565,14 +565,10 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
     last = i;
     if (data == NULL || offset == 0xFFFFCCCCU || offset == 0xAAAABBBBU)
       break;
-    if (dlen > IWM_FH_MEM_TB_MAX_LENGTH) {
-      printk("atto: iwl8265 ucode section too large cpu=%d idx=%u len=%u\n",
-             cpu, (unsigned int)i, (unsigned int)dlen);
-      return -E2BIG;
-    }
-
-    printk("atto: iwl8265 ucode section cpu=%d idx=%u off=0x%x len=%u\n", cpu,
-           (unsigned int)i, (unsigned int)offset, (unsigned int)dlen);
+    printk(
+        "atto: iwl8265 ucode section cpu=%d idx=%u off=0x%x len=%u chunks=%u\n",
+        cpu, (unsigned int)i, (unsigned int)offset, (unsigned int)dlen,
+        (unsigned int)iwl_fw_chunk_count(dlen, IWM_FH_MEM_TB_MAX_LENGTH));
     rc = iwl8265_load_section(dev, offset, data, dlen);
     if (rc < 0) {
       printk("atto: iwl8265 ucode section load failed cpu=%d idx=%u rc=%d\n",
