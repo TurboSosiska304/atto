@@ -36,6 +36,7 @@ void test_iwl_fw_truncated_tlv(void);
 void test_iwl_fw_trailing_garbage(void);
 void test_iwl_fw_padding_at_end(void);
 void test_iwl_fw_path_default(void);
+void test_iwl_fw_version_and_sections(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -64,6 +65,7 @@ int main(void) {
   RUN_TEST(test_iwl_fw_trailing_garbage);
   RUN_TEST(test_iwl_fw_padding_at_end);
   RUN_TEST(test_iwl_fw_path_default);
+  RUN_TEST(test_iwl_fw_version_and_sections);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

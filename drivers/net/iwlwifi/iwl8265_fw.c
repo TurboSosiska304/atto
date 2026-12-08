@@ -102,12 +102,33 @@ int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out) {
     case IWL_UCODE_TLV_PAGING:
       local.paging_sections++;
       break;
+    case IWL_UCODE_TLV_SEC_RT:
+      local.sec_rt_sections++;
+      local.sec_rt_bytes += length;
+      break;
+    case IWL_UCODE_TLV_SEC_INIT:
+      local.sec_init_sections++;
+      local.sec_init_bytes += length;
+      break;
+    case IWL_UCODE_TLV_SEC_WOWLAN:
+      local.sec_wowlan_sections++;
+      local.sec_wowlan_bytes += length;
+      break;
+    case IWL_UCODE_TLV_SEC_RT_USNIFFER:
+      local.sec_rtf_sections++;
+      local.sec_rtf_bytes += length;
+      break;
     case IWL_UCODE_TLV_NUM_OF_CPU:
       if (length >= 4)
         local.num_of_cpu = rd_le32(buf + payload);
       break;
     case IWL_UCODE_TLV_FW_VERSION:
       local.has_fw_version = 1;
+      if (length == 12) {
+        local.fw_ver_major = rd_le32(buf + payload);
+        local.fw_ver_minor = rd_le32(buf + payload + 4);
+        local.fw_ver_api = rd_le32(buf + payload + 8);
+      }
       break;
     default:
       break;

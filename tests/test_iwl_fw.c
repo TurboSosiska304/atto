@@ -138,6 +138,48 @@ void test_iwl_fw_path_default(void) {
                      "/lib/firmware/iwlwifi-8265-36.ucode") == 0);
 }
 
+void test_iwl_fw_version_and_sections(void) {
+  uint8_t img[512];
+  uint8_t sec_payload[16];
+  uint32_t ver[3];
+  struct iwl_fw_summary sum;
+  size_t off;
+  int rc;
+
+  memset(img, 0, sizeof(img));
+  memset(sec_payload, 0x5a, sizeof(sec_payload));
+  make_header(img, 36, 0, 0);
+  off = sizeof(struct iwl_ucode_tlv_header);
+
+  ver[0] = 36;    /* major */
+  ver[1] = 24193; /* minor/build-like */
+  ver[2] = 36;    /* api */
+  /* TLV type 36 = FW_VERSION */
+  off = add_tlv(img, off, 36, 12, ver);
+
+  /* SEC_RT (19) and SEC_INIT (20) */
+  off = add_tlv(img, off, 19, 16, sec_payload);
+  off = add_tlv(img, off, 19, 8, sec_payload);
+  off = add_tlv(img, off, 20, 16, sec_payload);
+  off = add_tlv(img, off, 21, 4, sec_payload);
+  off = add_tlv(img, off, 34, 4, sec_payload);
+
+  rc = iwl_fw_parse(img, off, &sum);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT(sum.has_fw_version != 0);
+  TEST_ASSERT_EQ_UINT(36, sum.fw_ver_major);
+  TEST_ASSERT_EQ_UINT(24193, sum.fw_ver_minor);
+  TEST_ASSERT_EQ_UINT(36, sum.fw_ver_api);
+  TEST_ASSERT_EQ_UINT(2, sum.sec_rt_sections);
+  TEST_ASSERT_EQ_UINT(24, sum.sec_rt_bytes);
+  TEST_ASSERT_EQ_UINT(1, sum.sec_init_sections);
+  TEST_ASSERT_EQ_UINT(16, sum.sec_init_bytes);
+  TEST_ASSERT_EQ_UINT(1, sum.sec_wowlan_sections);
+  TEST_ASSERT_EQ_UINT(4, sum.sec_wowlan_bytes);
+  TEST_ASSERT_EQ_UINT(1, sum.sec_rtf_sections);
+  TEST_ASSERT_EQ_UINT(4, sum.sec_rtf_bytes);
+}
+
 void test_iwl_fw_padding_at_end(void) {
   uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
   struct iwl_fw_summary s;
