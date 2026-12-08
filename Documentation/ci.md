@@ -46,3 +46,13 @@ Subagents do not run the nightly job or the one-hour stress. They run the
 short checks relevant to their change and report the exact commands. The
 orchestrator is responsible for the nightly result and for escalating a
 failure the next day.
+
+
+## dev branch
+
+`mainline` is the release branch. The `dev` branch is force-updated to the
+current `mainline` commit on every push by `.github/workflows/dev-sync.yml`
+(or manually with `tools/sync-dev.sh`). It is the "freshest merged code"
+source for other machines. The rolling prerelease tag is also named `dev`;
+the workflow and script always spell `refs/heads/dev` so the branch and tag do
+not get confused.
