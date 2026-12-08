@@ -34,6 +34,7 @@ struct block_device {
 };
 
 bool block_register(struct block_device *device);
+bool block_unregister(struct block_device *device);
 struct block_device *block_lookup(const char *name);
 struct block_device *block_first(void);
 struct block_device *block_next(const struct block_device *device);
