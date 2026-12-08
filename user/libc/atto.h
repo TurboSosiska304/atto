@@ -176,6 +176,8 @@ unsigned short ntohs(unsigned short value);
 unsigned int htonl(unsigned int value);
 unsigned int ntohl(unsigned int value);
 int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns);
+int dhcp_on(const char *device, uint32_t *ip, uint32_t *netmask,
+            uint32_t *gateway, uint32_t *dns);
 int dns_resolve(const char *name, uint32_t *address);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int fcntl(int fd, int cmd, long arg);

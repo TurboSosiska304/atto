@@ -66,11 +66,17 @@ pthreads:
   fallback.
 - DHCP lease renewal and rebind, including NAK handling.
 - The POSIX socket options and `select`/`poll` integration above.
-- USB CDC-NCM tethering on the real ThinkPad. The target device is the
+- USB network tethering on the real ThinkPad. The target device is the
   user's Pixel 7 Pro (`18d1:4eeb`), which Linux exposes as `cdc_ncm`; the
-  atto driver needs USB bulk endpoints, NCM descriptors, and the CDC-NCM
-  data path. RTL8153/AX88179 docks and the Intel I219-V are not part of the
-  0.2.0 gate.
+  driver also supports CDC-ECM and RNDIS for QEMU/other gadgets. RTL8153/
+  AX88179 docks and the Intel I219-V are not part of the 0.2.0 gate.
+  Status: xHCI USB network driver added (`usb0`) with CDC-ECM, CDC-NCM
+  (NTH16/NDP16), and RNDIS (encapsulated control, 44-byte packet header).
+  `tools/usb-net-check.sh` validates RNDIS end-to-end in QEMU (`qemu-xhci` +
+  `usb-net`: `usb0` enumeration, DHCP, gateway ICMP, DNS attempt). QEMU
+  `usb-net` on this host exposes RNDIS, not CDC-ECM/NCM, so CDC-ECM/NCM QEMU
+  coverage is not claimed. Pixel 7 Pro NCM (`18d1:4eeb`) remains implemented
+  but hardware-pending (needs physical access).
 - Deferred to 0.3.0: Wi-Fi/Intel 8265, TCPv6, DNS AAAA/CNAME, SLAAC/router
   discovery, and IPv6 fragmentation.
 

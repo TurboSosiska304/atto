@@ -8,6 +8,7 @@
 #include <atto/dma.h>
 #include <atto/errno.h>
 #include <atto/irq.h>
+#include <atto/net.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -16,6 +17,8 @@
 #include <atto/xhci.h>
 
 #include "hid.h"
+#include "usb_cdc.h"
+#include "usb_rndis.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -123,6 +126,14 @@
 #define USB_REQ_SET_PROTOCOL 0x0b
 #define USB_HID_PROTOCOL_BOOT 0
 #define USB_HID_REPORT_LEN 8
+
+/* CDC control requests. */
+#define USB_REQ_GET_STRING 0x06
+#define USB_REQ_SET_INTERFACE 0x0b
+#define USB_DESC_STRING 3
+
+#define USB_CDC_NTB_MAX USB_CDC_MAX_NTB
+#define USB_CDC_RX_MAX_DATAGRAMS 16
 
 #define CBW_SIGNATURE 0x43425355U
 #define CSW_SIGNATURE 0x53425355U
@@ -236,6 +247,52 @@ struct xhci_hid_keyboard {
 };
 
 static struct xhci_hid_keyboard *g_hid_kbd;
+
+struct xhci_cdc_net {
+  struct xhci_controller *ctrl;
+  uint8_t slot_id;
+  uint8_t port_id;
+  uint8_t speed;
+  uint16_t max_packet0;
+
+  uint8_t *input_ctx;
+  uint64_t input_ctx_phys;
+  uint8_t *device_ctx;
+  uint64_t device_ctx_phys;
+
+  struct xhci_ring ep0;
+  struct xhci_ring bulk_in;
+  struct xhci_ring bulk_out;
+  uint8_t bulk_in_dci;
+  uint8_t bulk_out_dci;
+  uint8_t bulk_in_ep;
+  uint8_t bulk_out_ep;
+  uint16_t bulk_in_mps;
+  uint16_t bulk_out_mps;
+
+  uint8_t *ctrl_buf;
+  uint64_t ctrl_buf_phys;
+  uint8_t *rx_buf;
+  uint64_t rx_buf_phys;
+  uint8_t *tx_buf;
+  uint64_t tx_buf_phys;
+
+  bool rx_armed;
+  bool tx_inflight;
+  uint16_t tx_seq;
+  uint32_t rx_packets;
+  uint32_t tx_packets;
+  uint32_t rx_errors;
+  uint32_t tx_errors;
+
+  struct usb_cdc_info info;
+  struct net_device netdev;
+};
+
+static struct xhci_cdc_net *g_cdc_net;
+
+static struct xhci_controller g_ctrl;
+static bool g_ctrl_ready;
 
 static inline uint32_t mmio_read32(const void *base, uint32_t offset) {
   return *(volatile const uint32_t *)((const uint8_t *)base + offset);
@@ -1329,6 +1386,825 @@ static bool kbd_submit_report(struct xhci_hid_keyboard *kbd) {
   return true;
 }
 
+static void cdc_net_log_info(const struct usb_cdc_info *info) {
+  const char *kind = "ecm";
+
+  if (info->kind == USB_CDC_KIND_NCM)
+    kind = "ncm";
+  else if (info->kind == USB_CDC_KIND_RNDIS)
+    kind = "rndis";
+  printk("atto: usb cdc %s comm=%u data=%u alt=%u mac_idx=%u\n", kind,
+         (unsigned int)info->comm_interface, (unsigned int)info->data_interface,
+         (unsigned int)info->data_alt_setting,
+         (unsigned int)info->mac_string_index);
+  printk("atto: usb cdc bulk in=%02x mps=%u out=%02x mps=%u\n",
+         (unsigned int)info->bulk_in.address,
+         (unsigned int)info->bulk_in.max_packet,
+         (unsigned int)info->bulk_out.address,
+         (unsigned int)info->bulk_out.max_packet);
+  if (info->kind == USB_CDC_KIND_NCM) {
+    printk("atto: usb ncm maxseg=%u ntb_in=%u ntb_out=%u ndp_div=%u "
+           "ndp_rem=%u ndp_align=%u max_dg=%u\n",
+           (unsigned int)info->max_segment_size,
+           (unsigned int)info->ntb_in_max_size,
+           (unsigned int)info->ntb_out_max_size,
+           (unsigned int)info->ndp_out_divisor,
+           (unsigned int)info->ndp_out_payload_remainder,
+           (unsigned int)info->ndp_out_alignment,
+           (unsigned int)info->ntb_out_max_datagrams);
+  }
+}
+
+static bool cdc_ep0_transfer(struct xhci_cdc_net *net, uint8_t request_type,
+                             uint8_t request, uint16_t value, uint16_t index,
+                             void *data, uint16_t length, bool in) {
+  struct xhci_controller *ctrl = net->ctrl;
+  struct xhci_trb trb;
+  uint64_t data_phys = net->ctrl_buf_phys;
+  uint32_t setup0;
+  uint32_t setup1;
+
+  if (length > 4096)
+    return false;
+
+  setup0 = (uint32_t)request_type | ((uint32_t)request << 8) |
+           ((uint32_t)value << 16);
+  setup1 = (uint32_t)index | ((uint32_t)length << 16);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = setup0;
+  trb.param_hi = setup1;
+  trb.status = 8;
+  if (length == 0)
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1);
+  else
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1) |
+                  ((in ? 3U : 2U) << 16);
+  ring_push(&net->ep0, &trb);
+
+  if (length > 0) {
+    if (in)
+      memset(net->ctrl_buf, 0, length);
+    else
+      memcpy(net->ctrl_buf, data, length);
+
+    memset(&trb, 0, sizeof(trb));
+    trb.param_lo = (uint32_t)data_phys;
+    trb.param_hi = (uint32_t)(data_phys >> 32);
+    trb.status = length;
+    trb.control = (TRB_DATA_STAGE << 10) | (1U << 1) | (in ? (1U << 16) : 0);
+    ring_push(&net->ep0, &trb);
+  }
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = 0;
+  trb.param_hi = 0;
+  trb.status = 0;
+  trb.control = (TRB_STATUS_STAGE << 10) | (1U << 5);
+  if (length == 0 || !in)
+    trb.control |= (1U << 16);
+  ring_push(&net->ep0, &trb);
+
+  cpu_memory_barrier();
+  ring_doorbell(ctrl, net->slot_id, 1);
+
+  if (!wait_for_event(ctrl, TRB_TRANSFER_EVENT, XHCI_TRANSFER_TIMEOUT)) {
+    printk("atto: usb cdc ep0 timeout req=%02x\n", (unsigned int)request);
+    return false;
+  }
+  if (trb_completion(&ctrl->last_event) != CC_SUCCESS &&
+      trb_completion(&ctrl->last_event) != CC_SHORT_PACKET) {
+    printk("atto: usb cdc ep0 cc=%u req=%02x\n",
+           (unsigned int)trb_completion(&ctrl->last_event),
+           (unsigned int)request);
+    return false;
+  }
+
+  if (length > 0 && in)
+    memcpy(data, net->ctrl_buf, length);
+  return true;
+}
+
+static bool cdc_get_string(struct xhci_cdc_net *net, uint8_t index,
+                           uint8_t *buf, uint16_t len) {
+  if (index == 0)
+    return false;
+  return cdc_ep0_transfer(net, 0x80, USB_REQ_GET_DESCRIPTOR,
+                          (uint16_t)((USB_DESC_STRING << 8) | index), 0x0409,
+                          buf, len, true);
+}
+
+static bool cdc_set_interface(struct xhci_cdc_net *net, uint8_t iface,
+                              uint8_t alt) {
+  return cdc_ep0_transfer(net, 0x01, USB_REQ_SET_INTERFACE, alt, iface, NULL, 0,
+                          true);
+}
+
+static bool cdc_set_packet_filter(struct xhci_cdc_net *net) {
+  uint16_t filter =
+      (uint16_t)(USB_CDC_PACKET_TYPE_DIRECTED | USB_CDC_PACKET_TYPE_BROADCAST |
+                 USB_CDC_PACKET_TYPE_MULTICAST);
+
+  return cdc_ep0_transfer(net, 0x21, USB_CDC_REQ_SET_ETHERNET_PACKET_FILTER,
+                          filter, net->info.comm_interface, NULL, 0, true);
+}
+
+static bool cdc_ncm_set_ntb_input_size(struct xhci_cdc_net *net,
+                                       uint32_t size) {
+  uint8_t buf[4];
+
+  if (size > USB_CDC_NTB_MAX)
+    size = USB_CDC_NTB_MAX;
+  buf[0] = (uint8_t)(size & 0xffU);
+  buf[1] = (uint8_t)((size >> 8) & 0xffU);
+  buf[2] = (uint8_t)((size >> 16) & 0xffU);
+  buf[3] = (uint8_t)((size >> 24) & 0xffU);
+  return cdc_ep0_transfer(net, 0x21, USB_CDC_REQ_SET_NTB_INPUT_SIZE, 0,
+                          net->info.comm_interface, buf, 4, false);
+}
+
+static void cdc_ncm_read_ntb_params(struct xhci_cdc_net *net) {
+  uint8_t buf[28];
+  uint16_t ntb_max;
+
+  memset(buf, 0, sizeof(buf));
+  if (!cdc_ep0_transfer(net, 0xa1, USB_CDC_REQ_GET_NTB_PARAMETERS, 0,
+                        net->info.comm_interface, buf, sizeof(buf), true)) {
+    printk("atto: usb ncm ntb params unavailable\n");
+    return;
+  }
+
+  ntb_max = (uint16_t)((uint32_t)buf[2] | ((uint32_t)buf[3] << 8));
+  if (ntb_max != 0)
+    net->info.ntb_in_max_size = ntb_max;
+  /* dwNtbInMaxSize */
+  {
+    uint32_t in_max = (uint32_t)buf[4] | ((uint32_t)buf[5] << 8) |
+                      ((uint32_t)buf[6] << 16) | ((uint32_t)buf[7] << 24);
+    uint32_t out_max = (uint32_t)buf[16] | ((uint32_t)buf[17] << 8) |
+                       ((uint32_t)buf[18] << 16) | ((uint32_t)buf[19] << 24);
+    uint16_t out_div = (uint16_t)buf[20] | ((uint16_t)buf[21] << 8);
+    uint16_t out_rem = (uint16_t)buf[22] | ((uint16_t)buf[23] << 8);
+    uint16_t out_align = (uint16_t)buf[24] | ((uint16_t)buf[25] << 8);
+    uint16_t max_dg = (uint16_t)buf[26] | ((uint16_t)buf[27] << 8);
+
+    if (in_max != 0 && in_max < USB_CDC_NTB_MAX)
+      net->info.ntb_in_max_size = (uint16_t)in_max;
+    if (out_max != 0 && out_max < USB_CDC_NTB_MAX)
+      net->info.ntb_out_max_size = (uint16_t)out_max;
+    if (out_div != 0)
+      net->info.ndp_out_divisor = out_div;
+    net->info.ndp_out_payload_remainder = out_rem;
+    if (out_align != 0)
+      net->info.ndp_out_alignment = out_align;
+    if (max_dg != 0)
+      net->info.ntb_out_max_datagrams = max_dg;
+  }
+  printk("atto: usb ncm ntb params in=%u out=%u\n",
+         (unsigned int)net->info.ntb_in_max_size,
+         (unsigned int)net->info.ntb_out_max_size);
+}
+
+static bool cdc_rndis_send(struct xhci_cdc_net *net, const void *msg,
+                           uint16_t len) {
+  return cdc_ep0_transfer(net, 0x21, USB_RNDIS_SEND_ENCAPSULATED, 0,
+                          net->info.comm_interface, (void *)msg, len, false);
+}
+
+static bool cdc_rndis_recv(struct xhci_cdc_net *net, void *msg,
+                           uint16_t max_len) {
+  return cdc_ep0_transfer(net, 0xa1, USB_RNDIS_GET_ENCAPSULATED, 0,
+                          net->info.comm_interface, msg, max_len, true);
+}
+
+static bool cdc_rndis_exchange(struct xhci_cdc_net *net,
+                               const uint8_t *send_msg, uint16_t send_len,
+                               uint8_t *resp, uint16_t resp_len) {
+  uint32_t i;
+
+  if (!cdc_rndis_send(net, send_msg, send_len))
+    return false;
+
+  for (i = 0; i < 50; i++) {
+    memset(resp, 0, resp_len);
+    if (cdc_rndis_recv(net, resp, resp_len))
+      return true;
+  }
+  return false;
+}
+
+static bool cdc_rndis_init(struct xhci_cdc_net *net) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint32_t len;
+  uint32_t max_xfer = USB_RNDIS_MAX_TRANSFER;
+
+  len = usb_rndis_build_initialize(msg, sizeof(msg), 1, USB_RNDIS_MAX_TRANSFER);
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  if (!usb_rndis_parse_initialize_cmplt(resp, sizeof(resp), 1, &max_xfer))
+    return false;
+  if (max_xfer < 1514 || max_xfer > USB_CDC_NTB_MAX)
+    max_xfer = USB_RNDIS_MAX_TRANSFER;
+  net->info.ntb_in_max_size = (uint16_t)max_xfer;
+  net->info.ntb_out_max_size = (uint16_t)max_xfer;
+  printk("atto: usb rndis initialized max_xfer=%u\n", (unsigned int)max_xfer);
+  return true;
+}
+
+static bool cdc_rndis_query_u32(struct xhci_cdc_net *net, uint32_t oid,
+                                uint32_t request_id, uint32_t *value) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint8_t out[8];
+  uint32_t len;
+  uint32_t out_len = 0;
+
+  if (value != NULL)
+    *value = 0;
+  len = usb_rndis_build_query(msg, sizeof(msg), request_id, oid, NULL, 0);
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  memset(out, 0, sizeof(out));
+  if (!usb_rndis_parse_query_cmplt(resp, sizeof(resp), request_id, out,
+                                   sizeof(out), &out_len))
+    return false;
+  if (out_len < 4)
+    return false;
+  if (value != NULL)
+    *value = (uint32_t)out[0] | ((uint32_t)out[1] << 8) |
+             ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
+  return true;
+}
+
+static bool cdc_rndis_query_mac(struct xhci_cdc_net *net, uint32_t oid,
+                                uint32_t request_id, uint8_t mac[6]) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint8_t out[32];
+  uint32_t len;
+  uint32_t out_len = 0;
+
+  len = usb_rndis_build_query(msg, sizeof(msg), request_id, oid, NULL, 0);
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  memset(out, 0, sizeof(out));
+  if (!usb_rndis_parse_query_cmplt(resp, sizeof(resp), request_id, out,
+                                   sizeof(out), &out_len))
+    return false;
+  if (out_len < 6)
+    return false;
+  for (len = 0; len < 6; len++)
+    mac[len] = out[len];
+  return true;
+}
+
+static bool cdc_rndis_set_packet_filter(struct xhci_cdc_net *net) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint8_t filter[4];
+  uint32_t value = USB_RNDIS_PACKET_FILTER_DIRECTED |
+                   USB_RNDIS_PACKET_FILTER_BROADCAST |
+                   USB_RNDIS_PACKET_FILTER_MULTICAST;
+  uint32_t len;
+
+  filter[0] = (uint8_t)(value & 0xffU);
+  filter[1] = (uint8_t)((value >> 8) & 0xffU);
+  filter[2] = (uint8_t)((value >> 16) & 0xffU);
+  filter[3] = (uint8_t)((value >> 24) & 0xffU);
+
+  len = usb_rndis_build_set(msg, sizeof(msg), 10,
+                            USB_RNDIS_OID_GEN_CURRENT_PACKET_FILTER, filter,
+                            sizeof(filter));
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  return usb_rndis_parse_set_cmplt(resp, sizeof(resp), 10);
+}
+
+static bool cdc_rndis_setup(struct xhci_cdc_net *net, uint8_t mac[6]) {
+  uint32_t value = 0;
+
+  if (!cdc_rndis_init(net))
+    return false;
+
+  if (!cdc_rndis_query_mac(net, USB_RNDIS_OID_802_3_PERMANENT_ADDRESS, 2,
+                           mac)) {
+    if (!cdc_rndis_query_mac(net, USB_RNDIS_OID_802_3_CURRENT_ADDRESS, 3,
+                             mac)) {
+      printk("atto: usb rndis mac query failed, using fallback\n");
+    }
+  }
+
+  if (cdc_rndis_query_u32(net, USB_RNDIS_OID_GEN_MAXIMUM_FRAME_SIZE, 4,
+                          &value)) {
+    printk("atto: usb rndis max_frame=%u\n", (unsigned int)value);
+  }
+  if (cdc_rndis_query_u32(net, USB_RNDIS_OID_GEN_LINK_SPEED, 5, &value)) {
+    printk("atto: usb rndis link_speed=%u (100bps units)\n",
+           (unsigned int)value);
+  }
+  if (cdc_rndis_query_u32(net, USB_RNDIS_OID_GEN_MEDIA_CONNECT_STATUS, 6,
+                          &value)) {
+    printk("atto: usb rndis media_status=%u\n", (unsigned int)value);
+  }
+
+  if (!cdc_rndis_set_packet_filter(net)) {
+    printk("atto: usb rndis set packet filter failed\n");
+    return false;
+  }
+
+  return true;
+}
+
+static bool cdc_cmd_configure_endpoints(struct xhci_cdc_net *net) {
+  struct xhci_controller *ctrl = net->ctrl;
+  struct xhci_trb trb;
+  uint32_t ctx_size = ctrl->context_size;
+  uint8_t *ictl;
+  uint8_t *slot;
+  uint8_t *ep_out;
+  uint8_t *ep_in;
+  uint32_t max_dci = net->bulk_in_dci;
+
+  if (net->bulk_out_dci > max_dci)
+    max_dci = net->bulk_out_dci;
+
+  memset(net->input_ctx, 0, ctx_size * 33);
+  ictl = ctx_ptr(net->input_ctx, 0, ctx_size);
+  slot = ctx_ptr(net->input_ctx, 1, ctx_size);
+  ep_out = ctx_ptr(net->input_ctx, 1 + net->bulk_out_dci, ctx_size);
+  ep_in = ctx_ptr(net->input_ctx, 1 + net->bulk_in_dci, ctx_size);
+
+  ctx_set32(ictl, 0, 0);
+  ctx_set32(ictl, 4,
+            (1U << 0) | (1U << net->bulk_out_dci) | (1U << net->bulk_in_dci));
+
+  ctx_set32(slot, 0,
+            ((uint32_t)(max_dci) << 27) | ((uint32_t)net->speed << 20));
+  ctx_set32(slot, 4, ((uint32_t)net->port_id << 16));
+
+  ctx_set32(ep_out, 0, 0);
+  ctx_set32(ep_out, 4,
+            ((uint32_t)net->bulk_out_mps << 16) | (2U << 3) | (6U << 1));
+  ctx_set32(ep_out, 8, (uint32_t)net->bulk_out.phys | 1U);
+  ctx_set32(ep_out, 12, (uint32_t)(net->bulk_out.phys >> 32));
+  ctx_set32(ep_out, 16, net->bulk_out_mps);
+
+  ctx_set32(ep_in, 0, 0);
+  ctx_set32(ep_in, 4,
+            ((uint32_t)net->bulk_in_mps << 16) | (6U << 3) | (6U << 1));
+  ctx_set32(ep_in, 8, (uint32_t)net->bulk_in.phys | 1U);
+  ctx_set32(ep_in, 12, (uint32_t)(net->bulk_in.phys >> 32));
+  ctx_set32(ep_in, 16, net->bulk_in_mps);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)net->input_ctx_phys;
+  trb.param_hi = (uint32_t)(net->input_ctx_phys >> 32);
+  trb.control = (TRB_CONFIGURE_ENDPOINT << 10) | ((uint32_t)net->slot_id << 24);
+  return submit_command(ctrl, &trb, XHCI_TIMEOUT);
+}
+
+static void cdc_net_free(struct xhci_cdc_net *net) {
+  if (net == NULL)
+    return;
+  if (net->input_ctx != NULL)
+    dma_free(net->input_ctx, net->ctrl->context_size * 33);
+  if (net->device_ctx != NULL)
+    dma_free(net->device_ctx, net->ctrl->context_size * 32);
+  if (net->ep0.trbs != NULL)
+    dma_free(net->ep0.trbs, net->ep0.size * sizeof(struct xhci_trb));
+  if (net->bulk_in.trbs != NULL)
+    dma_free(net->bulk_in.trbs, net->bulk_in.size * sizeof(struct xhci_trb));
+  if (net->bulk_out.trbs != NULL)
+    dma_free(net->bulk_out.trbs, net->bulk_out.size * sizeof(struct xhci_trb));
+  if (net->ctrl_buf != NULL)
+    dma_free(net->ctrl_buf, 4096);
+  if (net->rx_buf != NULL)
+    dma_free(net->rx_buf, USB_CDC_NTB_MAX);
+  if (net->tx_buf != NULL)
+    dma_free(net->tx_buf, USB_CDC_NTB_MAX);
+  kfree(net);
+}
+
+static bool cdc_net_arm_rx(struct xhci_cdc_net *net) {
+  struct xhci_trb trb;
+  uint32_t len;
+
+  if (net == NULL || net->rx_armed)
+    return true;
+
+  if (net->info.kind == USB_CDC_KIND_NCM ||
+      net->info.kind == USB_CDC_KIND_RNDIS) {
+    len = net->info.ntb_in_max_size;
+  } else {
+    len = NET_MAX_FRAME;
+  }
+  if (len == 0 || len > USB_CDC_NTB_MAX)
+    len = USB_CDC_NTB_MAX;
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)net->rx_buf_phys;
+  trb.param_hi = (uint32_t)(net->rx_buf_phys >> 32);
+  trb.status = len;
+  trb.control = (TRB_NORMAL << 10) | (1U << 5);
+  ring_push(&net->bulk_in, &trb);
+  cpu_memory_barrier();
+  ring_doorbell(net->ctrl, net->slot_id, net->bulk_in_dci);
+  net->rx_armed = true;
+  return true;
+}
+
+static void cdc_net_receive_frame(struct xhci_cdc_net *net, const uint8_t *data,
+                                  uint16_t len) {
+  if (len < NET_ETHERNET_HEADER || len > NET_MAX_FRAME)
+    return;
+  net_receive(&net->netdev, data, len);
+  net->rx_packets++;
+}
+
+static void cdc_net_handle_rx(struct xhci_cdc_net *net, uint32_t residual) {
+  uint32_t ntb_len;
+  uint8_t *rx = net->rx_buf;
+
+  net->rx_armed = false;
+  if (net->info.kind == USB_CDC_KIND_NCM) {
+    uint16_t offsets[USB_CDC_RX_MAX_DATAGRAMS];
+    uint16_t lengths[USB_CDC_RX_MAX_DATAGRAMS];
+    uint16_t count;
+    uint16_t i;
+
+    ntb_len = net->info.ntb_in_max_size;
+    if (residual < ntb_len)
+      ntb_len = ntb_len - residual;
+    if (ntb_len > USB_CDC_NTB_MAX)
+      ntb_len = USB_CDC_NTB_MAX;
+    count = usb_cdc_ncm_parse_ntb16(rx, (uint16_t)ntb_len, offsets, lengths,
+                                    USB_CDC_RX_MAX_DATAGRAMS);
+    if (count == 0) {
+      net->rx_errors++;
+    } else {
+      for (i = 0; i < count; i++)
+        cdc_net_receive_frame(net, rx + offsets[i], lengths[i]);
+    }
+  } else if (net->info.kind == USB_CDC_KIND_RNDIS) {
+    const uint8_t *frame = NULL;
+    uint32_t frame_len = 0;
+    uint32_t msg_len;
+
+    msg_len = net->info.ntb_in_max_size;
+    if (residual < msg_len)
+      msg_len = msg_len - residual;
+    if (msg_len > USB_CDC_NTB_MAX)
+      msg_len = USB_CDC_NTB_MAX;
+    if (usb_rndis_parse_packet(rx, msg_len, &frame, &frame_len)) {
+      if (frame_len >= NET_ETHERNET_HEADER && frame_len <= NET_MAX_FRAME)
+        cdc_net_receive_frame(net, frame, (uint16_t)frame_len);
+      else
+        net->rx_errors++;
+    } else {
+      net->rx_errors++;
+    }
+  } else {
+    uint16_t frame_len = NET_MAX_FRAME;
+
+    if (residual < frame_len)
+      frame_len = (uint16_t)(NET_MAX_FRAME - residual);
+    if (frame_len >= NET_ETHERNET_HEADER)
+      cdc_net_receive_frame(net, rx, frame_len);
+  }
+
+  (void)cdc_net_arm_rx(net);
+}
+
+static void cdc_net_handle_event(struct xhci_cdc_net *net,
+                                 const struct xhci_trb *event) {
+  uint32_t type = trb_type(event);
+  uint8_t slot;
+  uint8_t ep_id;
+  uint32_t cc;
+
+  if (net == NULL || type != TRB_TRANSFER_EVENT)
+    return;
+
+  slot = trb_slot_id(event);
+  ep_id = (uint8_t)((event->control >> 16) & 0x1fU);
+  if (slot != net->slot_id)
+    return;
+
+  cc = trb_completion(event);
+  if (ep_id == net->bulk_in_dci) {
+    net->rx_armed = false;
+    if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) {
+      cdc_net_handle_rx(net, event->status & 0xffffffU);
+    } else {
+      net->rx_errors++;
+      (void)cdc_net_arm_rx(net);
+    }
+  } else if (ep_id == net->bulk_out_dci) {
+    net->tx_inflight = false;
+    if (cc != CC_SUCCESS && cc != CC_SHORT_PACKET)
+      net->tx_errors++;
+  }
+}
+
+static void xhci_handle_keyboard_report(void);
+
+static void xhci_drain_events(void) {
+  struct xhci_controller *ctrl = &g_ctrl;
+
+  if (!g_ctrl_ready)
+    return;
+
+  while (poll_event(ctrl, 1)) {
+    uint32_t type = trb_type(&ctrl->last_event);
+
+    if (type != TRB_TRANSFER_EVENT)
+      continue;
+
+    {
+      uint8_t slot = trb_slot_id(&ctrl->last_event);
+      uint8_t ep_id = (uint8_t)((ctrl->last_event.control >> 16) & 0x1fU);
+      uint32_t cc = trb_completion(&ctrl->last_event);
+
+      if (g_hid_kbd != NULL && slot == g_hid_kbd->slot_id &&
+          ep_id == g_hid_kbd->intr_in_dci) {
+        g_hid_kbd->report_armed = false;
+        if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET)
+          xhci_handle_keyboard_report();
+        (void)kbd_submit_report(g_hid_kbd);
+        continue;
+      }
+
+      if (g_cdc_net != NULL && slot == g_cdc_net->slot_id &&
+          (ep_id == g_cdc_net->bulk_in_dci ||
+           ep_id == g_cdc_net->bulk_out_dci)) {
+        cdc_net_handle_event(g_cdc_net, &ctrl->last_event);
+        continue;
+      }
+    }
+  }
+
+  ctrl->event_pending = false;
+}
+
+static void cdc_net_poll_events(struct xhci_cdc_net *net) {
+  (void)net;
+  xhci_drain_events();
+}
+
+static int cdc_net_transmit(struct net_device *device, const void *frame,
+                            size_t length) {
+  struct xhci_cdc_net *net = device->private_data;
+  struct xhci_trb trb;
+  uint32_t tx_len;
+  uint32_t timeout;
+
+  if (net == NULL || frame == NULL || length == 0 || length > NET_MAX_FRAME)
+    return -1;
+
+  /* Drain completions so tx_inflight is accurate. */
+  cdc_net_poll_events(net);
+  if (net->tx_inflight) {
+    net->tx_errors++;
+    return -1;
+  }
+
+  if (net->info.kind == USB_CDC_KIND_NCM) {
+    const uint8_t *frames[1];
+    uint16_t lengths[1];
+    uint16_t built;
+
+    frames[0] = (const uint8_t *)frame;
+    lengths[0] = (uint16_t)length;
+    built = usb_cdc_ncm_build_ntb16(
+        net->tx_buf, net->info.ntb_out_max_size, net->info.ndp_out_alignment,
+        net->info.ndp_out_divisor, net->info.ndp_out_payload_remainder, frames,
+        lengths, 1, net->tx_seq++);
+    if (built == 0) {
+      net->tx_errors++;
+      return -1;
+    }
+    tx_len = built;
+  } else if (net->info.kind == USB_CDC_KIND_RNDIS) {
+    uint32_t built = usb_rndis_build_packet(
+        net->tx_buf, USB_CDC_NTB_MAX, (const uint8_t *)frame, (uint32_t)length);
+    if (built == 0) {
+      net->tx_errors++;
+      return -1;
+    }
+    tx_len = built;
+  } else {
+    memcpy(net->tx_buf, frame, length);
+    tx_len = (uint32_t)length;
+  }
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)net->tx_buf_phys;
+  trb.param_hi = (uint32_t)(net->tx_buf_phys >> 32);
+  trb.status = tx_len;
+  trb.control = (TRB_NORMAL << 10) | (1U << 5);
+  ring_push(&net->bulk_out, &trb);
+  cpu_memory_barrier();
+  ring_doorbell(net->ctrl, net->slot_id, net->bulk_out_dci);
+  net->tx_inflight = true;
+
+  timeout = XHCI_TRANSFER_TIMEOUT;
+  while (timeout-- > 0) {
+    cdc_net_poll_events(net);
+    if (!net->tx_inflight)
+      break;
+    cpu_relax();
+  }
+
+  if (net->tx_inflight) {
+    net->tx_errors++;
+    net->tx_inflight = false;
+    return -1;
+  }
+
+  net->tx_packets++;
+  return 0;
+}
+
+static void cdc_net_poll(struct net_device *device) {
+  struct xhci_cdc_net *net = device->private_data;
+
+  if (net == NULL)
+    return;
+  cdc_net_poll_events(net);
+  if (!net->rx_armed)
+    (void)cdc_net_arm_rx(net);
+}
+
+static const struct net_ops cdc_net_ops = {
+    .transmit = cdc_net_transmit,
+    .poll = cdc_net_poll,
+};
+
+static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
+                                 uint8_t config_value, const uint8_t *cfg,
+                                 uint16_t cfg_len,
+                                 const struct usb_cdc_info *info,
+                                 struct xhci_device *dev_template) {
+  struct xhci_cdc_net *net;
+  uint8_t mac_desc[256];
+  uint8_t mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+
+  (void)port;
+  (void)cfg;
+  (void)cfg_len;
+
+  if (g_cdc_net != NULL)
+    return false;
+
+  net = kmalloc(sizeof(*net));
+  if (net == NULL)
+    return false;
+  memset(net, 0, sizeof(*net));
+  net->ctrl = ctrl;
+  net->slot_id = dev_template->slot_id;
+  net->port_id = dev_template->port_id;
+  net->speed = dev_template->speed;
+  net->max_packet0 = dev_template->max_packet0;
+  net->input_ctx = dev_template->input_ctx;
+  net->input_ctx_phys = dev_template->input_ctx_phys;
+  net->device_ctx = dev_template->device_ctx;
+  net->device_ctx_phys = dev_template->device_ctx_phys;
+  net->ep0 = dev_template->ep0;
+  net->info = *info;
+  net->bulk_in_ep = (uint8_t)(info->bulk_in.address & 0x0fU);
+  net->bulk_out_ep = (uint8_t)(info->bulk_out.address & 0x0fU);
+  net->bulk_in_dci = (uint8_t)(net->bulk_in_ep * 2 + 1);
+  net->bulk_out_dci = (uint8_t)(net->bulk_out_ep * 2);
+  net->bulk_in_mps = info->bulk_in.max_packet;
+  net->bulk_out_mps = info->bulk_out.max_packet;
+
+  /* Take ownership of resources from the temporary device. */
+  dev_template->input_ctx = NULL;
+  dev_template->device_ctx = NULL;
+  dev_template->ep0.trbs = NULL;
+
+  net->ctrl_buf = dma_alloc(4096, &net->ctrl_buf_phys);
+  net->rx_buf = dma_alloc(USB_CDC_NTB_MAX, &net->rx_buf_phys);
+  net->tx_buf = dma_alloc(USB_CDC_NTB_MAX, &net->tx_buf_phys);
+  if (net->ctrl_buf == NULL || net->rx_buf == NULL || net->tx_buf == NULL) {
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    cdc_net_free(net);
+    return false;
+  }
+
+  cdc_net_log_info(&net->info);
+
+  if (!ring_init(&net->bulk_in, 64) || !ring_init(&net->bulk_out, 64)) {
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    cdc_net_free(net);
+    return false;
+  }
+
+  if (!cdc_ep0_transfer(net, 0x00, USB_REQ_SET_CONFIGURATION, config_value, 0,
+                        NULL, 0, true)) {
+    printk("atto: usb cdc set configuration failed\n");
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    cdc_net_free(net);
+    return false;
+  }
+
+  if (net->info.kind != USB_CDC_KIND_RNDIS && net->info.has_data_interface &&
+      net->info.data_alt_setting != 0) {
+    if (!cdc_set_interface(net, net->info.data_interface,
+                           net->info.data_alt_setting)) {
+      printk("atto: usb cdc set interface failed\n");
+      ctrl->dcbaa[net->slot_id] = 0;
+      (void)cmd_disable_slot(ctrl, net->slot_id);
+      cdc_net_free(net);
+      return false;
+    }
+  }
+
+  if (net->info.kind == USB_CDC_KIND_RNDIS) {
+    if (!cdc_rndis_setup(net, mac)) {
+      printk("atto: usb rndis setup failed\n");
+      ctrl->dcbaa[net->slot_id] = 0;
+      (void)cmd_disable_slot(ctrl, net->slot_id);
+      cdc_net_free(net);
+      return false;
+    }
+  } else {
+    if (net->info.mac_string_index != 0) {
+      memset(mac_desc, 0, sizeof(mac_desc));
+      if (cdc_get_string(net, net->info.mac_string_index, mac_desc,
+                         sizeof(mac_desc))) {
+        if (!usb_cdc_parse_mac_string(mac_desc, (uint16_t)mac_desc[0], mac)) {
+          /* Fallback: keep locally administered MAC. */
+          printk("atto: usb cdc mac string parse failed\n");
+        }
+      } else {
+        printk("atto: usb cdc mac string read failed\n");
+      }
+    }
+
+    if (net->info.kind == USB_CDC_KIND_NCM) {
+      cdc_ncm_read_ntb_params(net);
+      if (net->info.ntb_in_max_size > USB_CDC_NTB_MAX)
+        net->info.ntb_in_max_size = USB_CDC_NTB_MAX;
+      if (net->info.ntb_out_max_size > USB_CDC_NTB_MAX)
+        net->info.ntb_out_max_size = USB_CDC_NTB_MAX;
+      (void)cdc_ncm_set_ntb_input_size(net, net->info.ntb_in_max_size);
+    }
+
+    if (!cdc_set_packet_filter(net)) {
+      printk("atto: usb cdc set packet filter failed\n");
+      /* Some devices may still work; continue. */
+    }
+  }
+
+  if (!cdc_cmd_configure_endpoints(net)) {
+    printk("atto: usb cdc configure endpoints failed\n");
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    cdc_net_free(net);
+    return false;
+  }
+
+  memset(&net->netdev, 0, sizeof(net->netdev));
+  net->netdev.name[0] = 'u';
+  net->netdev.name[1] = 's';
+  net->netdev.name[2] = 'b';
+  net->netdev.name[3] = '0';
+  net->netdev.name[4] = '\0';
+  memcpy(net->netdev.mac, mac, 6);
+  net->netdev.mtu = 1500;
+  net->netdev.ops = &cdc_net_ops;
+  net->netdev.private_data = net;
+
+  if (!net_register(&net->netdev)) {
+    printk("atto: usb cdc net_register failed\n");
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    cdc_net_free(net);
+    return false;
+  }
+
+  g_cdc_net = net;
+  (void)cdc_net_arm_rx(net);
+  printk("atto: usb net %s mac=%02x:%02x:%02x:%02x:%02x:%02x\n",
+         net->netdev.name, (unsigned int)mac[0], (unsigned int)mac[1],
+         (unsigned int)mac[2], (unsigned int)mac[3], (unsigned int)mac[4],
+         (unsigned int)mac[5]);
+  return true;
+}
+
 static bool setup_mass_storage_device(struct xhci_controller *ctrl,
                                       uint8_t port) {
   struct xhci_device *dev;
@@ -1426,9 +2302,31 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
   }
 
   if (!parse_config(dev, cfg, total_len)) {
+    struct usb_cdc_info cdc_info;
     uint8_t intr_ep = 0;
     uint16_t intr_mps = 0;
     uint8_t intr_interval = 10;
+
+    memset(&cdc_info, 0, sizeof(cdc_info));
+    if (usb_cdc_parse_config(cfg, total_len, &cdc_info) && g_cdc_net == NULL) {
+      if (setup_cdc_net_device(ctrl, port, config_value, cfg, total_len,
+                               &cdc_info, dev)) {
+        dma_free(dev->dma_buf, USB_DMA_SIZE);
+        dev->dma_buf = NULL;
+        free_device(dev);
+        return true;
+      }
+      /*
+       * CDC setup failed; resources may have been taken. If they were not
+       * taken, fall through to HID/cleanup.
+       */
+      if (dev->input_ctx == NULL) {
+        dma_free(dev->dma_buf, USB_DMA_SIZE);
+        dev->dma_buf = NULL;
+        free_device(dev);
+        return false;
+      }
+    }
 
     if (parse_hid_keyboard_config(cfg, total_len, &intr_ep, &intr_mps,
                                   &intr_interval) &&
@@ -1591,9 +2489,6 @@ static bool setup_port_device(struct xhci_controller *ctrl, uint8_t port) {
   return setup_mass_storage_device(ctrl, port);
 }
 
-static struct xhci_controller g_ctrl;
-static bool g_ctrl_ready;
-
 static bool init_controller(const struct pci_device *pci_dev) {
   struct xhci_controller *ctrl = &g_ctrl;
   uint32_t caplength;
@@ -1683,35 +2578,7 @@ static void xhci_handle_keyboard_report(void) {
 }
 
 void xhci_poll(void) {
-  struct xhci_hid_keyboard *kbd = g_hid_kbd;
-  struct xhci_controller *ctrl;
-  uint32_t type;
-  uint8_t slot;
-  uint8_t ep_id;
-
-  if (kbd == NULL || !g_ctrl_ready)
-    return;
-  ctrl = kbd->ctrl;
-
-  while (poll_event(ctrl, 1)) {
-    type = trb_type(&ctrl->last_event);
-    if (type != TRB_TRANSFER_EVENT)
-      continue;
-
-    slot = trb_slot_id(&ctrl->last_event);
-    ep_id = (uint8_t)((ctrl->last_event.control >> 16) & 0x1fU);
-    if (slot != kbd->slot_id || ep_id != kbd->intr_in_dci)
-      continue;
-
-    kbd->report_armed = false;
-    if (trb_completion(&ctrl->last_event) == CC_SUCCESS ||
-        trb_completion(&ctrl->last_event) == CC_SHORT_PACKET) {
-      xhci_handle_keyboard_report();
-    }
-    (void)kbd_submit_report(kbd);
-  }
-
-  ctrl->event_pending = false;
+  xhci_drain_events();
 }
 
 #ifdef CONFIG_ATTO_TEST_USB_HID
