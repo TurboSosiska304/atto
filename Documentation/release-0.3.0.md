@@ -65,3 +65,6 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   100 Hz scheduler tick at boot, BSP/AP timers use the calibrated count, and
   kernel time conversions use the shared `LAPIC_TIMER_HZ` rate. See
   `Documentation/timers.md`.
+- Host-side unit tests cover pure helpers (string, page_ref, checksum) via
+  CTest; CI and nightly run them without QEMU. See
+  `Documentation/unit-tests.md`.

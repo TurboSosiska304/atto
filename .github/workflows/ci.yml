@@ -35,6 +35,9 @@ jobs:
       - name: Build (x86_64-debug)
         run: cmake --build --preset x86_64-debug
 
+      - name: Unit tests
+        run: ./tools/unit-test.sh
+
       - name: Build USB image (x86_64-debug)
         run: cmake --build --preset x86_64-debug --target usb-image
 
