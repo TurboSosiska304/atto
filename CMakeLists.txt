@@ -230,6 +230,8 @@ set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
 set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
+set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
+set(ATTO_INTERPMAIN_ELF "${CMAKE_BINARY_DIR}/interpmain.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
@@ -769,6 +771,42 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_INTERPSTUB_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-pie
+          -Wl,--no-dynamic-linker
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          -o "${ATTO_INTERPSTUB_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/interpstub.S"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/interpstub.S"
+  COMMENT "Building user interpstub"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_INTERPMAIN_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-T,${CMAKE_SOURCE_DIR}/user/interpmain.ld
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          -o "${ATTO_INTERPMAIN_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/interpmain.S"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/interpmain.S"
+          "${CMAKE_SOURCE_DIR}/user/interpmain.ld"
+  COMMENT "Building user interpmain"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -876,6 +914,12 @@ add_custom_command(
           "${ATTO_PIETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/pietest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_INTERPSTUB_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/interpstub"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_INTERPMAIN_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/interpmain"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SSETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ssetest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -918,6 +962,8 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_MMAPFILE_ELF}"
           "${ATTO_PIETEST_ELF}"
+          "${ATTO_INTERPSTUB_ELF}"
+          "${ATTO_INTERPMAIN_ELF}"
           "${ATTO_SSETEST_ELF}"
           "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
