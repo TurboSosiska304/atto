@@ -4,6 +4,8 @@
 
 #include <atto/console.h>
 #include <atto/io.h>
+#include <atto/irq.h>
+#include <atto/printk.h>
 #include <atto/ps2.h>
 #include <atto/ps2_mouse.h>
 
@@ -37,9 +39,20 @@
 
 static bool ps2_present;
 static bool ps2_extended;
+static bool ps2_break;
+static bool ps2_e1;
+static uint8_t ps2_e1_bytes;
 static bool ps2_left_shift;
 static bool ps2_right_shift;
+static bool ps2_left_ctrl;
+static bool ps2_right_ctrl;
+static bool ps2_left_alt;
+static bool ps2_right_alt;
 static bool ps2_caps_lock;
+static bool ps2_set2;
+static bool ps2_first_scancode_logged;
+static uint32_t ps2_decode_errors;
+static int ps2_irq_vector = -1;
 
 static bool ps2_wait_input_empty(void) {
   uint32_t spins = PS2_TIMEOUT;
@@ -98,7 +111,7 @@ static bool ps2_send_kbd(uint8_t cmd) {
   return ack == PS2_KBD_ACK;
 }
 
-static char ps2_map_key(uint8_t scancode, bool shift) {
+static char ps2_map_set1(uint8_t scancode, bool shift) {
   static const char normal[128] = {
       [0x02] = '1', [0x03] = '2',  [0x04] = '3',  [0x05] = '4',  [0x06] = '5',
       [0x07] = '6', [0x08] = '7',  [0x09] = '8',  [0x0A] = '9',  [0x0B] = '0',
@@ -137,20 +150,118 @@ static bool ps2_is_letter(uint8_t scancode) {
          (scancode >= 0x2CU && scancode <= 0x32U);
 }
 
-static void ps2_handle_scancode(uint8_t scancode) {
-  bool release = (scancode & 0x80U) != 0U;
-  uint8_t code = (uint8_t)(scancode & 0x7FU);
+static char ps2_map_set2(uint8_t scancode, bool shift) {
+  static const char normal[128] = {
+      [0x0D] = '\t', [0x0E] = '`',  [0x15] = 'q',  [0x16] = '1', [0x1A] = 'z',
+      [0x1B] = 's',  [0x1C] = 'a',  [0x1D] = 'w',  [0x1E] = '2', [0x21] = 'c',
+      [0x22] = 'x',  [0x23] = 'd',  [0x24] = 'e',  [0x25] = '4', [0x26] = '3',
+      [0x29] = ' ',  [0x2A] = 'v',  [0x2B] = 'f',  [0x2C] = 't', [0x2D] = 'r',
+      [0x2E] = '5',  [0x31] = 'n',  [0x32] = 'b',  [0x33] = 'h', [0x34] = 'g',
+      [0x35] = 'y',  [0x36] = '6',  [0x3A] = 'm',  [0x3B] = 'j', [0x3C] = 'u',
+      [0x3D] = '7',  [0x3E] = '8',  [0x41] = ',',  [0x42] = 'k', [0x43] = 'i',
+      [0x44] = 'o',  [0x45] = '0',  [0x46] = '9',  [0x49] = '.', [0x4A] = '/',
+      [0x4B] = 'l',  [0x4C] = ';',  [0x4D] = 'p',  [0x4E] = '-', [0x52] = '\'',
+      [0x54] = '[',  [0x55] = '=',  [0x5A] = '\n', [0x5B] = ']', [0x5D] = '\\',
+      [0x66] = '\b', [0x76] = 0x1b,
+  };
+  static const char shifted_map[128] = {
+      [0x0D] = '\t', [0x0E] = '~',  [0x15] = 'Q',  [0x16] = '!', [0x1A] = 'Z',
+      [0x1B] = 'S',  [0x1C] = 'A',  [0x1D] = 'W',  [0x1E] = '@', [0x21] = 'C',
+      [0x22] = 'X',  [0x23] = 'D',  [0x24] = 'E',  [0x25] = '$', [0x26] = '#',
+      [0x29] = ' ',  [0x2A] = 'V',  [0x2B] = 'F',  [0x2C] = 'T', [0x2D] = 'R',
+      [0x2E] = '%',  [0x31] = 'N',  [0x32] = 'B',  [0x33] = 'H', [0x34] = 'G',
+      [0x35] = 'Y',  [0x36] = '^',  [0x3A] = 'M',  [0x3B] = 'J', [0x3C] = 'U',
+      [0x3D] = '&',  [0x3E] = '*',  [0x41] = '<',  [0x42] = 'K', [0x43] = 'I',
+      [0x44] = 'O',  [0x45] = ')',  [0x46] = '(',  [0x49] = '>', [0x4A] = '?',
+      [0x4B] = 'L',  [0x4C] = ':',  [0x4D] = 'P',  [0x4E] = '_', [0x52] = '"',
+      [0x54] = '{',  [0x55] = '+',  [0x5A] = '\n', [0x5B] = '}', [0x5D] = '|',
+      [0x66] = '\b', [0x76] = 0x1b,
+  };
+
+  if (scancode >= 128U)
+    return 0;
+  return shift ? shifted_map[scancode] : normal[scancode];
+}
+
+static bool ps2_is_letter_set2(uint8_t scancode) {
+  switch (scancode) {
+  case 0x15U: /* Q */
+  case 0x1DU: /* W */
+  case 0x24U: /* E */
+  case 0x2DU: /* R */
+  case 0x2CU: /* T */
+  case 0x35U: /* Y */
+  case 0x3CU: /* U */
+  case 0x43U: /* I */
+  case 0x44U: /* O */
+  case 0x4DU: /* P */
+  case 0x1CU: /* A */
+  case 0x1BU: /* S */
+  case 0x23U: /* D */
+  case 0x2BU: /* F */
+  case 0x34U: /* G */
+  case 0x33U: /* H */
+  case 0x3BU: /* J */
+  case 0x42U: /* K */
+  case 0x4BU: /* L */
+  case 0x1AU: /* Z */
+  case 0x22U: /* X */
+  case 0x21U: /* C */
+  case 0x2AU: /* V */
+  case 0x32U: /* B */
+  case 0x31U: /* N */
+  case 0x3AU: /* M */
+    return true;
+  default:
+    return false;
+  }
+}
+
+static void ps2_emit_char(char ch) {
+  if (ch != 0)
+    console_inject_char(ch);
+}
+
+static void ps2_handle_set1(uint8_t scancode) {
+  bool release;
+  uint8_t code;
   bool shift;
   bool use_shift;
   char ch;
 
   if (ps2_extended) {
     ps2_extended = false;
-    /* Ignore extended keys (arrows, keypad etc.) for now. */
-    (void)release;
-    (void)code;
+    /* Fake shifts for PrintScreen / Pause prefix bytes. */
+    if (scancode == 0x2AU || scancode == 0xAAU || scancode == 0x36U ||
+        scancode == 0xB6U)
+      return;
+    release = (scancode & 0x80U) != 0U;
+    code = (uint8_t)(scancode & 0x7FU);
+    if (code == 0x1DU) { /* Right Ctrl */
+      ps2_right_ctrl = !release;
+      return;
+    }
+    if (code == 0x38U) { /* Right Alt */
+      ps2_right_alt = !release;
+      return;
+    }
+    if (release)
+      return;
+    /* Keypad Enter and a few extended keys map to normal chars. */
+    if (code == 0x1CU) {
+      console_inject_char('\n');
+      return;
+    }
+    if (code == 0x35U) {
+      console_inject_char('/');
+      return;
+    }
+    /* Ignore arrows, insert/delete/home/end/pgup/pgdn etc. cleanly. */
     return;
   }
+
+  release = (scancode & 0x80U) != 0U;
+  code = (uint8_t)(scancode & 0x7FU);
 
   if (code == 0x2AU) {
     ps2_left_shift = !release;
@@ -158,6 +269,14 @@ static void ps2_handle_scancode(uint8_t scancode) {
   }
   if (code == 0x36U) {
     ps2_right_shift = !release;
+    return;
+  }
+  if (code == 0x1DU) {
+    ps2_left_ctrl = !release;
+    return;
+  }
+  if (code == 0x38U) {
+    ps2_left_alt = !release;
     return;
   }
   if (code == 0x3AU) {
@@ -173,68 +292,138 @@ static void ps2_handle_scancode(uint8_t scancode) {
   use_shift = shift;
   if (ps2_is_letter(code))
     use_shift = shift ^ ps2_caps_lock;
-
-  ch = ps2_map_key(code, use_shift);
-  if (ch != 0)
-    console_inject_char(ch);
+  ch = ps2_map_set1(code, use_shift);
+  if (ch != 0) {
+    /* Ctrl/Alt combinations are ignored for now (no line discipline). */
+    if (ps2_left_ctrl || ps2_right_ctrl || ps2_left_alt || ps2_right_alt)
+      return;
+    ps2_emit_char(ch);
+  }
 }
 
-void ps2_init(void) {
-  uint8_t status;
-  uint8_t config;
-  uint8_t response;
+static void ps2_handle_set2(uint8_t scancode) {
+  bool release = ps2_break;
+  bool shift;
+  bool use_shift;
+  char ch;
 
-  ps2_present = false;
-  ps2_extended = false;
-  ps2_left_shift = false;
-  ps2_right_shift = false;
-  ps2_caps_lock = false;
+  ps2_break = false;
 
-  status = inb(PS2_STATUS_PORT);
-  if (status == 0xFFU)
-    return;
-
-  (void)ps2_write_cmd(PS2_CMD_DISABLE_PORT1);
-  (void)ps2_write_cmd(PS2_CMD_DISABLE_PORT2);
-  ps2_flush_output();
-
-  if (!ps2_write_cmd(PS2_CMD_READ_CONFIG))
-    return;
-  if (!ps2_read_data(&config))
-    config = PS2_CFG_TRANSLATION;
-
-  config &= (uint8_t)~(PS2_CFG_IRQ_PORT1 | PS2_CFG_IRQ_PORT2);
-  /* Keep translation enabled when present so QEMU's set 1 scancodes work. */
-  config |= PS2_CFG_TRANSLATION;
-
-  if (!ps2_write_cmd(PS2_CMD_WRITE_CONFIG))
-    return;
-  if (!ps2_write_data(config))
-    return;
-
-  if (ps2_write_cmd(PS2_CMD_SELF_TEST) && ps2_read_data(&response)) {
-    if (response != 0x55U) {
-      /* Self-test failed; continue best-effort on common emulators. */
+  if (ps2_extended) {
+    ps2_extended = false;
+    /* Fake shifts and extended keys: ignore cleanly. */
+    if (scancode == 0x12U || scancode == 0x59U)
+      return;
+    if (scancode == 0x14U) { /* Right Ctrl */
+      ps2_right_ctrl = !release;
+      return;
     }
-    /* Self-test may reset the controller config on some hardware. */
-    (void)ps2_write_cmd(PS2_CMD_WRITE_CONFIG);
-    (void)ps2_write_data(config);
+    if (scancode == 0x11U) { /* Right Alt */
+      ps2_right_alt = !release;
+      return;
+    }
+    if (release)
+      return;
+    if (scancode == 0x5AU) { /* Keypad Enter */
+      console_inject_char('\n');
+      return;
+    }
+    if (scancode == 0x4AU) { /* Keypad / */
+      console_inject_char('/');
+      return;
+    }
+    return;
   }
 
-  if (!ps2_write_cmd(PS2_CMD_ENABLE_PORT1))
+  if (scancode == 0x12U) {
+    ps2_left_shift = !release;
+    return;
+  }
+  if (scancode == 0x59U) {
+    ps2_right_shift = !release;
+    return;
+  }
+  if (scancode == 0x14U) {
+    ps2_left_ctrl = !release;
+    return;
+  }
+  if (scancode == 0x11U) {
+    ps2_left_alt = !release;
+    return;
+  }
+  if (scancode == 0x58U) {
+    if (!release)
+      ps2_caps_lock = !ps2_caps_lock;
+    return;
+  }
+
+  if (release)
     return;
 
-  /* Enable scanning; tolerate missing ACK so boot is not blocked. */
-  (void)ps2_send_kbd(PS2_KBD_ENABLE_SCANNING);
-
-  ps2_present = true;
+  shift = ps2_left_shift || ps2_right_shift;
+  use_shift = shift;
+  if (ps2_is_letter_set2(scancode))
+    use_shift = shift ^ ps2_caps_lock;
+  ch = ps2_map_set2(scancode, use_shift);
+  if (ch != 0) {
+    if (ps2_left_ctrl || ps2_right_ctrl || ps2_left_alt || ps2_right_alt)
+      return;
+    ps2_emit_char(ch);
+  }
 }
 
-void ps2_poll(void) {
-  uint32_t budget = 64;
+static void ps2_handle_scancode(uint8_t scancode) {
+  if (!ps2_first_scancode_logged) {
+    printk("atto: ps2 kbd first scancode=0x%x\n", (unsigned int)scancode);
+    ps2_first_scancode_logged = true;
+  }
 
-  if (!ps2_present)
+  if (scancode == 0xE1U) {
+    ps2_e1 = true;
+    ps2_e1_bytes = 1;
     return;
+  }
+  if (ps2_e1) {
+    ps2_e1_bytes++;
+    /* Pause is E1 1D 45 E1 9D C5 (6 bytes total). Ignore. */
+    if (ps2_e1_bytes >= 6U) {
+      ps2_e1 = false;
+      ps2_e1_bytes = 0;
+    }
+    return;
+  }
+
+  if (scancode == 0xE0U) {
+    ps2_extended = true;
+    return;
+  }
+
+  if (ps2_set2) {
+    if (scancode == 0xF0U) {
+      ps2_break = true;
+      return;
+    }
+    if (scancode == 0xFAU || scancode == 0xFEU || scancode == 0xAAU)
+      return;
+    ps2_handle_set2(scancode);
+    return;
+  }
+
+  if (scancode == 0xFAU || scancode == 0xFEU)
+    return;
+
+  /* 0xF0 in a set-1/translated stream indicates untranslated set 2. */
+  if (scancode == 0xF0U) {
+    ps2_set2 = true;
+    ps2_break = true;
+    return;
+  }
+
+  ps2_handle_set1(scancode);
+}
+
+static void ps2_drain_output(void) {
+  uint32_t budget = 128U;
 
   while (budget-- != 0U) {
     uint8_t status = inb(PS2_STATUS_PORT);
@@ -250,14 +439,99 @@ void ps2_poll(void) {
       continue;
     }
 
-    if (data == 0xFAU || data == 0xFEU)
-      continue;
-
-    if (data == 0xE0U) {
-      ps2_extended = true;
-      continue;
-    }
-
     ps2_handle_scancode(data);
   }
+}
+
+static void ps2_irq_handler(void *context) {
+  (void)context;
+  ps2_drain_output();
+}
+
+void ps2_init(void) {
+  uint8_t status;
+  uint8_t config;
+  uint8_t response;
+
+  ps2_present = false;
+  ps2_extended = false;
+  ps2_break = false;
+  ps2_e1 = false;
+  ps2_e1_bytes = 0;
+  ps2_left_shift = false;
+  ps2_right_shift = false;
+  ps2_left_ctrl = false;
+  ps2_right_ctrl = false;
+  ps2_left_alt = false;
+  ps2_right_alt = false;
+  ps2_caps_lock = false;
+  ps2_set2 = false;
+  ps2_first_scancode_logged = false;
+  ps2_decode_errors = 0;
+  ps2_irq_vector = -1;
+
+  status = inb(PS2_STATUS_PORT);
+  if (status == 0xFFU) {
+    printk("atto: ps2 kbd absent (status=0xff)\n");
+    return;
+  }
+
+  (void)ps2_write_cmd(PS2_CMD_DISABLE_PORT1);
+  (void)ps2_write_cmd(PS2_CMD_DISABLE_PORT2);
+  ps2_flush_output();
+
+  if (!ps2_write_cmd(PS2_CMD_READ_CONFIG))
+    return;
+  if (!ps2_read_data(&config))
+    config = PS2_CFG_TRANSLATION;
+
+  /*
+   * Keep IRQs masked here: atto has no legacy PIC/IOAPIC routing yet, and the
+   * keyboard is drained by polling. Translation stays enabled so QEMU's
+   * default scancode set 1 works.
+   */
+  config &= (uint8_t)~(PS2_CFG_IRQ_PORT1 | PS2_CFG_IRQ_PORT2);
+  config |= PS2_CFG_TRANSLATION;
+
+  if (!ps2_write_cmd(PS2_CMD_WRITE_CONFIG))
+    return;
+  if (!ps2_write_data(config))
+    return;
+
+  if (ps2_write_cmd(PS2_CMD_SELF_TEST) && ps2_read_data(&response)) {
+    if (response != 0x55U) {
+      printk("atto: ps2 self-test response=0x%x\n", (unsigned int)response);
+      /* Continue best-effort on emulators. */
+    }
+    /* Self-test may reset the controller config on some hardware. */
+    (void)ps2_write_cmd(PS2_CMD_WRITE_CONFIG);
+    (void)ps2_write_data(config);
+  }
+
+  if (!ps2_write_cmd(PS2_CMD_ENABLE_PORT1))
+    return;
+
+  /* Enable scanning; tolerate missing ACK so boot is not blocked. */
+  (void)ps2_send_kbd(PS2_KBD_ENABLE_SCANNING);
+
+  ps2_present = true;
+
+  ps2_irq_vector = irq_alloc(ps2_irq_handler, NULL);
+  if (ps2_irq_vector >= 0) {
+    printk("atto: ps2 kbd irq vector=%d (polling mode)\n", ps2_irq_vector);
+  } else {
+    printk("atto: ps2 kbd irq vector unavailable\n");
+  }
+
+  if (ps2_decode_errors != 0U) {
+    printk("atto: ps2 kbd decode errors=%u\n", (unsigned int)ps2_decode_errors);
+  }
+
+  printk("atto: ps2 kbd ready (translated set1, polling)\n");
+}
+
+void ps2_poll(void) {
+  if (!ps2_present)
+    return;
+  ps2_drain_output();
 }
