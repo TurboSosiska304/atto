@@ -9,9 +9,8 @@ of this document passes; it is not timeboxed.
 
 Status: the SMP foundation is merged in `mainline` (AP bring-up on all MADT
 CPUs, per-CPU state, IPIs, TLB shootdown, SMP scheduler, spinlocks, short
-stress). Wait queues/select/poll, pthreads/TLS, the Linux ABI, and the static musl
-port with per-task FPU/SSE state are merged. Dash is the remaining userland
-port.
+stress). Wait queues/select/poll, pthreads/TLS, the Linux-compatible ABI, and
+the static musl/dash ports with per-task FPU/SSE state are merged.
 
 - Parse the MADT and start every CPU listed there, including SMT siblings
   (8 logical CPUs on the ThinkPad X1 Carbon Gen6).

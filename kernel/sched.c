@@ -751,6 +751,40 @@ int task_dup2_file(int oldfd, int newfd) {
   return newfd;
 }
 
+int task_dup_min(int oldfd, int minfd) {
+  struct task *current = current_task_local();
+  struct task_files *files = current->shared_files;
+  struct file *file = task_get_file(oldfd);
+  int fd;
+
+  if (file == NULL || minfd < 0 || minfd >= TASK_MAX_FDS)
+    return -EBADF;
+
+  if (files != NULL) {
+    spin_lock(&files->lock);
+    for (fd = minfd; fd < TASK_MAX_FDS; fd++) {
+      if (files->files[fd] != NULL)
+        continue;
+      file_ref(file);
+      files->files[fd] = file;
+      spin_unlock(&files->lock);
+      return fd;
+    }
+    spin_unlock(&files->lock);
+    return -EMFILE;
+  }
+
+  for (fd = minfd; fd < TASK_MAX_FDS; fd++) {
+    if (current->files[fd] != NULL)
+      continue;
+    file_ref(file);
+    current->files[fd] = file;
+    return fd;
+  }
+
+  return -EMFILE;
+}
+
 static uint64_t task_signal_handler(const struct task *task, int sig) {
   if (task == NULL || sig <= 0 || sig >= 32)
     return SIG_DFL;
