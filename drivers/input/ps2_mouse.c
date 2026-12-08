@@ -5,6 +5,7 @@
 #include <atto/console.h>
 #include <atto/io.h>
 #include <atto/printk.h>
+#include <atto/ps2.h>
 #include <atto/ps2_mouse.h>
 
 #include <stdbool.h>
@@ -198,7 +199,7 @@ bool ps2_mouse_poll_event(struct ps2_mouse_event *event) {
 void ps2_mouse_poll(void) {
   uint32_t budget = 64U;
 
-  if (!ps2_mouse_present)
+  if (!ps2_mouse_present || ps2_irq_active())
     return;
 
   while (budget-- != 0U) {
