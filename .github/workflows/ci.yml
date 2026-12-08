@@ -140,6 +140,9 @@ jobs:
       - name: USB UEFI boot check
         run: ./tools/usb-uefi-check.sh build/x86_64-debug/atto-usb.img
 
+      - name: virtio-gpu check
+        run: ./tools/virtio-gpu-check.sh build/x86_64-debug/atto.iso
+
       - name: Audio check
         run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
 

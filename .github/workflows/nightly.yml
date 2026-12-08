@@ -94,6 +94,9 @@ jobs:
       - name: Debug USB UEFI boot check
         run: ./tools/usb-uefi-check.sh build/x86_64-debug/atto-usb.img
 
+      - name: Debug virtio-gpu check
+        run: ./tools/virtio-gpu-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug pointer check
         run: ./tools/pointer-check.sh build/x86_64-debug/atto.iso
 
