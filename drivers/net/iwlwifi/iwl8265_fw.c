@@ -134,3 +134,22 @@ int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out) {
     *out = local;
   return 0;
 }
+
+#define IWL8265_STR_(x) #x
+#define IWL8265_STR(x) IWL8265_STR_(x)
+
+const char *iwl8265_firmware_default_name(void) {
+#ifdef CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME
+  return IWL8265_STR(CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME);
+#else
+  return "iwlwifi-8265-36.ucode";
+#endif
+}
+
+const char *iwl8265_firmware_default_path(void) {
+#ifdef CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME
+  return "/lib/firmware/" IWL8265_STR(CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME);
+#else
+  return "/lib/firmware/iwlwifi-8265-36.ucode";
+#endif
+}

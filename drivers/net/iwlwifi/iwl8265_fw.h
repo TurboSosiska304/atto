@@ -94,4 +94,8 @@ static inline uint32_t iwl_ucode_serial(uint32_t ver) {
          0xfffU; /* same low bits; serial not encoded same as api */
 }
 
+/* Firmware path helper (pure/testable). */
+const char *iwl8265_firmware_default_name(void);
+const char *iwl8265_firmware_default_path(void);
+
 #endif

@@ -220,6 +220,7 @@ int dns_resolve(const char *name, uint32_t *address);
 
 #define ATTO_WIFI_CMD_INIT 1
 #define ATTO_WIFI_CMD_DIAG 2
+#define ATTO_WIFI_CMD_PATH 3
 int atto_wifi(int cmd);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int fcntl(int fd, int cmd, long arg);
