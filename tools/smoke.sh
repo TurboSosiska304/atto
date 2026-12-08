@@ -34,6 +34,11 @@ fi
 
 case "$mode" in
 boot)
+  if grep -q "PANIC:" "$log"; then
+    echo "smoke: unexpected panic during boot" >&2
+    cat "$log" >&2
+    exit 1
+  fi
   if ! grep -q "atto# " "$log"; then
     echo "smoke: shell prompt missing" >&2
     cat "$log" >&2
