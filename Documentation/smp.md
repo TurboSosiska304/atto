@@ -32,14 +32,30 @@ Limitations:
 
 - IOAPICs are enumerated but legacy IOAPIC routing is not enabled yet.
 - Network and some filesystem operations still need a narrower lock audit.
-- User-mode GS/TLS is not implemented. The kernel GS base remains active in
-  user mode; `swapgs`, per-thread TLS, and pthreads must land together before
-  user TLS can be considered safe.
 - `paging_switch()` always writes CR3, so switching between kernel tasks
   also flushes the TLB. A per-CPU CR3 cache is a later optimization.
 - No CPU hotplug in this milestone.
 - The hourly stress remains a release-candidate/nightly run, not a subagent
   development gate.
+
+## FPU/SSE state
+
+The kernel enables FPU/SSE for userland (`CR0.EM` clear, `CR0.MP` set,
+`CR4.OSFXSR`/`CR4.OSXMMEXCPT` set) on BSP and APs.
+
+Each task owns an aligned 512-byte FXSAVE/FXRSTOR area. `sched_switch()`
+saves the outgoing task and restores the incoming task around
+`context_switch()`. New tasks start from a deterministic default FPU image
+(captured once with `fninit` + `fxsave`); fork/clone copy the parent's
+current FPU state so threads/processes get independent FPU context.
+
+Rules/limitations:
+
+- Kernel code remains compiled with `-mno-sse -mno-mmx -mno-80387`; FPU state
+  is managed only by scheduler inline asm (`fxsave`/`fxrstor`/`fninit`).
+- No AVX/XSAVE/XRSTOR support yet. musl and userland tests must be built
+  without AVX (`-mno-avx -mno-avx2` as needed; x86_64 SSE2 baseline is fine).
+- FPU state is per task (including clone threads), not shared.
 
 ## Boot flow
 
