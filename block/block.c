@@ -53,6 +53,29 @@ bool block_register(struct block_device *device) {
   return true;
 }
 
+bool block_unregister(struct block_device *device) {
+  struct block_device *cursor;
+  struct block_device *prev = NULL;
+
+  if (device == NULL)
+    return false;
+
+  for (cursor = devices; cursor != NULL; prev = cursor, cursor = cursor->next) {
+    if (cursor != device)
+      continue;
+    if (prev == NULL)
+      devices = cursor->next;
+    else
+      prev->next = cursor->next;
+    cursor->next = NULL;
+    if (device_total > 0)
+      device_total--;
+    return true;
+  }
+
+  return false;
+}
+
 struct block_device *block_lookup(const char *name) {
   struct block_device *device;
 

@@ -121,6 +121,7 @@ struct net_device {
 
 void net_init(void);
 bool net_register(struct net_device *device);
+bool net_unregister(struct net_device *device);
 struct net_device *net_first(void);
 struct net_device *net_next(const struct net_device *device);
 struct net_device *net_default(void);

@@ -151,12 +151,25 @@ Diagnostics to collect if it fails: the full serial log (including the CDC
 descriptor dump lines), the phone's USB mode, whether Linux on the same machine
 sees `cdc_ncm`, and the `lsusb -v` descriptor dump.
 
+## Hotplug and hubs
+
+See [usb-hotplug.md](usb-hotplug.md) for hub topology, hotplug polling,
+teardown, and QEMU checks.
+
+Hotplug is supported by polling xHCI root-port status change bits and hub port
+status. A CDC/RNDIS device attached after boot is enumerated and registered as
+`usb0` (or the next free `usbN` name). When it is disconnected, the net device
+is unregistered and xHCI resources are released so the device can be replugged.
+
 ## Limitations
 
-- No USB hotplug after boot (device must be present at boot; post-boot attach is
-  not supported).
-- The CDC/RNDIS notification interrupt endpoint is not used; link speed/state
-  changes after initialization are not reported.
+- Hotplug is polling-based (xHCI port status change events/polling and hub
+  GetPortStatus). The CDC/RNDIS notification interrupt endpoint is not used.
+- USB hub support is one tier (a hub attached to a root port, and devices
+  attached behind that hub). Multi-tier hub topologies are not fully validated.
+- Full-speed/low-speed devices behind a high-speed hub are configured with TT
+  hub/port fields, but split-transaction behavior is only lightly validated in
+  QEMU; real X1 hub + mixed-speed validation is pending.
 - NCM RX accepts the first NDP; multiple NDPs in one NTB are not parsed.
 - NCM TX sends one datagram per NTB (no multi-datagram batching).
 - RNDIS control/query coverage is minimal (initialization, MAC, frame size, link
@@ -164,4 +177,5 @@ sees `cdc_ncm`, and the `lsusb -v` descriptor dump.
 - RNDIS data path assumes one packet message per bulk transfer.
 - No IPv6-specific CDC configuration; IPv6 works only through the existing
   network stack once the link is up.
-- Real Pixel 7 Pro / NCM hardware validation is pending.
+- Real Pixel 7 Pro / NCM hardware validation is pending. The phone must enable
+  USB tethering after connecting the cable.
