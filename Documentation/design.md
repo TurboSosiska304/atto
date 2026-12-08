@@ -65,7 +65,8 @@ syscalls.
   uid, and the VFS enforces permission bits afterwards.
 - Uniprocessor first. SMP is a separate milestone using LAPIC/IOAPIC and AP
   bring-up.
-- Built-in kernel only. Loadable modules are not implemented, but subsystem
+- Built-in kernel only for now. Future kernel extensions use the atto `.ao`
+  format (`Documentation/modules.md`), never Linux `.ko`; subsystem
   boundaries should not prevent adding them later.
 
 ## Memory
