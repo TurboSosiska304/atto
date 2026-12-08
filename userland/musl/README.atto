@@ -1,0 +1,23 @@
+musl libc (vendored for atto)
+
+Upstream project: musl libc
+Upstream release: 1.2.5
+Upstream source: https://musl.libc.org/releases/musl-1.2.5.tar.gz
+Release/commit reference: musl v1.2.5 release tarball (no local git commit)
+SHA256 (musl-1.2.5.tar.gz): a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
+
+License: MIT (see COPYRIGHT in this directory and LICENSES/MIT.txt at repo root)
+SPDX-License-Identifier: MIT
+
+Files included:
+  Full upstream musl 1.2.5 source tree as extracted from the release tarball
+  (arch/, crt/, include/, src/, ldso/, compat/, configure, Makefile, etc.).
+
+Local modifications:
+  None. atto builds musl as an unmodified static libc for the x86_64 Linux ABI.
+  atto-specific integration (build wiring, test program, boot check) lives
+  outside this directory in the atto tree.
+
+Notes:
+  musl is used as a static libc/sysroot for atto userland experiments.
+  No Linux kernel source or glibc source was copied into this directory.
