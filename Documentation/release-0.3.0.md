@@ -82,5 +82,11 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   are delivered on syscall return to user mode via a Linux `rt_sigframe`, and
   `rt_sigreturn` restores GPR/FPU state and mask. A kernel RX trampoline
   provides a default restorer when userspace omits `SA_RESTORER`. `sigaltstack`,
-  `SA_RESTART`, queued signal payloads, and full job-control stop/continue are
-  still limited. See `Documentation/signals.md`.
+  `SA_RESTART`, and queued signal payloads are still limited. See
+  `Documentation/signals.md`.
+- POSIX job control landed in minimal form: process groups and sessions
+  (`setpgid`/`getpgid`/`setsid`/`getsid`), console foreground process group
+  (`TIOCGPGRP`/`TIOCSPGRP`), stop/continue default actions, `wait4` with
+  `WUNTRACED`/`WCONTINUED`, Ctrl-Z/SIGTSTP for the foreground group, and atto
+  shell `jobs`/`fg`/`bg`/`&`. Real X1 validation is still pending. See
+  `Documentation/job-control.md`.

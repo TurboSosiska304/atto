@@ -34,6 +34,7 @@ enum task_state {
   TASK_READY,
   TASK_RUNNING,
   TASK_BLOCKED,
+  TASK_STOPPED,
   TASK_ZOMBIE,
 };
 
@@ -64,12 +65,18 @@ struct task_signals {
 
 struct task_proc {
   uint32_t tgid;
+  uint32_t pgid;
+  uint32_t sid;
   uint32_t uid;
   uint32_t gid;
   char cwd[TASK_CWD_SIZE];
   int exit_status;
   bool exit_status_set;
   bool group_exited;
+  bool stopped;
+  bool stop_report_pending;
+  bool continue_report_pending;
+  int stop_signal;
   uint32_t live_threads;
   uint32_t refs;
   struct spinlock lock;
@@ -145,6 +152,9 @@ static struct wait_queue child_wait_queue;
 static struct task *futex_waiters;
 static uint8_t fpu_default_state[512] __attribute__((aligned(16)));
 static bool fpu_default_ready;
+static struct spinlock tty_lock = SPINLOCK_INIT("tty");
+static uint32_t tty_sid;
+static uint32_t tty_fg_pgid;
 
 static void wake_task_locked(struct task *task);
 
@@ -386,6 +396,8 @@ static struct task_proc *task_proc_alloc(uint32_t tgid) {
 
   memset(proc, 0, sizeof(*proc));
   proc->tgid = tgid;
+  proc->pgid = tgid;
+  proc->sid = tgid;
   proc->uid = 0;
   proc->gid = 0;
   copy_name(proc->cwd, "/", sizeof(proc->cwd));
@@ -498,6 +510,417 @@ uint32_t task_current_ppid(void) {
     return current->parent->proc->tgid;
   if (current->parent != NULL)
     return current->parent->pid;
+  return 0;
+}
+
+uint32_t task_current_pgid(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc != NULL)
+    return current->proc->pgid;
+  return current->pid;
+}
+
+uint32_t task_current_sid(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc != NULL)
+    return current->proc->sid;
+  return current->pid;
+}
+
+static struct task *find_task_by_pid_locked(uint32_t pid) {
+  struct task *task = all_tasks;
+
+  while (task != NULL) {
+    uint32_t tgid = task->proc != NULL ? task->proc->tgid : task->pid;
+    if (tgid == pid && !task->is_thread)
+      return task;
+    task = task->all_next;
+  }
+  return NULL;
+}
+
+static bool pgrp_exists_in_session_locked(uint32_t pgid, uint32_t sid) {
+  struct task *task = all_tasks;
+
+  while (task != NULL) {
+    if (task->proc != NULL && task->proc->pgid == pgid &&
+        task->proc->sid == sid)
+      return true;
+    task = task->all_next;
+  }
+  return false;
+}
+
+int task_setpgid(uint32_t pid, uint32_t pgid) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  struct task *target;
+  uint32_t self_pid;
+  uint32_t self_sid;
+
+  if (current->proc == NULL)
+    return -EINVAL;
+
+  self_pid = current->proc->tgid;
+  self_sid = current->proc->sid;
+  if (pid == 0)
+    pid = self_pid;
+  if (pgid == 0)
+    pgid = pid;
+
+  flags = spin_lock_irqsave(&sched_lock);
+  target = find_task_by_pid_locked(pid);
+  if (target == NULL || target->proc == NULL) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -ESRCH;
+  }
+
+  /* Target must be self or a child of self. */
+  if (pid != self_pid) {
+    if (target->parent != current) {
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return -ESRCH;
+    }
+  }
+
+  /* Cannot change a session leader. */
+  if (target->proc->tgid == target->proc->sid) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EPERM;
+  }
+
+  /* Target must be in same session as caller. */
+  if (target->proc->sid != self_sid) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EPERM;
+  }
+
+  /* Child must not have exec'd (we approximate: allow; no exec flag tracked,
+   * but this keeps common shells working). */
+
+  /* pgid must exist in same session, or equal to target pid. */
+  if (pgid != pid && !pgrp_exists_in_session_locked(pgid, self_sid)) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EPERM;
+  }
+
+  target->proc->pgid = pgid;
+  spin_unlock_irqrestore(&sched_lock, flags);
+  return 0;
+}
+
+int task_getpgid(uint32_t pid, uint32_t *pgid) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  struct task *target;
+  uint32_t value;
+
+  if (pgid == NULL)
+    return -EINVAL;
+
+  if (pid == 0) {
+    *pgid = task_current_pgid();
+    return 0;
+  }
+
+  flags = spin_lock_irqsave(&sched_lock);
+  target = find_task_by_pid_locked(pid);
+  if (target == NULL || target->proc == NULL) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -ESRCH;
+  }
+  value = target->proc->pgid;
+  spin_unlock_irqrestore(&sched_lock, flags);
+  *pgid = value;
+  (void)current;
+  return 0;
+}
+
+int task_getsid(uint32_t pid, uint32_t *sid) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  struct task *target;
+  uint32_t value;
+
+  if (sid == NULL)
+    return -EINVAL;
+  if (pid == 0) {
+    *sid = task_current_sid();
+    return 0;
+  }
+
+  flags = spin_lock_irqsave(&sched_lock);
+  target = find_task_by_pid_locked(pid);
+  if (target == NULL || target->proc == NULL) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -ESRCH;
+  }
+  value = target->proc->sid;
+  spin_unlock_irqrestore(&sched_lock, flags);
+  *sid = value;
+  (void)current;
+  return 0;
+}
+
+int task_setsid(void) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  uint32_t pid;
+
+  if (current->proc == NULL)
+    return -EINVAL;
+
+  pid = current->proc->tgid;
+  flags = spin_lock_irqsave(&sched_lock);
+  /* Fail if already a process group leader. */
+  if (current->proc->pgid == pid ||
+      pgrp_exists_in_session_locked(pid, current->proc->sid)) {
+    /* pgrp exists in session means some other process has pgid==pid in same
+     * session (could be us as leader). The real check is: pgid == pid. */
+  }
+  if (current->proc->pgid == pid) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EPERM;
+  }
+  current->proc->sid = pid;
+  current->proc->pgid = pid;
+  spin_unlock_irqrestore(&sched_lock, flags);
+
+  /* Detach controlling terminal if this session owned it. */
+  {
+    uint64_t tflags = spin_lock_irqsave(&tty_lock);
+    if (tty_sid == pid) {
+      tty_sid = 0;
+      tty_fg_pgid = 0;
+    }
+    spin_unlock_irqrestore(&tty_lock, tflags);
+  }
+  return (int)pid;
+}
+
+int task_set_foreground_pgrp(uint32_t pgid) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  uint32_t sid;
+
+  if (current->proc == NULL)
+    return -EINVAL;
+  sid = current->proc->sid;
+
+  flags = spin_lock_irqsave(&tty_lock);
+  if (tty_sid == 0 || tty_sid != sid) {
+    spin_unlock_irqrestore(&tty_lock, flags);
+    return -ENOTTY;
+  }
+  if (pgid == 0) {
+    spin_unlock_irqrestore(&tty_lock, flags);
+    return -EINVAL;
+  }
+  spin_unlock_irqrestore(&tty_lock, flags);
+
+  /* Verify pgid exists in this session. */
+  {
+    uint64_t sflags = spin_lock_irqsave(&sched_lock);
+    if (!pgrp_exists_in_session_locked(pgid, sid)) {
+      spin_unlock_irqrestore(&sched_lock, sflags);
+      return -EPERM;
+    }
+    spin_unlock_irqrestore(&sched_lock, sflags);
+  }
+
+  flags = spin_lock_irqsave(&tty_lock);
+  if (tty_sid != sid) {
+    spin_unlock_irqrestore(&tty_lock, flags);
+    return -ENOTTY;
+  }
+  tty_fg_pgid = pgid;
+  spin_unlock_irqrestore(&tty_lock, flags);
+  return 0;
+}
+
+uint32_t task_get_foreground_pgrp(void) {
+  uint64_t flags;
+  uint32_t pgid;
+
+  flags = spin_lock_irqsave(&tty_lock);
+  pgid = tty_fg_pgid;
+  spin_unlock_irqrestore(&tty_lock, flags);
+  return pgid;
+}
+
+bool task_current_in_foreground(void) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  uint32_t fg;
+  uint32_t pgid;
+
+  if (current->proc == NULL)
+    return true;
+  pgid = current->proc->pgid;
+  flags = spin_lock_irqsave(&tty_lock);
+  fg = tty_fg_pgid;
+  spin_unlock_irqrestore(&tty_lock, flags);
+  if (fg == 0)
+    return true;
+  return pgid == fg;
+}
+
+bool task_current_is_stopped(void) {
+  struct task *current = current_task_local();
+  uint64_t flags;
+  bool stopped;
+
+  if (current == NULL || current->proc == NULL)
+    return false;
+  flags = spin_lock_irqsave(&sched_lock);
+  stopped = current->proc->stopped || current->state == TASK_STOPPED;
+  spin_unlock_irqrestore(&sched_lock, flags);
+  return stopped;
+}
+
+void task_park_if_stopped(void) {
+  for (;;) {
+    struct task *current = current_task_local();
+    uint64_t flags;
+    bool stopped;
+
+    if (current == NULL || current->proc == NULL)
+      return;
+    flags = spin_lock_irqsave(&sched_lock);
+    stopped = current->proc->stopped;
+    if (stopped && current->state == TASK_RUNNING)
+      current->state = TASK_STOPPED;
+    spin_unlock_irqrestore(&sched_lock, flags);
+    if (!stopped)
+      return;
+    schedule();
+  }
+}
+
+static struct task_sigaction task_signal_action(const struct task *task,
+                                                int sig);
+static uint64_t task_signal_handler(const struct task *task, int sig);
+static void task_queue_signal_locked(struct task *task, int sig, int code,
+                                     uint32_t sender_pid, uint32_t sender_uid);
+
+static void task_stop_pgrp_locked(uint32_t pgid, int sig) {
+  struct task *task = all_tasks;
+
+  while (task != NULL) {
+    if (task->proc != NULL && task->proc->pgid == pgid &&
+        task->state != TASK_ZOMBIE) {
+      task->proc->stopped = true;
+      task->proc->stop_signal = sig;
+      task->proc->stop_report_pending = true;
+      task->proc->continue_report_pending = false;
+      /* Remove from run queue / mark stopped. */
+      if (task->state == TASK_READY || task->state == TASK_RUNNING ||
+          task->state == TASK_BLOCKED) {
+        /* If on run queue, it will be skipped; mark stopped. */
+        task->state = TASK_STOPPED;
+      }
+      task->pending_signal = 0;
+      task->sig_pending_mask &= ~sig_bit(SIGCONT);
+    }
+    task = task->all_next;
+  }
+}
+
+static void task_continue_pgrp_locked(uint32_t pgid) {
+  struct task *task = all_tasks;
+
+  while (task != NULL) {
+    if (task->proc != NULL && task->proc->pgid == pgid &&
+        task->state != TASK_ZOMBIE) {
+      bool was_stopped = task->proc->stopped;
+
+      task->proc->stopped = false;
+      task->proc->stop_signal = 0;
+      if (was_stopped)
+        task->proc->continue_report_pending = true;
+      task->proc->stop_report_pending = false;
+      if (task->state == TASK_STOPPED) {
+        task->state = TASK_READY;
+        enqueue_locked(task);
+      }
+      /* SIGCONT also clears pending stop signals. */
+      task->sig_pending_mask &= ~(sig_bit(SIGSTOP) | sig_bit(SIGTSTP) |
+                                  sig_bit(SIGTTIN) | sig_bit(SIGTTOU));
+    }
+    task = task->all_next;
+  }
+}
+
+int task_signal_pgrp(uint32_t pgid, int sig, int code, uint32_t sender_pid) {
+  uint64_t flags = spin_lock_irqsave(&sched_lock);
+  struct task *task = all_tasks;
+  struct task *current = current_task_local();
+  uint32_t sender_uid =
+      current->proc != NULL ? current->proc->uid : current->uid;
+  bool found = false;
+
+  (void)sender_uid;
+  if (sig != 0 && !sig_valid(sig)) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EINVAL;
+  }
+
+  while (task != NULL) {
+    if (task->proc != NULL && task->proc->pgid == pgid &&
+        task->state != TASK_ZOMBIE) {
+      found = true;
+      if (sig == 0) {
+        task = task->all_next;
+        continue;
+      }
+      if (sig == SIGCONT) {
+        struct task *t2 = all_tasks;
+
+        task_continue_pgrp_locked(pgid);
+        /* Queue SIGCONT for handlers. */
+        while (t2 != NULL) {
+          if (t2->proc != NULL && t2->proc->pgid == pgid &&
+              t2->state != TASK_ZOMBIE) {
+            uint64_t h = task_signal_handler(t2, SIGCONT);
+
+            if (h != SIG_DFL && h != SIG_IGN)
+              task_queue_signal_locked(t2, SIGCONT, code, sender_pid,
+                                       sender_uid);
+          }
+          t2 = t2->all_next;
+        }
+        spin_unlock_irqrestore(&sched_lock, flags);
+        wait_queue_wake_all(&child_wait_queue);
+        return 0;
+      }
+      if (sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN ||
+          sig == SIGTTOU) {
+        /* For stop signals with default action, stop the group. */
+        uint64_t handler = task_signal_handler(task, sig);
+        if (sig == SIGSTOP || handler == SIG_DFL) {
+          task_stop_pgrp_locked(pgid, sig);
+          spin_unlock_irqrestore(&sched_lock, flags);
+          wait_queue_wake_all(&child_wait_queue);
+          return 0;
+        }
+        if (handler == SIG_IGN) {
+          task = task->all_next;
+          continue;
+        }
+      }
+      task_queue_signal_locked(task, sig, code, sender_pid, sender_uid);
+    }
+    task = task->all_next;
+  }
+
+  spin_unlock_irqrestore(&sched_lock, flags);
+  if (!found)
+    return -ESRCH;
+  if (sig == SIGCONT || sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN ||
+      sig == SIGTTOU)
+    wait_queue_wake_all(&child_wait_queue);
   return 0;
 }
 
@@ -825,9 +1248,13 @@ static bool signal_can_ignore(int sig, uint64_t handler) {
   if (sig == SIGKILL || sig == SIGSTOP)
     return false;
   if (handler == SIG_IGN)
-    return true;
-  if (handler == SIG_DFL)
-    return sig_default_terminate(sig) == 0;
+    return sig != SIGCONT && !sig_default_stop(sig) ? true : (sig != SIGCONT);
+  if (handler == SIG_DFL) {
+    if (sig_default_terminate(sig) == 1)
+      return false;
+    /* Default ignore; stops/cont handled specially. */
+    return !sig_default_stop(sig) && sig != SIGCONT;
+  }
   return false;
 }
 
@@ -847,6 +1274,14 @@ static void task_queue_signal_locked(struct task *task, int sig, int code,
   if (task->state == TASK_BLOCKED) {
     task->wait_interrupted = true;
     wake_task_locked(task);
+  } else if (task->state == TASK_STOPPED && sig == SIGKILL) {
+    /* SIGKILL must break out of a stop. */
+    if (task->proc != NULL) {
+      task->proc->stopped = false;
+      task->proc->stop_signal = 0;
+    }
+    task->state = TASK_READY;
+    enqueue_locked(task);
   }
 }
 
@@ -874,6 +1309,16 @@ int task_signal_send(int pid, int sig, int code, uint32_t sender_pid) {
   struct task *current = current_task_local();
   uint32_t sender_uid =
       current->proc != NULL ? current->proc->uid : current->uid;
+
+  if (pid == 0) {
+    uint32_t pgid = current->proc != NULL ? current->proc->pgid : current->pid;
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return task_signal_pgrp(pgid, sig, code, sender_pid);
+  }
+  if (pid < -1) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return task_signal_pgrp((uint32_t)(-pid), sig, code, sender_pid);
+  }
 
   if (sig == 0) {
     struct task *task = all_tasks;
@@ -911,7 +1356,50 @@ int task_signal_send(int pid, int sig, int code, uint32_t sender_pid) {
     return -ESRCH;
   }
 
+  /* SIGCONT continues the whole process group, even if ignored/caught. */
+  if (sig == SIGCONT) {
+    uint32_t pgid = target->proc != NULL ? target->proc->pgid : target->pid;
+    task_continue_pgrp_locked(pgid);
+    /* Queue SIGCONT only if there is a user handler. */
+    if (task_signal_handler(target, sig) != SIG_DFL &&
+        task_signal_handler(target, sig) != SIG_IGN) {
+      task_queue_signal_locked(target, sig, code, sender_pid, sender_uid);
+    }
+    spin_unlock_irqrestore(&sched_lock, flags);
+    wait_queue_wake_all(&child_wait_queue);
+    return 0;
+  }
+
+  /* Uncatchable stop. */
+  if (sig == SIGSTOP) {
+    uint32_t pgid = target->proc != NULL ? target->proc->pgid : target->pid;
+    task_stop_pgrp_locked(pgid, sig);
+    spin_unlock_irqrestore(&sched_lock, flags);
+    wait_queue_wake_all(&child_wait_queue);
+    return 0;
+  }
+
   if (sig_uncatchable(sig)) {
+    task_queue_signal_locked(target, sig, code, sender_pid, sender_uid);
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return 0;
+  }
+
+  /* Default stop signals. */
+  if (sig_default_stop(sig)) {
+    uint64_t handler = task_signal_handler(target, sig);
+    if (handler == SIG_DFL) {
+      uint32_t pgid = target->proc != NULL ? target->proc->pgid : target->pid;
+      task_stop_pgrp_locked(pgid, sig);
+      spin_unlock_irqrestore(&sched_lock, flags);
+      wait_queue_wake_all(&child_wait_queue);
+      return 0;
+    }
+    if (handler == SIG_IGN) {
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return 0;
+    }
+    /* Caught: deliver to handler. */
     task_queue_signal_locked(target, sig, code, sender_pid, sender_uid);
     spin_unlock_irqrestore(&sched_lock, flags);
     return 0;
@@ -1362,21 +1850,51 @@ int task_wait4(int pid, int *status, int options) {
   for (;;) {
     uint64_t flags = spin_lock_irqsave(&sched_lock);
     struct task *child = all_tasks;
+    struct task *current = current_task_local();
+    uint32_t current_pgid = current->proc != NULL ? current->proc->pgid : 0;
     bool has_child = false;
 
     while (child != NULL) {
       struct task *next = child->all_next;
 
-      if (child->parent == current_task_local() && !child->is_thread) {
-        int child_pid =
-            (int)(child->proc != NULL ? child->proc->tgid : child->pid);
+      if (child->parent == current && !child->is_thread &&
+          child->proc != NULL) {
+        int child_pid = (int)child->proc->tgid;
+        uint32_t child_pgid = child->proc->pgid;
+        bool match = false;
 
-        if (pid == -1 || pid == 0 || pid == child_pid) {
+        if (pid == -1)
+          match = true;
+        else if (pid == 0)
+          match = child_pgid == current_pgid;
+        else if (pid < -1)
+          match = child_pgid == (uint32_t)(-pid);
+        else
+          match = child_pid == pid;
+
+        if (match) {
           has_child = true;
           if (child->state == TASK_ZOMBIE) {
             if (status != NULL)
               *status = child->exit_status;
             task_reap(child);
+            spin_unlock_irqrestore(&sched_lock, flags);
+            return child_pid;
+          }
+          if ((options & 2 /* WUNTRACED */) != 0 &&
+              child->proc->stop_report_pending) {
+            int sig = child->proc->stop_signal;
+            child->proc->stop_report_pending = false;
+            if (status != NULL)
+              *status = ((sig & 0xff) << 8) | 0x7f;
+            spin_unlock_irqrestore(&sched_lock, flags);
+            return child_pid;
+          }
+          if ((options & 8 /* WCONTINUED */) != 0 &&
+              child->proc->continue_report_pending) {
+            child->proc->continue_report_pending = false;
+            if (status != NULL)
+              *status = 0xffff;
             spin_unlock_irqrestore(&sched_lock, flags);
             return child_pid;
           }
@@ -1392,7 +1910,11 @@ int task_wait4(int pid, int *status, int options) {
     if ((options & 1) != 0) /* WNOHANG */
       return 0;
 
-    (void)wait_queue_wait(&child_wait_queue, true, 0);
+    {
+      int wr = wait_queue_wait(&child_wait_queue, true, 0);
+      if (wr == -EINTR)
+        return -EINTR;
+    }
   }
 }
 
@@ -1588,7 +2110,16 @@ static void sched_switch(struct task *previous, struct task *next,
 void schedule(void) {
   uint64_t flags = spin_lock_irqsave(&sched_lock);
   struct task *previous = current_task_local();
-  struct task *next = dequeue_locked();
+  struct task *next = NULL;
+
+  for (;;) {
+    next = dequeue_locked();
+    if (next == NULL)
+      break;
+    if (next->state == TASK_STOPPED || next->state == TASK_ZOMBIE)
+      continue;
+    break;
+  }
 
   if (next == NULL) {
     struct cpu_local *cpu = cpu_local();
@@ -1840,6 +2371,17 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
   }
   task->tid = task->pid;
   task->proc->tgid = task->pid;
+  task->proc->pgid = task->pid;
+  task->proc->sid = task->pid;
+  /* First user process gets the controlling console. */
+  {
+    uint64_t tflags = spin_lock_irqsave(&tty_lock);
+    if (tty_sid == 0) {
+      tty_sid = task->pid;
+      tty_fg_pgid = task->pid;
+    }
+    spin_unlock_irqrestore(&tty_lock, tflags);
+  }
   task->user_context.rip = entry;
   task->user_context.rsp = stack;
   task->user_context.rflags = 0x202;
@@ -1889,6 +2431,13 @@ struct task *task_fork_current(uint64_t cr3,
   child->proc->tgid = child->pid;
   child->proc->uid = current->proc != NULL ? current->proc->uid : current->uid;
   child->proc->gid = current->proc != NULL ? current->proc->gid : current->gid;
+  if (current->proc != NULL) {
+    child->proc->pgid = current->proc->pgid;
+    child->proc->sid = current->proc->sid;
+  } else {
+    child->proc->pgid = child->pid;
+    child->proc->sid = child->pid;
+  }
   copy_name(child->proc->cwd,
             current->proc != NULL ? current->proc->cwd : current->cwd,
             sizeof(child->proc->cwd));
