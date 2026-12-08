@@ -86,6 +86,26 @@ Rules:
   licenses except where the license says so. Apache-2.0 includes a patent
   grant; BSD and MIT do not. This is a separate risk from licensing.
 
+## ABI compatibility and Linux UAPI
+
+atto targets the Linux x86_64 syscall ABI, but that does not make the kernel a
+derived work of Linux:
+
+- Syscall numbers, ioctl numbers, struct layouts, flags, and error values are
+  functional interface facts. They may be implemented independently from
+  public ABI documentation and from musl's MIT-licensed headers.
+- Do not copy Linux kernel implementation files (`fs/`, `mm/`, `net/`,
+  `arch/x86/`, drivers, etc.). They are GPL-2.0-only.
+- Linux UAPI headers carry `GPL-2.0 WITH Linux-syscall-note`; that exception
+  permits ordinary programs to use the interface, but atto still prefers its
+  own constants and structs written from the ABI description.
+- If a specific UAPI header is copied, isolate it, keep its SPDX/license text,
+  and record it in `README.atto`; do not paste it into an MPL-2.0 file.
+- musl is MIT and dash is BSD-style. They live in separate userland
+  directories with their own notices and `LICENSES/` texts.
+- GNU coreutils are GPL and require an explicit project decision; they are not
+  part of the kernel or the default userland.
+
 ## Public-domain assets
 
 - `drivers/video/font8x8.c` contains an 8x8 font based on

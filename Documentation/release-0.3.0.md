@@ -1,0 +1,56 @@
+# atto 0.3.0 plan
+
+Theme: **dynamic userland**.
+
+0.3.0 follows the Linux x86_64 ABI and the static musl/dash milestone. It
+adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
+
+## Scope
+
+- File-backed `mmap` for ELF segments and shared objects, with a small page
+  cache and clean `munmap`/`mprotect` semantics.
+- ELF interpreter support (`PT_INTERP`), PIE executables, and auxv entries
+  (`AT_PHDR`, `AT_ENTRY`, `AT_BASE`, `AT_PHNUM`, `AT_PAGESZ`).
+- musl dynamic build: `libc.so` plus the `ld-musl-x86_64.so.1` interpreter.
+- `DT_NEEDED` loading, `R_X86_64_RELATIVE`, `GLOB_DAT`, and `JUMP_SLOT`
+  relocations, symbol lookup, `DT_HASH`/`GNU_HASH`, `RPATH`/`RUNPATH`.
+- Shared-library TLS modules.
+- `dlopen`, `dlsym`, `dlclose`, and `dlerror` for the common non-lazy case.
+- ASLR for shared objects and PIE, NX/W^X, RELRO, and no text relocations.
+- Tests: shared `hello`, two dependent libraries, `dlopen`, missing library,
+  RPATH, multiple processes, and a static-vs-dynamic boot comparison.
+
+## Deferred
+
+- Lazy binding/PLT trampolines (eager binding is acceptable first).
+- `LD_PRELOAD`, `LD_AUDIT`, `dladdr` beyond best effort.
+- Full GNU symbol versioning and `ldconfig` caching.
+- File-backed `MAP_SHARED` writes and mmap of block devices.
+- Package manager and coreutils; these follow after the dynamic loader.
+
+## Method
+
+1. Extend the Linux ABI memory calls with file-backed mappings.
+2. Add the ELF shared-object loader and interpreter entry path.
+3. Build musl as a shared library and place the loader in the initramfs.
+4. Port a small dynamic program, then a two-library program, then `dlopen`.
+5. Wire ASLR/RELRO checks and update the QEMU test matrix.
+
+## Release gate
+
+- Static musl + dash still pass all 0.2.0 checks.
+- A PIE binary and a shared library run from the image.
+- `dlopen`/`dlsym`/`dlclose` pass with correct error handling.
+- Missing-library and bad-relocation paths fail cleanly, without panic.
+- ASLR actually changes library load addresses between boots.
+- Per-push CI builds dynamic musl; nightly runs the full matrix and L2.
+- License notices for musl and dash are shipped with the image.
+
+## Licensing
+
+- musl is MIT; its dynamic loader stays in a separate userland directory with
+  the upstream notice and license text.
+- dash is BSD-style; preserve its notice.
+- GNU coreutils are GPL and remain a separate, explicit decision for a later
+  milestone.
+- The syscall ABI is independently implemented; no Linux kernel code is copied.
