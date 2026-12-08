@@ -2483,7 +2483,8 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
   }
 
   if (req == LINUX_TIOCGPGRP) {
-    int pgrp = 1;
+    int pgrp = (int)task_get_foreground_pgrp();
+
     if (!valid_user_pointer((void *)arg, sizeof(pgrp)))
       return -EFAULT;
     cpu_stac();
@@ -2493,9 +2494,20 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
   }
 
   if (req == LINUX_TIOCSPGRP) {
-    if (arg != 0 && !valid_user_pointer((void *)arg, sizeof(int)))
+    int pgrp = 0;
+
+    if (arg == 0 || !valid_user_pointer((void *)arg, sizeof(pgrp)))
       return -EFAULT;
-    return 0;
+    cpu_stac();
+    memcpy(&pgrp, (const void *)arg, sizeof(pgrp));
+    cpu_clac();
+    if (pgrp <= 0)
+      return -EINVAL;
+    /*
+     * Minimal: allow same-session callers to change fg pgrp. A full tty
+     * would send SIGTTOU to background callers unless SIGTTOU is ignored.
+     */
+    return task_set_foreground_pgrp((uint32_t)pgrp);
   }
 
   if (req == LINUX_TCGETS) {
@@ -2738,7 +2750,9 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = task_rt_sigreturn(frame);
     if (ret == 0) {
       /* rt_sigreturn restored frame->number (rax) already. */
+      task_park_if_stopped();
       task_deliver_signals_syscall(frame);
+      task_park_if_stopped();
       return;
     }
     break;
@@ -2915,13 +2929,28 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = (int64_t)task_current_ppid();
     break;
   case SYS_getpgrp:
-    ret = (int64_t)task_current_pid();
+    ret = (int64_t)task_current_pgid();
     break;
   case SYS_setpgid:
-  case SYS_getpgid:
-  case SYS_setsid:
-    ret = 0;
+    ret = (int64_t)task_setpgid((uint32_t)frame->arg1, (uint32_t)frame->arg2);
     break;
+  case SYS_getpgid: {
+    uint32_t pgid = 0;
+    int rc = task_getpgid((uint32_t)frame->arg1, &pgid);
+
+    ret = rc < 0 ? rc : (int64_t)pgid;
+    break;
+  }
+  case SYS_setsid:
+    ret = (int64_t)task_setsid();
+    break;
+  case SYS_getsid: {
+    uint32_t sid = 0;
+    int rc = task_getsid((uint32_t)frame->arg1, &sid);
+
+    ret = rc < 0 ? rc : (int64_t)sid;
+    break;
+  }
   case SYS_arch_prctl:
     ret = syscall_arch_prctl(frame->arg1, frame->arg2);
     break;
@@ -3034,5 +3063,7 @@ void syscall_dispatch(struct syscall_frame *frame) {
   }
 
   frame->number = (uint64_t)ret;
+  task_park_if_stopped();
   task_deliver_signals_syscall(frame);
+  task_park_if_stopped();
 }

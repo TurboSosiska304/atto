@@ -210,6 +210,7 @@ set(ATTO_HELLO_ELF "${CMAKE_BINARY_DIR}/hello.elf")
 set(ATTO_PIPETEST_ELF "${CMAKE_BINARY_DIR}/pipetest.elf")
 set(ATTO_DUPTEST_ELF "${CMAKE_BINARY_DIR}/duptest.elf")
 set(ATTO_SIGTEST_ELF "${CMAKE_BINARY_DIR}/sigtest.elf")
+set(ATTO_JOBTEST_ELF "${CMAKE_BINARY_DIR}/jobtest.elf")
 set(ATTO_COWTEST_ELF "${CMAKE_BINARY_DIR}/cowtest.elf")
 set(ATTO_DISKTEST_ELF "${CMAKE_BINARY_DIR}/disktest.elf")
 set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
@@ -463,6 +464,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user sigtest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_JOBTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_JOBTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/jobtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/jobtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user jobtest"
   VERBATIM
 )
 
@@ -838,6 +854,9 @@ add_custom_command(
           "${ATTO_SIGTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/sigtest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_JOBTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/jobtest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_COWTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/cowtest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -923,6 +942,7 @@ add_custom_command(
           "${ATTO_PIPETEST_ELF}"
           "${ATTO_DUPTEST_ELF}"
           "${ATTO_SIGTEST_ELF}"
+          "${ATTO_JOBTEST_ELF}"
           "${ATTO_COWTEST_ELF}"
           "${ATTO_DISKTEST_ELF}"
           "${ATTO_NVMETEST_ELF}"
