@@ -15,6 +15,9 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - `DT_NEEDED` loading, `R_X86_64_RELATIVE`, `GLOB_DAT`, and `JUMP_SLOT`
   relocations, symbol lookup, `DT_HASH`/`GNU_HASH`, `RPATH`/`RUNPATH`.
 - Shared-library TLS modules.
+- ELF `ET_DYN` shared objects with `.so` names, produced by musl. The `.so`
+  suffix is a tooling convention; the format is standardized ELF, not a
+  Linux-owned file format. glibc binary compatibility is not promised.
 - `dlopen`, `dlsym`, `dlclose`, and `dlerror` for the common non-lazy case.
 - ASLR for shared objects and PIE, NX/W^X, RELRO, and no text relocations.
 - Tests: shared `hello`, two dependent libraries, `dlopen`, missing library,
