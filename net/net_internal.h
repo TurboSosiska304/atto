@@ -207,6 +207,8 @@ void net_udp_receive(uint32_t source, uint32_t destination,
                      uint16_t source_port, uint16_t destination_port,
                      const uint8_t *data, size_t length);
 
+void net_dhcp_tick(void);
+
 struct net_socket *net_socket_first(void);
 struct net_socket *net_socket_find_tcp_listener(uint16_t port,
                                                 uint32_t local_address);

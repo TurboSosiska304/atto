@@ -34,10 +34,13 @@ Commands:
 ./tools/dns-check.sh build/x86_64-debug/atto.iso
 ./tools/net6-virtio-check.sh build/x86_64-debug/atto.iso
 ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
+./tools/msi-check.sh build/x86_64-debug/atto.iso
 ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
   ./tools/l2-check.sh build/x86_64-debug/atto.iso virtio
 ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
   ./tools/l2-check6.sh build/x86_64-debug/atto.iso virtio
+ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
+  ./tools/dhcp-renew-check.sh build/x86_64-debug/atto.iso
 ```
 
 TCPv6 remains the next network step. See `Documentation/ipv6.md`,
@@ -98,8 +101,10 @@ and deliver received frames to it.
 - **e1000**: PCI class 0x02, BAR0 MMIO, receive and transmit descriptor rings,
   RAL/RAH MAC with an EEPROM fallback.
 
-Both drivers currently poll from the network core, reuse the existing PCI,
-MMIO, and DMA infrastructure, and are original implementations.
+Both drivers prefer MSI/MSI-X RX interrupts (virtio-net MSI-X, e1000 MSI)
+and fall back to polling when MSI cannot be enabled. The interrupt handler only
+acknowledges the device and marks RX pending; `net_poll()` drains packets in
+process context. See `Documentation/net-interrupts.md`.
 
 ## Network core
 

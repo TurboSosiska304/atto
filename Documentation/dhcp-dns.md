@@ -30,8 +30,36 @@ The user program `dhcp` prints the applied values:
 dhcp: ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3
 ```
 
-Not implemented: lease renewal/rebind timers, DHCPNAK handling, client IDs,
-hostnames, and multiple leases.
+## Renewal and rebind
+
+The client keeps the active lease (`ip`, netmask, gateway, DNS, server id,
+lease time, xid) and computes RFC 2131 timers:
+
+- `T1 = lease / 2` (RENEWING)
+- `T2 = lease * 7/8` (REBINDING)
+- expiry at `lease_time`
+
+Timers are driven by `net_dhcp_tick()` from `net_poll()` (process context),
+using LAPIC timer ticks (nominal 100 Hz, the same source used by TCP/socket
+timeouts). No busy loop is used.
+
+At `T1` the client sends a unicast DHCPREQUEST to the lease server with
+`ciaddr` set and without requested-IP/server-id options. At `T2` it broadcasts
+a DHCPREQUEST in REBINDING state. While waiting it retries every 5 seconds and
+continues to accept ACKs.
+
+On ACK the lease is updated (address/netmask/gateway/DNS/lease time/server id)
+and timers restart without tearing down the working lease. On NAK or lease
+expiry the address is deconfigured and the client restarts DISCOVER.
+
+`lease_time=0xffffffff` is treated as infinite (no renew/rebind/expiry).
+Zero/very small leases are clamped so timers remain ordered.
+
+The initial bootstrap acquire remains blocking for boot and for the existing
+`dhcp` command/syscall.
+
+Not implemented: client IDs, hostnames, multiple leases, and full DHCP option
+sets.
 
 ## DNS
 
