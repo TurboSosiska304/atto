@@ -235,3 +235,66 @@ uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max) {
     return 0;
   return (byte_count + chunk_max - 1U) / chunk_max;
 }
+
+int iwl_rx_parse_packet(const void *buf, uint32_t buf_len,
+                        struct iwl_rx_pkt_info *out) {
+  const uint8_t *p = (const uint8_t *)buf;
+  uint32_t len_n_flags;
+  uint32_t len;
+
+  if (out != NULL) {
+    out->len = 0;
+    out->cmd = 0;
+    out->flags = 0;
+    out->seq = 0;
+    out->payload = NULL;
+    out->payload_len = 0;
+  }
+  if (p == NULL || out == NULL)
+    return -1;
+  /* len_n_flags (4) + cmd_header (4) */
+  if (buf_len < 8)
+    return -2;
+
+  len_n_flags = rd_le32(p);
+  len = len_n_flags & 0x00003fffU; /* IWM_FH_RSCSR_FRAME_SIZE_MSK */
+  if (len < 4)
+    return -3;
+  if (len > buf_len - 4)
+    return -4;
+
+  out->len = len;
+  out->cmd = p[4];
+  out->flags = p[5];
+  out->seq = (uint16_t)((uint16_t)p[6] | ((uint16_t)p[7] << 8));
+  out->payload = p + 8;
+  out->payload_len = len - 4;
+  return 0;
+}
+
+int iwl_rx_parse_alive(const void *payload, uint32_t len,
+                       struct iwl_alive_info *out) {
+  const uint8_t *p = (const uint8_t *)payload;
+
+  if (out != NULL) {
+    out->status = 0;
+    out->flags = 0;
+    out->error_event_table_ptr = 0;
+    out->log_event_table_ptr = 0;
+    out->scd_base_ptr = 0;
+  }
+  if (p == NULL || out == NULL)
+    return -1;
+  /* v1 minimum up to log_event_table_ptr (offset 28 + 4). */
+  if (len < 32)
+    return -2;
+
+  out->status = (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+  out->flags = (uint16_t)((uint16_t)p[2] | ((uint16_t)p[3] << 8));
+  out->error_event_table_ptr = rd_le32(p + 24);
+  out->log_event_table_ptr = rd_le32(p + 28);
+  /* scd_base_ptr exists in v2/v3 at offset 44; optional. */
+  if (len >= 48)
+    out->scd_base_ptr = rd_le32(p + 44);
+  return 0;
+}

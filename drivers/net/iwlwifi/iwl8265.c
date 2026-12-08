@@ -62,6 +62,9 @@ struct iwl_fw_section {
   uint32_t offset;
 };
 
+#define IWL8265_RX_BUFS 32
+#define IWL8265_RX_QUEUE_LOG 5
+
 struct iwl8265 {
   const struct pci_device *pci;
   volatile uint8_t *regs;
@@ -86,6 +89,19 @@ struct iwl8265 {
   size_t fw_image_size;
   struct iwl_fw_section sections[IWL8265_MAX_FW_SECTIONS];
   uint32_t section_count;
+  /* Legacy RX (alive) */
+  struct iwm_rb_status *rx_rb_status;
+  uint64_t rx_rb_status_phys;
+  uint32_t *rx_bd;
+  uint64_t rx_bd_phys;
+  uint8_t *rx_buf[IWL8265_RX_BUFS];
+  uint64_t rx_buf_phys[IWL8265_RX_BUFS];
+  uint16_t rx_read;
+  bool rx_ready;
+  uint32_t alive_status;
+  uint32_t alive_error_table;
+  uint32_t alive_log_table;
+  uint32_t alive_scd_base;
 };
 
 static struct iwl8265 g_iwl8265;
@@ -114,6 +130,8 @@ static void iwl_write32(struct iwl8265 *dev, uint32_t offset, uint32_t value) {
   cpu_memory_barrier();
 }
 
+static void iwl8265_rx_drain(struct iwl8265 *dev);
+
 static void iwl8265_irq(void *context) {
   struct iwl8265 *dev = (struct iwl8265 *)context;
   uint32_t inta;
@@ -134,6 +152,8 @@ static void iwl8265_irq(void *context) {
 
   if ((inta & IWM_CSR_INT_BIT_FH_TX) != 0)
     dev->fw_chunk_done = true;
+  if ((inta & IWM_CSR_INT_BIT_FH_RX) != 0)
+    iwl8265_rx_drain(dev);
   if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0)
     dev->alive_seen = true;
 
@@ -173,6 +193,13 @@ static void iwl8265_dump_state(struct iwl8265 *dev) {
          dev->apm_ready ? "yes" : "no", dev->prph_ready ? "yes" : "no",
          dev->nic_ready ? "yes" : "no", dev->fw_load_ok ? "yes" : "no",
          dev->alive_seen ? "yes" : "no", (unsigned int)dev->section_count);
+  printk(
+      "atto: iwl8265 diag rx ready=%s read=%u closed=%u status=0x%x err=0x%x "
+      "log=0x%x scd=0x%x\n",
+      dev->rx_ready ? "yes" : "no", (unsigned int)dev->rx_read,
+      (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
+      (unsigned int)dev->alive_status, (unsigned int)dev->alive_error_table,
+      (unsigned int)dev->alive_log_table, (unsigned int)dev->alive_scd_base);
   if (dev->fw_loaded) {
     printk("atto: iwl8265 diag fw hdr major=%u minor=%u api=%u build=0x%x "
            "tlvs=%u\n",
@@ -598,6 +625,177 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
   return 0;
 }
 
+static void iwl8265_rx_handle_alive(struct iwl8265 *dev, const uint8_t *pkt,
+                                    uint32_t pkt_len) {
+  struct iwl_rx_pkt_info info;
+  struct iwl_alive_info alive;
+  int rc;
+
+  rc = iwl_rx_parse_packet(pkt, pkt_len, &info);
+  if (rc < 0) {
+    printk("atto: iwl8265 rx parse failed rc=%d\n", rc);
+    return;
+  }
+
+  printk("atto: iwl8265 rx packet cmd=0x%x len=%u flags=0x%x seq=0x%x\n",
+         (unsigned int)info.cmd, (unsigned int)info.len,
+         (unsigned int)info.flags, (unsigned int)info.seq);
+
+  if (info.cmd != IWM_ALIVE)
+    return;
+
+  rc = iwl_rx_parse_alive(info.payload, info.payload_len, &alive);
+  if (rc < 0) {
+    printk("atto: iwl8265 alive parse failed rc=%d\n", rc);
+    return;
+  }
+  dev->alive_status = alive.status;
+  dev->alive_error_table = alive.error_event_table_ptr;
+  dev->alive_log_table = alive.log_event_table_ptr;
+  dev->alive_scd_base = alive.scd_base_ptr;
+  printk(
+      "atto: iwl8265 alive status=0x%x flags=0x%x err=0x%x log=0x%x scd=0x%x\n",
+      (unsigned int)alive.status, (unsigned int)alive.flags,
+      (unsigned int)alive.error_event_table_ptr,
+      (unsigned int)alive.log_event_table_ptr,
+      (unsigned int)alive.scd_base_ptr);
+
+  if (alive.status == IWM_ALIVE_STATUS_OK) {
+    dev->alive_seen = true;
+    dev->fw_started = true;
+  } else {
+    printk("atto: iwl8265 alive bad status=0x%x\n", (unsigned int)alive.status);
+  }
+}
+
+static void iwl8265_rx_drain(struct iwl8265 *dev) {
+  uint32_t count = 0;
+
+  if (dev == NULL || !dev->rx_ready || dev->rx_rb_status == NULL)
+    return;
+
+  /*
+   * Legacy RX ring: closed_rb_num points to the last closed RB.
+   * Process entries from rx_read while different from closed index.
+   * Bounded to ring size.
+   */
+  while (count < IWL8265_RX_BUFS) {
+    uint16_t closed = (uint16_t)(dev->rx_rb_status->closed_rb_num & 0x0FFFU);
+    uint16_t have = (uint16_t)(closed & (IWL8265_RX_BUFS - 1));
+    uint8_t *buf;
+    uint32_t len_n_flags;
+    uint32_t frame_len;
+
+    if (have == dev->rx_read)
+      break;
+
+    buf = dev->rx_buf[dev->rx_read];
+    if (buf != NULL) {
+      len_n_flags = *(volatile uint32_t *)buf;
+      frame_len = (len_n_flags & IWM_FH_RSCSR_FRAME_SIZE_MSK);
+      if (frame_len == 0 || frame_len > (IWM_RB_SIZE_4K - 4)) {
+        /* ignore empty/invalid slot */
+      } else {
+        iwl8265_rx_handle_alive(dev, buf, frame_len + 4);
+        /* clear header to avoid reprocessing */
+        *(volatile uint32_t *)buf = 0;
+      }
+    }
+
+    dev->rx_read = (uint16_t)((dev->rx_read + 1U) & (IWL8265_RX_BUFS - 1));
+    count++;
+  }
+
+  /* Release processed buffers back to hardware (one slot empty). */
+  {
+    uint16_t w = (uint16_t)((dev->rx_read + IWL8265_RX_BUFS - 1U) &
+                            (IWL8265_RX_BUFS - 1));
+    iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, w);
+  }
+}
+
+static bool iwl8265_rx_init(struct iwl8265 *dev) {
+  uint32_t i;
+
+  if (dev == NULL || dev->regs == NULL)
+    return false;
+  if (dev->rx_ready)
+    return true;
+
+  dev->rx_rb_status = (struct iwm_rb_status *)dma_alloc(
+      sizeof(struct iwm_rb_status), &dev->rx_rb_status_phys);
+  if (dev->rx_rb_status == NULL) {
+    printk("atto: iwl8265 rx status alloc failed\n");
+    return false;
+  }
+  memset(dev->rx_rb_status, 0, sizeof(struct iwm_rb_status));
+
+  dev->rx_bd = (uint32_t *)dma_alloc(IWL8265_RX_BUFS * sizeof(uint32_t),
+                                     &dev->rx_bd_phys);
+  if (dev->rx_bd == NULL) {
+    printk("atto: iwl8265 rx bd alloc failed\n");
+    return false;
+  }
+  memset(dev->rx_bd, 0, IWL8265_RX_BUFS * sizeof(uint32_t));
+
+  for (i = 0; i < IWL8265_RX_BUFS; i++) {
+    dev->rx_buf[i] = (uint8_t *)dma_alloc(IWM_RB_SIZE_4K, &dev->rx_buf_phys[i]);
+    if (dev->rx_buf[i] == NULL) {
+      printk("atto: iwl8265 rx buf alloc failed idx=%u\n", (unsigned int)i);
+      return false;
+    }
+    memset(dev->rx_buf[i], 0, IWM_RB_SIZE_4K);
+    dev->rx_bd[i] = (uint32_t)(dev->rx_buf_phys[i] >> 8);
+  }
+
+  if (!iwl8265_nic_lock(dev)) {
+    printk("atto: iwl8265 rx init nic_lock failed\n");
+    return false;
+  }
+
+  /* Stop RX DMA (legacy). */
+  iwl_write32(dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG, 0);
+  if (!iwl8265_poll(dev, IWM_FH_MEM_RSSR_RX_STATUS_REG,
+                    IWM_FH_RSSR_CHNL0_RX_STATUS_CHNL_IDLE,
+                    IWM_FH_RSSR_CHNL0_RX_STATUS_CHNL_IDLE, 100000)) {
+    /* Not fatal: continue to program registers. */
+    printk("atto: iwl8265 rx dma idle wait timeout status=0x%x\n",
+           (unsigned int)iwl_read32(dev, IWM_FH_MEM_RSSR_RX_STATUS_REG));
+  }
+
+  iwl_write32(dev, IWM_FH_MEM_RCSR_CHNL0_RBDCB_WPTR, 0);
+  iwl_write32(dev, IWM_FH_MEM_RCSR_CHNL0_FLUSH_RB_REQ, 0);
+  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_RDPTR, 0);
+  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG, 0);
+
+  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_BASE_REG,
+              (uint32_t)(dev->rx_bd_phys >> 8));
+  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_STTS_WPTR_REG,
+              (uint32_t)(dev->rx_rb_status_phys >> 4));
+
+  iwl_write32(
+      dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG,
+      IWM_FH_RCSR_RX_CONFIG_CHNL_EN_ENABLE_VAL |
+          IWM_FH_RCSR_CHNL0_RX_IGNORE_RXF_EMPTY |
+          IWM_FH_RCSR_CHNL0_RX_CONFIG_IRQ_DEST_INT_HOST_VAL |
+          (IWM_RX_RB_TIMEOUT << IWM_FH_RCSR_RX_CONFIG_REG_IRQ_RBTH_POS) |
+          IWM_FH_RCSR_RX_CONFIG_REG_VAL_RB_SIZE_4K |
+          (IWL8265_RX_QUEUE_LOG << IWM_FH_RCSR_RX_CONFIG_RBDCB_SIZE_POS));
+
+  (void)iwl_read32(dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG);
+  iwl8265_nic_unlock(dev);
+
+  /* Tell device 8 buffers are available. */
+  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, 8);
+  dev->rx_read = 0;
+  dev->rx_ready = true;
+
+  printk("atto: iwl8265 rx ring dma bd=%lx stts=%lx bufs=%u size=4k\n",
+         (unsigned long)dev->rx_bd_phys, (unsigned long)dev->rx_rb_status_phys,
+         (unsigned int)IWL8265_RX_BUFS);
+  return true;
+}
+
 static int iwl8265_start_fw(struct iwl8265 *dev) {
   uint32_t first = 0;
   int rc;
@@ -627,6 +825,11 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
               IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
   iwl_write32(dev, IWM_CSR_INT, ~0U);
+
+  if (!iwl8265_rx_init(dev)) {
+    printk("atto: iwl8265 rx init failed\n");
+    return -EIO;
+  }
 
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
@@ -661,12 +864,24 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     uint32_t i;
     for (i = 0; i < IWL8265_ALIVE_TIMEOUT; i++) {
       uint32_t inta = iwl_read32(dev, IWM_CSR_INT);
-      if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0 || dev->alive_seen) {
-        iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_ALIVE);
-        dev->alive_seen = true;
-        dev->fw_started = true;
-        printk("atto: iwl8265 fw alive int=0x%x\n", (unsigned int)inta);
+      if ((inta & IWM_CSR_INT_BIT_FH_RX) != 0) {
+        iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_FH_RX);
+        iwl8265_rx_drain(dev);
+      }
+      if (dev->alive_seen) {
+        printk("atto: iwl8265 fw alive int=0x%x status=0x%x\n",
+               (unsigned int)inta, (unsigned int)dev->alive_status);
         return 0;
+      }
+      if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0) {
+        /* Legacy path: mark alive bit seen, but prefer parsed ALIVE pkt. */
+        iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_ALIVE);
+        iwl8265_rx_drain(dev);
+        if (dev->alive_seen) {
+          printk("atto: iwl8265 fw alive int=0x%x status=0x%x\n",
+                 (unsigned int)inta, (unsigned int)dev->alive_status);
+          return 0;
+        }
       }
       if ((inta & (IWM_CSR_INT_BIT_HW_ERR | IWM_CSR_INT_BIT_SW_ERR)) != 0) {
         printk("atto: iwl8265 fw error int=0x%x fh=0x%x\n", (unsigned int)inta,
@@ -677,9 +892,14 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     }
   }
 
-  printk("atto: iwl8265 alive timeout int=0x%x gp=0x%x\n",
-         (unsigned int)iwl_read32(dev, IWM_CSR_INT),
-         (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+  printk(
+      "atto: iwl8265 alive timeout int=0x%x gp=0x%x rx_closed=%u rx_read=%u "
+      "fh=0x%x\n",
+      (unsigned int)iwl_read32(dev, IWM_CSR_INT),
+      (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL),
+      (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
+      (unsigned int)dev->rx_read,
+      (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
   return -ETIMEDOUT;
 }
 
