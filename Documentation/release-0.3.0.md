@@ -65,3 +65,9 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   100 Hz scheduler tick at boot, BSP/AP timers use the calibrated count, and
   kernel time conversions use the shared `LAPIC_TIMER_HZ` rate. See
   `Documentation/timers.md`.
+- Dynamic userland groundwork landed: `MAP_PRIVATE` file-backed `mmap`
+  (eager page population, EOF zero-fill, page-aligned offset), refcount-aware
+  `munmap`/`mprotect` on those mappings, and ELF `ET_DYN`/`PT_INTERP` loader
+  plumbing with Linux-style auxv (`AT_BASE`/`AT_ENTRY`/`AT_PHDR`/`AT_PHNUM`).
+  The real dynamic linker, shared libraries, and `dlopen` remain 0.4.0 work.
+  See `Documentation/dynamic-base.md`.

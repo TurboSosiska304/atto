@@ -218,6 +218,8 @@ set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
+set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
+set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
@@ -709,6 +711,38 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_MMAPFILE_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_MMAPFILE_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/mmapfile.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/mmapfile.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user mmapfile"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_PIETEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-pie
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          -o "${ATTO_PIETEST_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/pietest.S"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/pietest.S"
+  COMMENT "Building user pietest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -807,6 +841,12 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/abitest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MMAPFILE_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/mmapfile"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_PIETEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/pietest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SSETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ssetest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -846,6 +886,8 @@ add_custom_command(
           "${ATTO_POSIXTEST_ELF}"
           "${ATTO_PTHREADTEST_ELF}"
           "${ATTO_ABITEST_ELF}"
+          "${ATTO_MMAPFILE_ELF}"
+          "${ATTO_PIETEST_ELF}"
           "${ATTO_SSETEST_ELF}"
           "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
