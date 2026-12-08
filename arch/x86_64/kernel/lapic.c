@@ -2,9 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/io.h>
 #include <atto/lapic.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
+#include <atto/printk.h>
 #include <atto/sched.h>
 
 #include <stdbool.h>
@@ -39,9 +41,18 @@
 #define LAPIC_ICR_TRIGGER_LEVEL 0x00008000U
 #define LAPIC_ICR_PENDING 0x00001000U
 
+#define PIT_CHANNEL2 0x42
+#define PIT_COMMAND 0x43
+#define PIT_PORT_61 0x61
+#define PIT_FREQUENCY 1193182U
+#define LAPIC_CALIBRATION_MS 50U
+#define LAPIC_TIMER_DEFAULT_COUNT 1000000U
+
 static volatile uint32_t *lapic_regs;
 static volatile uint64_t timer_ticks;
 static bool lapic_ready;
+static uint32_t lapic_timer_count_per_tick;
+static uint32_t lapic_timer_bus_frequency;
 
 void lapic_timer_handler(void);
 
@@ -136,6 +147,95 @@ uint32_t lapic_version(void) {
     return 0;
 
   return lapic_read(LAPIC_REG_VERSION);
+}
+
+uint32_t lapic_timer_calibrate(void) {
+  uint8_t port61;
+  uint8_t port61_after;
+  uint16_t pit_count;
+  uint32_t start_count;
+  uint32_t end_count;
+  uint32_t elapsed;
+  uint32_t count_per_tick;
+
+  if (lapic_regs == NULL)
+    return 0;
+
+  pit_count = (uint16_t)((PIT_FREQUENCY * LAPIC_CALIBRATION_MS) / 1000U);
+  if (pit_count == 0)
+    pit_count = 1;
+
+  port61 = inb(PIT_PORT_61);
+  /* Disable speaker and clear gate while programming channel 2. */
+  outb(PIT_PORT_61, (uint8_t)(port61 & 0xfcU));
+
+  /* Channel 2, lobyte/hibyte, mode 0 (one-shot), binary. */
+  outb(PIT_COMMAND, 0xb0);
+  outb(PIT_CHANNEL2, (uint8_t)(pit_count & 0xffU));
+  outb(PIT_CHANNEL2, (uint8_t)((pit_count >> 8) & 0xffU));
+
+  /* Raise gate to start the countdown; keep speaker data disabled. */
+  port61_after = (uint8_t)((port61 & 0xfcU) | 0x01U);
+  outb(PIT_PORT_61, port61_after);
+
+  /* Measure the PIT interval with the LAPIC timer running as a downcounter. */
+  lapic_write(LAPIC_REG_TIMER_DIVIDE, 0x3);
+  lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_TIMER_VECTOR | LAPIC_TIMER_MASK);
+  lapic_write(LAPIC_REG_TIMER_INIT, 0xffffffffU);
+
+  start_count = lapic_read(LAPIC_REG_TIMER_CURRENT);
+  {
+    uint32_t timeout = 10000000U;
+
+    while ((inb(PIT_PORT_61) & 0x20U) == 0) {
+      /* Wait for PIT channel 2 output to signal terminal count. */
+      if (--timeout == 0) {
+        lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_TIMER_VECTOR | LAPIC_TIMER_MASK);
+        lapic_write(LAPIC_REG_TIMER_INIT, 0);
+        outb(PIT_PORT_61, port61);
+        printk("atto: lapic timer calibration timeout\n");
+        return 0;
+      }
+      __asm__ volatile("pause");
+    }
+  }
+  end_count = lapic_read(LAPIC_REG_TIMER_CURRENT);
+
+  lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_TIMER_VECTOR | LAPIC_TIMER_MASK);
+  lapic_write(LAPIC_REG_TIMER_INIT, 0);
+  outb(PIT_PORT_61, port61);
+
+  elapsed = start_count - end_count;
+  if (elapsed == 0) {
+    printk("atto: lapic timer calibration failed\n");
+    return 0;
+  }
+
+  lapic_timer_bus_frequency =
+      (uint32_t)(((uint64_t)elapsed * 1000U) / LAPIC_CALIBRATION_MS);
+  count_per_tick =
+      (uint32_t)(((uint64_t)elapsed * 1000U) /
+                 ((uint64_t)LAPIC_CALIBRATION_MS * LAPIC_TIMER_HZ));
+  if (count_per_tick == 0) {
+    printk("atto: lapic timer calibration failed\n");
+    return 0;
+  }
+
+  lapic_timer_count_per_tick = count_per_tick;
+  printk("atto: lapic timer calibrated rate=%uHz count=%u/10ms\n",
+         (unsigned int)lapic_timer_bus_frequency,
+         (unsigned int)lapic_timer_count_per_tick);
+  return lapic_timer_count_per_tick;
+}
+
+uint32_t lapic_timer_initial_count(void) {
+  if (lapic_timer_count_per_tick != 0)
+    return lapic_timer_count_per_tick;
+  return LAPIC_TIMER_DEFAULT_COUNT;
+}
+
+uint32_t lapic_timer_bus_hz(void) {
+  return lapic_timer_bus_frequency;
 }
 
 void lapic_timer_start(uint32_t initial_count) {

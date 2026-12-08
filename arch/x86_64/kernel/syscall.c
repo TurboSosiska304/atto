@@ -9,6 +9,7 @@
 #include <atto/errno.h>
 #include <atto/file.h>
 #include <atto/gdt.h>
+#include <atto/lapic.h>
 #include <atto/net.h>
 #include <atto/page_ref.h>
 #include <atto/paging.h>
@@ -1332,7 +1333,7 @@ struct user_timeval {
 
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
-#define USER_HZ 100ULL
+#define USER_HZ ((uint64_t)LAPIC_TIMER_HZ)
 
 static uint64_t ticks_from_timespec(const struct user_timespec *ts) {
   uint64_t ticks;
@@ -2297,8 +2298,8 @@ static int64_t syscall_gettimeofday(void *tv_user, void *tz_user) {
   if (tv_user != NULL) {
     if (!valid_user_pointer(tv_user, sizeof(tv)))
       return -EFAULT;
-    tv.tv_sec = (int64_t)(ticks / 100ULL);
-    tv.tv_usec = (int64_t)((ticks % 100ULL) * 10000ULL);
+    tv.tv_sec = (int64_t)(ticks / USER_HZ);
+    tv.tv_usec = (int64_t)((ticks % USER_HZ) * (1000000ULL / USER_HZ));
     cpu_stac();
     memcpy(tv_user, &tv, sizeof(tv));
     cpu_clac();

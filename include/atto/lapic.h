@@ -7,12 +7,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define LAPIC_TIMER_HZ 100U
+
 bool lapic_init(void);
 void lapic_init_ap(void);
 bool lapic_available(void);
 uint32_t lapic_id(void);
 uint32_t lapic_version(void);
 
+uint32_t lapic_timer_calibrate(void);
+uint32_t lapic_timer_initial_count(void);
+uint32_t lapic_timer_bus_hz(void);
 void lapic_timer_start(uint32_t initial_count);
 void lapic_timer_stop(void);
 uint64_t lapic_timer_ticks(void);
