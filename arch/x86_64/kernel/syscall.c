@@ -2545,6 +2545,8 @@ void syscall_dispatch(struct syscall_frame *frame) {
       return;
     break;
   case SYS_exit:
+    if (task_current_tid() != task_current_pid())
+      task_exit_thread((int)frame->arg1);
     syscall_exit(frame->arg1);
     return;
   case SYS_wait4:
