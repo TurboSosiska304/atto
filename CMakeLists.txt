@@ -212,6 +212,7 @@ set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
+set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
 
 set(ATTO_MUSL_SRC "${CMAKE_SOURCE_DIR}/userland/musl")
@@ -289,6 +290,39 @@ set(ATTO_USER_COMMON
   "${CMAKE_SOURCE_DIR}/user/libc/crt0.S"
   ${ATTO_USER_LIBC_SOURCES}
 )
+
+set(ATTO_USER_SSE_CFLAGS
+  --target=x86_64-unknown-none-elf
+  -ffreestanding
+  -fno-builtin
+  -fno-stack-protector
+  -fno-pie
+  -fno-pic
+  -fno-asynchronous-unwind-tables
+  -fno-unwind-tables
+  -mno-red-zone
+  -Wall
+  -Wextra
+  -Werror
+  -O2
+  -g
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_SSETEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_SSE_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SSETEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/ssetest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ssetest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user ssetest"
+  VERBATIM
+)
+
 
 add_custom_command(
   OUTPUT "${ATTO_INIT_ELF}"
@@ -719,6 +753,9 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/abitest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SSETEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/ssetest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/muslhello"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
@@ -749,6 +786,7 @@ add_custom_command(
           "${ATTO_POSIXTEST_ELF}"
           "${ATTO_PTHREADTEST_ELF}"
           "${ATTO_ABITEST_ELF}"
+          "${ATTO_SSETEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
@@ -894,6 +932,12 @@ add_custom_target(dns-check
 
 add_custom_target(musl-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/musl-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(sse-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/sse-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

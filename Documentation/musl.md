@@ -90,7 +90,9 @@ Existing Linux x86_64 syscall ABI pieces used by musl:
 
 The kernel enables x86_64 FPU/SSE (`CR0.EM` clear, `CR0.MP` set,
 `CR4.OSFXSR/OSXMMEXCPT` set) so gcc/musl-compiled userland can execute SSE2
-instructions.
+instructions. The scheduler saves/restores per-task 512-byte FXSAVE state on
+context switch (including fork/clone children), with a deterministic default
+FPU image for new tasks.
 
 ## Deferred / limitations
 
@@ -98,8 +100,8 @@ instructions.
 - `mmap` is anonymous private only; file-backed/shared mappings return
   `-ENODEV`/`-EINVAL` as appropriate.
 - No full signal delivery frames; `rt_sigreturn` is a stub.
-- No FPU/SSE register save/restore across context switches yet (safe for the
-  current single-threaded muslhello check, but not a full SMP/thread FPU ABI).
+- No AVX/XSAVE/XRSTOR support yet; musl/userland must stay on the x86_64
+  SSE2 baseline (no AVX). Kernel is compiled with `-mno-sse`.
 - `getrandom` is deterministic fallback, not a CSPRNG.
 - `ppoll`/`pselect6` are minimal (signal mask not applied).
 - No `statx`, no robust list userspace semantics beyond stubs, no rseq.
