@@ -100,5 +100,16 @@ IPv4/IPv6 network checks also pass on the same image.
 the builtins used by the atto checks (`net`, `dhcp`, `nslookup`, `stat`, ...);
 switching the boot shell to dash is not planned for 0.2.0. dash stays
 available as `/bin/dash` for scripts and as a Linux-ABI userland test.
-Removing this policy requires a separate decision and an interactive dash
-check that covers the console, job control, and signal delivery.
+Removing this policy requires all of the following:
+
+- a configurable startup shell, selected like a Linux login shell (for
+  example an `/etc` policy file or a kernel command-line option) rather than
+  a hardcoded init path;
+- a fallback to the known-good atto shell when the configured shell is
+  missing, cannot be executed, or fails immediately at startup;
+- an interactive dash check covering the console, job control, and signal
+  delivery.
+
+Only then may dash become the configured primary shell. A real `bash` port is
+a separate licensing and userland decision; the fallback target here is the
+atto shell.
