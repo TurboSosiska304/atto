@@ -23,99 +23,6 @@
 
 static uint16_t dns_id_counter = 0x1234;
 
-static size_t encode_name(uint8_t *buffer, size_t size, const char *name) {
-  size_t position = 0;
-  const char *cursor = name;
-
-  if (name == NULL || name[0] == '\0')
-    return 0;
-
-  while (*cursor != '\0') {
-    const char *start = cursor;
-    size_t label = 0;
-
-    while (*cursor != '\0' && *cursor != '.')
-      cursor++;
-    label = (size_t)(cursor - start);
-    if (label == 0 || label > 63 || position + 1 + label >= size)
-      return 0;
-    buffer[position++] = (uint8_t)label;
-    memcpy(buffer + position, start, label);
-    position += label;
-    if (*cursor == '.')
-      cursor++;
-  }
-
-  if (position + 1 > size)
-    return 0;
-  buffer[position++] = 0;
-  return position;
-}
-
-static size_t skip_name(const uint8_t *packet, size_t length, size_t offset) {
-  size_t steps = 0;
-
-  while (offset < length && steps < length) {
-    uint8_t value = packet[offset];
-
-    if ((value & 0xc0U) == 0xc0U) {
-      if (offset + 1 >= length)
-        return 0;
-      return offset + 2;
-    }
-    if (value == 0)
-      return offset + 1;
-    if ((value & 0xc0U) != 0)
-      return 0;
-    offset += 1U + value;
-    steps++;
-  }
-
-  return 0;
-}
-
-static bool dns_name_equals(const uint8_t *packet, size_t length, size_t offset,
-                            const char *name) {
-  const char *cursor = name;
-  size_t steps = 0;
-
-  while (offset < length && steps < length) {
-    uint8_t value = packet[offset];
-
-    if ((value & 0xc0U) == 0xc0U) {
-      uint16_t pointer;
-
-      if (offset + 1 >= length)
-        return false;
-      pointer =
-          (uint16_t)(((uint16_t)(value & 0x3fU) << 8) | packet[offset + 1]);
-      offset = pointer;
-      steps++;
-      continue;
-    }
-    if (value == 0)
-      return *cursor == '\0';
-    if ((value & 0xc0U) != 0)
-      return false;
-    if (cursor != name && *cursor == '.')
-      cursor++;
-    if (offset + 1 + value > length)
-      return false;
-    offset++;
-    if (strlen(cursor) < value)
-      return false;
-    if (memcmp(cursor, packet + offset, value) != 0)
-      return false;
-    cursor += value;
-    offset += value;
-    if (*cursor != '\0' && *cursor != '.')
-      return false;
-    steps++;
-  }
-
-  return false;
-}
-
 int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
   struct net_socket *socket;
   uint8_t packet[DNS_MAX_PACKET];
@@ -155,8 +62,8 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
     net_write_be16(packet + 8, 0);
     net_write_be16(packet + 10, 0);
 
-    name_length = encode_name(packet + DNS_HEADER_SIZE,
-                              sizeof(packet) - DNS_HEADER_SIZE - 4, name);
+    name_length = net_dns_encode_name(
+        packet + DNS_HEADER_SIZE, sizeof(packet) - DNS_HEADER_SIZE - 4, name);
     if (name_length == 0) {
       net_socket_free(socket);
       return -EINVAL;
@@ -212,14 +119,14 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
           uint16_t qtype;
           uint16_t qclass;
 
-          offset = skip_name(reply, (size_t)result, offset);
+          offset = net_dns_skip_name(reply, (size_t)result, offset);
           if (offset == 0 || offset + 4 > (size_t)result) {
             offset = 0;
             break;
           }
           qtype = net_read_be16(reply + offset);
           qclass = net_read_be16(reply + offset + 2);
-          if (!dns_name_equals(reply, (size_t)result, name_offset, name) ||
+          if (!net_dns_name_equals(reply, (size_t)result, name_offset, name) ||
               qtype != DNS_TYPE_A || qclass != DNS_CLASS_IN) {
             offset = 0;
             break;
@@ -237,7 +144,7 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address) {
             uint16_t class;
             uint16_t rdlength;
 
-            offset = skip_name(reply, (size_t)result, offset);
+            offset = net_dns_skip_name(reply, (size_t)result, offset);
             if (offset == 0 || offset + 10 > (size_t)result)
               break;
             type = net_read_be16(reply + offset);
