@@ -4,6 +4,66 @@
 
 #include "atto.h"
 
+#define SYS_read 0
+#define SYS_write 1
+#define SYS_open 2
+#define SYS_close 3
+#define SYS_stat 4
+#define SYS_fstat 5
+#define SYS_poll 7
+#define SYS_mmap 9
+#define SYS_munmap 11
+#define SYS_brk 12
+#define SYS_rt_sigaction 13
+#define SYS_ioctl 16
+#define SYS_access 21
+#define SYS_pipe 22
+#define SYS_select 23
+#define SYS_sched_yield 24
+#define SYS_dup 32
+#define SYS_dup2 33
+#define SYS_nanosleep 35
+#define SYS_getpid 39
+#define SYS_socket 41
+#define SYS_connect 42
+#define SYS_accept 43
+#define SYS_sendto 44
+#define SYS_recvfrom 45
+#define SYS_shutdown 48
+#define SYS_bind 49
+#define SYS_listen 50
+#define SYS_getsockname 51
+#define SYS_getpeername 52
+#define SYS_setsockopt 54
+#define SYS_getsockopt 55
+#define SYS_clone 56
+#define SYS_fork 57
+#define SYS_execve 59
+#define SYS_exit 60
+#define SYS_wait4 61
+#define SYS_kill 62
+#define SYS_uname 63
+#define SYS_fcntl 72
+#define SYS_fsync 74
+#define SYS_getcwd 79
+#define SYS_chdir 80
+#define SYS_mkdir 83
+#define SYS_unlink 87
+#define SYS_getuid 102
+#define SYS_setuid 105
+#define SYS_getppid 110
+#define SYS_arch_prctl 158
+#define SYS_gettid 186
+#define SYS_futex 202
+#define SYS_set_tid_address 218
+#define SYS_clock_gettime 228
+#define SYS_exit_group 231
+#define SYS_getrandom 318
+
+#define SYS_atto_dns_resolve 500
+#define SYS_atto_dns_query 501
+#define SYS_atto_dhcp 502
+
 static inline long syscall0(long n) {
   long ret;
 
@@ -69,132 +129,175 @@ static inline long syscall6(long n, long a1, long a2, long a3, long a4, long a5,
 }
 
 long write(int fd, const void *buf, size_t count) {
-  return syscall3(1, (long)fd, (long)buf, (long)count);
+  return syscall3(SYS_write, (long)fd, (long)buf, (long)count);
 }
 
 long read(int fd, void *buf, size_t count) {
-  return syscall3(3, (long)fd, (long)buf, (long)count);
+  return syscall3(SYS_read, (long)fd, (long)buf, (long)count);
 }
 
 void exit(int status) {
-  (void)syscall1(2, (long)status);
+  (void)syscall1(SYS_exit, (long)status);
+  __builtin_unreachable();
+}
+
+void exit_group(int status) {
+  (void)syscall1(SYS_exit_group, (long)status);
   __builtin_unreachable();
 }
 
 long execve(const char *path, char *const argv[], char *const envp[]) {
-  return syscall4(4, (long)path, (long)argv, 0, (long)envp);
+  return syscall3(SYS_execve, (long)path, (long)argv, (long)envp);
 }
 
 int open(const char *path, int flags) {
-  return (int)syscall2(5, (long)path, (long)flags);
+  return (int)syscall3(SYS_open, (long)path, (long)flags, 0);
 }
 
 int close(int fd) {
-  return (int)syscall1(6, (long)fd);
+  return (int)syscall1(SYS_close, (long)fd);
 }
 
 int fork(void) {
-  return (int)syscall0(7);
+  return (int)syscall0(SYS_fork);
+}
+
+int wait4(int pid, int *status, int options, void *rusage) {
+  return (int)syscall4(SYS_wait4, (long)pid, (long)status, (long)options,
+                       (long)rusage);
 }
 
 int wait(int *status) {
-  return (int)syscall1(8, (long)status);
+  return wait4(-1, status, 0, 0);
 }
 
 int getpid(void) {
-  return (int)syscall0(9);
+  return (int)syscall0(SYS_getpid);
+}
+
+int getppid(void) {
+  return (int)syscall0(SYS_getppid);
+}
+
+int gettid(void) {
+  return (int)syscall0(SYS_gettid);
 }
 
 int getuid(void) {
-  return (int)syscall0(10);
+  return (int)syscall0(SYS_getuid);
 }
 
 int setuid(unsigned int uid) {
-  return (int)syscall1(11, (long)uid);
+  return (int)syscall1(SYS_setuid, (long)uid);
 }
 
 int pipe(int fds[2]) {
-  return (int)syscall1(12, (long)fds);
+  return (int)syscall1(SYS_pipe, (long)fds);
 }
 
 int dup(int oldfd) {
-  return (int)syscall1(13, (long)oldfd);
+  return (int)syscall1(SYS_dup, (long)oldfd);
 }
 
 int dup2(int oldfd, int newfd) {
-  return (int)syscall2(14, (long)oldfd, (long)newfd);
+  return (int)syscall2(SYS_dup2, (long)oldfd, (long)newfd);
 }
 
 int chdir(const char *path) {
-  return (int)syscall1(15, (long)path);
+  return (int)syscall1(SYS_chdir, (long)path);
 }
 
 long getcwd(char *buf, size_t size) {
-  return syscall2(16, (long)buf, (long)size);
+  return syscall2(SYS_getcwd, (long)buf, (long)size);
 }
 
 int mkdir(const char *path, unsigned int mode) {
-  return (int)syscall2(17, (long)path, (long)mode);
+  return (int)syscall2(SYS_mkdir, (long)path, (long)mode);
 }
 
 int unlink(const char *path) {
-  return (int)syscall1(18, (long)path);
+  return (int)syscall1(SYS_unlink, (long)path);
 }
 
 int stat(const char *path, struct stat *buf) {
-  return (int)syscall2(19, (long)path, (long)buf);
+  return (int)syscall2(SYS_stat, (long)path, (long)buf);
+}
+
+int fstat(int fd, struct stat *buf) {
+  return (int)syscall2(SYS_fstat, (long)fd, (long)buf);
+}
+
+int access(const char *path, int mode) {
+  return (int)syscall2(SYS_access, (long)path, (long)mode);
 }
 
 int kill(int pid, int sig) {
-  return (int)syscall2(20, (long)pid, (long)sig);
+  return (int)syscall2(SYS_kill, (long)pid, (long)sig);
 }
 
+struct linux_sigaction {
+  unsigned long sa_handler;
+  unsigned long sa_flags;
+  unsigned long sa_restorer;
+  unsigned long sa_mask;
+};
+
 unsigned long signal(int sig, unsigned long handler) {
-  return (unsigned long)syscall2(21, (long)sig, (long)handler);
+  struct linux_sigaction act;
+  struct linux_sigaction old;
+  long r;
+
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = handler;
+  memset(&old, 0, sizeof(old));
+  r = syscall4(SYS_rt_sigaction, (long)sig, (long)&act, (long)&old, 8);
+  if (r < 0)
+    return (unsigned long)-1;
+  return old.sa_handler;
 }
 
 int sync(void) {
-  return (int)syscall0(22);
+  return (int)syscall1(SYS_fsync, -1);
 }
 
 int socket(int domain, int type, int protocol) {
-  return (int)syscall3(23, (long)domain, (long)type, (long)protocol);
+  return (int)syscall3(SYS_socket, (long)domain, (long)type, (long)protocol);
 }
 
 int bind(int fd, const void *address, unsigned int length) {
-  return (int)syscall3(24, (long)fd, (long)address, (long)length);
+  return (int)syscall3(SYS_bind, (long)fd, (long)address, (long)length);
 }
 
 int connect(int fd, const void *address, unsigned int length) {
-  return (int)syscall3(25, (long)fd, (long)address, (long)length);
+  return (int)syscall3(SYS_connect, (long)fd, (long)address, (long)length);
 }
 
 long sendto(int fd, const void *buffer, size_t length, int flags,
             const void *address, unsigned int address_length) {
-  return syscall6(26, (long)fd, (long)buffer, (long)length, (long)flags,
+  return syscall6(SYS_sendto, (long)fd, (long)buffer, (long)length, (long)flags,
                   (long)address, (long)address_length);
 }
 
 long recvfrom(int fd, void *buffer, size_t length, int flags, void *address,
               unsigned int *address_length) {
-  return syscall6(27, (long)fd, (long)buffer, (long)length, (long)flags,
-                  (long)address, (long)address_length);
+  return syscall6(SYS_recvfrom, (long)fd, (long)buffer, (long)length,
+                  (long)flags, (long)address, (long)address_length);
 }
 
 long send(int fd, const void *buffer, size_t length, int flags) {
-  return syscall4(28, (long)fd, (long)buffer, (long)length, (long)flags);
+  return sendto(fd, buffer, length, flags, 0, 0);
 }
 
 long recv(int fd, void *buffer, size_t length, int flags) {
-  return syscall4(29, (long)fd, (long)buffer, (long)length, (long)flags);
+  return recvfrom(fd, buffer, length, flags, 0, 0);
 }
 
 int listen(int fd, int backlog) {
-  return (int)syscall2(30, (long)fd, (long)backlog);
+  return (int)syscall2(SYS_listen, (long)fd, (long)backlog);
 }
 
 int accept(int fd, void *address, unsigned int *length) {
-  return (int)syscall3(31, (long)fd, (long)address, (long)length);
+  return (int)syscall3(SYS_accept, (long)fd, (long)address, (long)length);
 }
 
 unsigned short htons(unsigned short value) {
@@ -214,86 +317,142 @@ unsigned int ntohl(unsigned int value) {
 }
 
 int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns) {
-  return (int)syscall4(32, (long)ip, (long)netmask, (long)gateway, (long)dns);
+  return (int)syscall4(SYS_atto_dhcp, (long)ip, (long)netmask, (long)gateway,
+                       (long)dns);
 }
 
 int dns_resolve(const char *name, uint32_t *address) {
-  return (int)syscall2(33, (long)name, (long)address);
+  return (int)syscall2(SYS_atto_dns_resolve, (long)name, (long)address);
 }
 
 int dns_query(const char *name, uint32_t server, uint32_t *address) {
-  return (int)syscall3(34, (long)name, (long)server, (long)address);
+  return (int)syscall3(SYS_atto_dns_query, (long)name, (long)server,
+                       (long)address);
 }
 
 int fcntl(int fd, int cmd, long arg) {
-  return (int)syscall3(37, (long)fd, (long)cmd, arg);
+  return (int)syscall3(SYS_fcntl, (long)fd, (long)cmd, arg);
 }
 
 int select(int nfds, uint64_t *readfds, uint64_t *writefds, uint64_t *exceptfds,
            struct timeval *timeout) {
-  return (int)syscall6(35, (long)nfds, (long)readfds, (long)writefds,
+  return (int)syscall6(SYS_select, (long)nfds, (long)readfds, (long)writefds,
                        (long)exceptfds, (long)timeout, 0);
 }
 
 int poll(struct pollfd *fds, unsigned int nfds, int timeout) {
-  return (int)syscall3(36, (long)fds, (long)nfds, (long)timeout);
+  return (int)syscall3(SYS_poll, (long)fds, (long)nfds, (long)timeout);
 }
 
 int nanosleep(const struct timespec *req, struct timespec *rem) {
-  return (int)syscall2(38, (long)req, (long)rem);
+  return (int)syscall2(SYS_nanosleep, (long)req, (long)rem);
 }
 
 int clock_gettime(int clock_id, struct timespec *tp) {
-  return (int)syscall2(39, (long)clock_id, (long)tp);
+  return (int)syscall2(SYS_clock_gettime, (long)clock_id, (long)tp);
 }
 
 int setsockopt(int fd, int level, int option, const void *value,
                unsigned int length) {
-  return (int)syscall6(40, (long)fd, (long)level, (long)option, (long)value,
-                       (long)length, 0);
+  return (int)syscall6(SYS_setsockopt, (long)fd, (long)level, (long)option,
+                       (long)value, (long)length, 0);
 }
 
 int getsockopt(int fd, int level, int option, void *value,
                unsigned int *length) {
-  return (int)syscall6(41, (long)fd, (long)level, (long)option, (long)value,
-                       (long)length, 0);
+  return (int)syscall6(SYS_getsockopt, (long)fd, (long)level, (long)option,
+                       (long)value, (long)length, 0);
 }
 
 int getsockname(int fd, void *address, unsigned int *length) {
-  return (int)syscall3(42, (long)fd, (long)address, (long)length);
+  return (int)syscall3(SYS_getsockname, (long)fd, (long)address, (long)length);
 }
 
 int getpeername(int fd, void *address, unsigned int *length) {
-  return (int)syscall3(43, (long)fd, (long)address, (long)length);
+  return (int)syscall3(SYS_getpeername, (long)fd, (long)address, (long)length);
+}
+
+void *mmap(void *addr, size_t length, int prot, int flags, int fd,
+           long offset) {
+  long r = syscall6(SYS_mmap, (long)addr, (long)length, (long)prot, (long)flags,
+                    (long)fd, offset);
+  if (r < 0)
+    return (void *)-1;
+  return (void *)r;
+}
+
+int munmap(void *addr, size_t length) {
+  return (int)syscall2(SYS_munmap, (long)addr, (long)length);
+}
+
+int brk(void *addr) {
+  long r = syscall1(SYS_brk, (long)addr);
+  if (addr == 0)
+    return (int)r;
+  return r == (long)addr ? 0 : -1;
+}
+
+int arch_prctl(int code, unsigned long addr) {
+  return (int)syscall2(SYS_arch_prctl, (long)code, (long)addr);
 }
 
 long clone_thread(void (*entry)(void *), void *stack_top, void *arg,
                   unsigned long tls_base, uint32_t *ctid) {
-  register long r10 __asm__("r10") = (long)tls_base;
-  register long r8 __asm__("r8") = (long)ctid;
+  unsigned long *sp = (unsigned long *)stack_top;
   long ret;
+  const unsigned long flags = 0x00000100UL | /* CLONE_VM */
+                              0x00000200UL | /* CLONE_FS */
+                              0x00000400UL | /* CLONE_FILES */
+                              0x00000800UL | /* CLONE_SIGHAND */
+                              0x00010000UL | /* CLONE_THREAD */
+                              0x00080000UL | /* CLONE_SETTLS */
+                              0x00200000UL | /* CLONE_CHILD_CLEARTID */
+                              0x01000000UL;  /* CLONE_CHILD_SETTID */
+  register long r10 __asm__("r10") = (long)ctid;
+  register long r8 __asm__("r8") = (long)tls_base;
 
-  __asm__ volatile("syscall"
+  if (sp == 0)
+    return -1;
+
+  /* Push arg and entry for the child. */
+  sp -= 1;
+  *sp = (unsigned long)arg;
+  sp -= 1;
+  *sp = (unsigned long)entry;
+
+  __asm__ volatile("syscall\n\t"
+                   "testq %%rax, %%rax\n\t"
+                   "jnz 1f\n\t"
+                   "xorl %%ebp, %%ebp\n\t"
+                   "popq %%rax\n\t"
+                   "popq %%rdi\n\t"
+                   "andq $-16, %%rsp\n\t"
+                   "callq *%%rax\n\t"
+                   "movl %%eax, %%edi\n\t"
+                   "movl $60, %%eax\n\t"
+                   "syscall\n\t"
+                   "hlt\n"
+                   "1:\n"
                    : "=a"(ret)
-                   : "a"(44), "D"((long)entry), "S"((long)stack_top),
-                     "d"((long)arg), "r"(r10), "r"(r8)
+                   : "a"(SYS_clone), "D"((long)flags), "S"((long)sp),
+                     "d"((long)ctid), "r"(r10), "r"(r8)
                    : "rcx", "r11", "memory");
   return ret;
 }
 
 int futex_wait(volatile uint32_t *uaddr, uint32_t expected) {
-  return (int)syscall3(45, (long)uaddr, 0, (long)expected);
+  return (int)syscall6(SYS_futex, (long)uaddr, 0, (long)expected, 0, 0, 0);
 }
 
 int futex_wake(volatile uint32_t *uaddr, uint32_t count) {
-  return (int)syscall3(45, (long)uaddr, 1, (long)count);
+  return (int)syscall6(SYS_futex, (long)uaddr, 1, (long)count, 0, 0, 0);
 }
 
 void thread_exit(int status) {
-  (void)syscall1(46, (long)status);
+  (void)syscall1(SYS_exit, (long)status);
   __builtin_unreachable();
 }
 
 int set_fs_base(unsigned long base) {
-  return (int)syscall1(47, (long)base);
+  return arch_prctl(ARCH_SET_FS, base);
 }

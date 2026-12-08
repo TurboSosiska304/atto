@@ -337,3 +337,77 @@ uint64_t paging_virt_to_phys(uint64_t virt) {
 
   return (entry & PAGING_ADDRESS_MASK) | (virt & (ATTO_PAGE_SIZE - 1));
 }
+
+bool paging_unmap_page_in(uint64_t cr3, uint64_t virt, uint64_t *phys_out) {
+  uint64_t *pml4 = phys_to_virt(cr3 & PAGING_ADDRESS_MASK);
+  uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
+  uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
+  uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);
+  uint16_t pt_index = (uint16_t)((virt >> 12) & 0x1ff);
+  uint64_t entry;
+  uint64_t *pdpt;
+  uint64_t *pd;
+  uint64_t *pt;
+
+  if (phys_out != NULL)
+    *phys_out = 0;
+
+  entry = pml4[pml4_index];
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+  pdpt = table_from_entry(entry);
+  entry = pdpt[pdpt_index];
+  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_HUGE) != 0)
+    return false;
+  pd = table_from_entry(entry);
+  entry = pd[pd_index];
+  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_HUGE) != 0)
+    return false;
+  pt = table_from_entry(entry);
+  entry = pt[pt_index];
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+
+  if (phys_out != NULL)
+    *phys_out = entry & PAGING_ADDRESS_MASK;
+  pt[pt_index] = 0;
+  if ((cr3 & PAGING_ADDRESS_MASK) == (read_cr3() & PAGING_ADDRESS_MASK))
+    __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+  return true;
+}
+
+bool paging_protect_page_in(uint64_t cr3, uint64_t virt, uint64_t set_flags,
+                            uint64_t clear_flags) {
+  uint64_t *pml4 = phys_to_virt(cr3 & PAGING_ADDRESS_MASK);
+  uint16_t pml4_index = (uint16_t)((virt >> 39) & 0x1ff);
+  uint16_t pdpt_index = (uint16_t)((virt >> 30) & 0x1ff);
+  uint16_t pd_index = (uint16_t)((virt >> 21) & 0x1ff);
+  uint16_t pt_index = (uint16_t)((virt >> 12) & 0x1ff);
+  uint64_t entry;
+  uint64_t *pdpt;
+  uint64_t *pd;
+  uint64_t *pt;
+
+  entry = pml4[pml4_index];
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+  pdpt = table_from_entry(entry);
+  entry = pdpt[pdpt_index];
+  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_HUGE) != 0)
+    return false;
+  pd = table_from_entry(entry);
+  entry = pd[pd_index];
+  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_HUGE) != 0)
+    return false;
+  pt = table_from_entry(entry);
+  entry = pt[pt_index];
+  if ((entry & PAGING_PRESENT) == 0)
+    return false;
+
+  entry |= set_flags;
+  entry &= ~clear_flags;
+  pt[pt_index] = entry;
+  if ((cr3 & PAGING_ADDRESS_MASK) == (read_cr3() & PAGING_ADDRESS_MASK))
+    __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
+  return true;
+}
