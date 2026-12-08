@@ -295,6 +295,28 @@ void test_iwl_rx_parse_alive_truncated(void) {
   TEST_ASSERT(iwl_rx_parse_alive(payload, sizeof(payload), &alive) < 0);
 }
 
+void test_iwl_fw_phy_sku_tlv(void) {
+  uint8_t img[256];
+  uint8_t payload[4];
+  struct iwl_fw_summary s;
+  size_t off;
+  int rc;
+
+  memset(img, 0, sizeof(img));
+  memset(payload, 0, sizeof(payload));
+  payload[0] = 0x34;
+  payload[1] = 0x12;
+  payload[2] = 0x00;
+  payload[3] = 0x00;
+  make_header(img, 36, 0, 0);
+  off = sizeof(struct iwl_ucode_tlv_header);
+  off = add_tlv(img, off, 23 /* PHY_SKU */, 4, payload);
+  rc = iwl_fw_parse(img, off, &s);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT(s.has_phy_sku);
+  TEST_ASSERT_EQ_UINT(0x00001234, s.phy_sku);
+}
+
 void test_iwl_fw_padding_at_end(void) {
   uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8 + 3];
   struct iwl_fw_summary s;

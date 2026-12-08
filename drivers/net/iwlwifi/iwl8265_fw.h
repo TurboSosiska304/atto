@@ -28,6 +28,7 @@
 #define IWL_UCODE_TLV_PAGING 32U
 #define IWL_UCODE_TLV_NUM_OF_CPU 27U
 #define IWL_UCODE_TLV_FW_VERSION 36U
+#define IWL_UCODE_TLV_PHY_SKU 23U
 #define IWL_UCODE_TLV_SEC_RT 19U
 #define IWL_UCODE_TLV_SEC_INIT 20U
 #define IWL_UCODE_TLV_SEC_WOWLAN 21U
@@ -73,6 +74,8 @@ struct iwl_fw_summary {
   uint32_t fw_ver_major;
   uint32_t fw_ver_minor;
   uint32_t fw_ver_api;
+  uint32_t phy_sku;
+  uint8_t has_phy_sku;
   char human_readable[65];
 };
 
