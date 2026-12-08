@@ -623,16 +623,39 @@ static bool virtio_gpu_flush(struct virtio_gpu *dev, uint32_t resource_id,
                         VIRTIO_GPU_RESP_OK_NODATA);
 }
 
+/*
+ * Cursor commands carry no response buffer in the virtio-gpu protocol:
+ * the device consumes the request and only updates its cursor state. Queue
+ * a single writable-free descriptor and wait for the used-ring entry so the
+ * shared request buffer can be reused safely.
+ */
 static bool virtio_gpu_cursor_cmd(struct virtio_gpu *dev, const void *req,
                                   size_t req_len) {
-  struct virtio_gpu_ctrl_hdr resp;
+  struct virtio_queue *queue = &dev->cursorq;
+  uint16_t head;
 
-  memset(&resp, 0, sizeof(resp));
-  if (!virtio_gpu_submit(dev, &dev->cursorq, VIRTIO_GPU_QUEUE_CURSOR, req,
-                         req_len, &resp, sizeof(resp)))
+  if (req_len == 0 || req_len > 4096 || queue->size < 1)
     return false;
-  if (resp.type != VIRTIO_GPU_RESP_OK_NODATA) {
-    printk("atto: virtio-gpu: cursor response 0x%x\n", (unsigned int)resp.type);
+
+  memcpy(dev->req, req, req_len);
+  head = (uint16_t)(queue->next_avail % queue->size);
+  queue->next_avail++;
+
+  queue->desc[head].addr = dev->req_phys;
+  queue->desc[head].len = (uint32_t)req_len;
+  queue->desc[head].flags = 0;
+  queue->desc[head].next = 0;
+
+  queue->avail->ring[queue->avail->idx % queue->size] = head;
+  cpu_memory_barrier();
+  queue->avail->idx++;
+  cpu_memory_barrier();
+
+  virtio_notify(dev, queue, VIRTIO_GPU_QUEUE_CURSOR);
+
+  if (!virtio_gpu_wait_used(dev, queue, head)) {
+    printk("atto: virtio-gpu: cursor command timeout type=0x%x\n",
+           (unsigned int)((const struct virtio_gpu_ctrl_hdr *)req)->type);
     return false;
   }
   return true;
