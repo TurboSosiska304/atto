@@ -30,6 +30,7 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - Full GNU symbol versioning and `ldconfig` caching.
 - File-backed `MAP_SHARED` writes and mmap of block devices.
 - Package manager and coreutils; these follow after the dynamic loader.
+- Kernel extensions (`.ao`) and their loader; a separate later milestone.
 
 ## Method
 
