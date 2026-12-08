@@ -68,6 +68,7 @@ int main(int argc, char **argv, char **envp) {
   }
 
   count = read(fd, sector, sizeof(sector));
+  (void)count;
   count = read(fd, check, sizeof(check));
   if (count != (long)sizeof(check)) {
     write(1, "usbtest: verify read failed\n", 28);

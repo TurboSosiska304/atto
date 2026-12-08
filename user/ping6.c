@@ -86,7 +86,6 @@ static int parse_ipv6(const char *text, uint8_t out[16]) {
       parts[7 - i] = parts[count - 1 - i];
     for (i = 0; i < zeros; i++)
       parts[compress + i] = 0;
-    count = 8;
   }
 
   for (index = 0; index < 8; index++) {

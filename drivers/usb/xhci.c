@@ -662,7 +662,6 @@ static bool port_reset(struct xhci_controller *ctrl, uint8_t port) {
     port_write(ctrl, port, value);
     for (timeout = 0; timeout < 1000000; timeout++)
       cpu_relax();
-    value = port_read(ctrl, port);
   }
 
   port_clear_changes(ctrl, port);

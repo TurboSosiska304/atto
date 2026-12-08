@@ -153,7 +153,8 @@ void smp_ap_entry(uint32_t cpu_index) {
 static bool start_ap(struct cpu_local *cpu) {
   struct trampoline_data *data =
       (struct trampoline_data *)phys_to_virt(TRAMPOLINE_DATA);
-  size_t trampoline_size = (size_t)(trampoline_end - trampoline_start);
+  size_t trampoline_size =
+      (size_t)((uintptr_t)trampoline_end - (uintptr_t)trampoline_start);
   uint32_t apic_id = cpu->lapic_id;
   uint32_t loops;
 

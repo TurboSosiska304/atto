@@ -573,16 +573,7 @@ static bool nvme_init_controller(const struct pci_device *device) {
     nn = 1;
 
   for (uint32_t nsid = 1; nsid <= nn; nsid++) {
-    char name[16];
-
-    name[0] = 'n';
-    name[1] = 'v';
-    name[2] = 'm';
-    name[3] = 'e';
-    name[4] = '0';
-    name[5] = 'n';
-    name[6] = (char)('0' + nsid);
-    name[7] = '\0';
+    static const char name[] = "nvme0n1";
 
     if (nvme_init_namespace(ctrl, nsid, name))
       found = true;

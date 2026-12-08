@@ -511,6 +511,7 @@ static bool virtio_net_probe_device(const struct pci_device *pci) {
   uint32_t isr_off = 0;
   uint32_t notify_mul = 0;
   void *bars[6] = {0};
+  bool has_isr = false;
   uint64_t features;
   uint64_t accepted;
   uint8_t status;
@@ -531,8 +532,14 @@ static bool virtio_net_probe_device(const struct pci_device *pci) {
     return false;
   }
 
-  (void)virtio_find_cap(pci, VIRTIO_PCI_CAP_ISR, &isr_bar, &isr_off, NULL,
-                        NULL);
+  if (common_bar >= 6 || notify_bar >= 6 || device_bar >= 6) {
+    printk("atto: virtio-net: invalid PCI BAR index\n");
+    return false;
+  }
+  if (virtio_find_cap(pci, VIRTIO_PCI_CAP_ISR, &isr_bar, &isr_off, NULL,
+                      NULL) &&
+      isr_bar < 6)
+    has_isr = isr_off != 0;
 
   if (!pci_enable_memory(pci) || !pci_enable_bus_master(pci))
     return false;
@@ -540,13 +547,13 @@ static bool virtio_net_probe_device(const struct pci_device *pci) {
   bars[common_bar] = pci_map_bar(pci, common_bar, NULL);
   bars[notify_bar] = pci_map_bar(pci, notify_bar, NULL);
   bars[device_bar] = pci_map_bar(pci, device_bar, NULL);
-  if (isr_bar < 6)
+  if (has_isr)
     bars[isr_bar] = pci_map_bar(pci, isr_bar, NULL);
 
   if (bars[common_bar] == NULL || bars[notify_bar] == NULL ||
       bars[device_bar] == NULL)
     return false;
-  if (isr_off != 0 && bars[isr_bar] == NULL) {
+  if (has_isr && bars[isr_bar] == NULL) {
     /* ISR is optional; continue without it. */
   }
 
@@ -564,7 +571,7 @@ static bool virtio_net_probe_device(const struct pci_device *pci) {
   dev->device_cfg =
       (volatile struct virtio_net_config *)((uint8_t *)bars[device_bar] +
                                             device_off);
-  if (bars[isr_bar] != NULL)
+  if (has_isr && bars[isr_bar] != NULL)
     dev->isr = (volatile uint8_t *)bars[isr_bar] + isr_off;
 
   virtio_reset(dev);
