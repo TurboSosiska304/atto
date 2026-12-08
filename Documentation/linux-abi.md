@@ -21,9 +21,9 @@ numbering is removed; all user programs are rebuilt from source.
 | 10 | mprotect | Page flag update for mapped pages |
 | 11 | munmap | |
 | 12 | brk | Simple user heap |
-| 13 | rt_sigaction | Minimal handler registration |
-| 14 | rt_sigprocmask | Accepts/stores mask minimally |
-| 15 | rt_sigreturn | Stub (no real signal frame delivery) |
+| 13 | rt_sigaction | Handler/flags/restorer/mask; kernel restorer fallback |
+| 14 | rt_sigprocmask | SIG_BLOCK/SIG_UNBLOCK/SIG_SETMASK |
+| 15 | rt_sigreturn | Restores rt_sigframe context/mask/FPU state |
 | 16 | ioctl | `TCGETS`/`TCSETS*`/`TIOCGWINSZ` |
 | 21 | access | Existence/permission check |
 | 22 | pipe | |
@@ -78,7 +78,7 @@ numbering is removed; all user programs are rebuilt from source.
 | 229 | clock_getres | |
 | 230 | clock_nanosleep | |
 | 231 | exit_group | |
-| 234 | tgkill | Mapped to signal delivery |
+| 234 | tgkill | Thread-targeted signal delivery |
 | 257 | openat | `AT_FDCWD` and absolute paths |
 | 258 | mkdirat | `AT_FDCWD` |
 | 262 | newfstatat | `AT_FDCWD`/absolute paths |
@@ -115,8 +115,11 @@ private syscalls outside the Linux range:
 ## Limitations
 
 - No file-backed mmap, no shared memory, no `mremap`.
-- No full signal frame delivery (`rt_sigreturn` is a stub); signal handlers are
-  minimal legacy-style handlers.
+- Signal delivery supports Linux x86_64 `rt_sigframe`/`rt_sigreturn` for
+  handlers installed with `rt_sigaction` (see `Documentation/signals.md`).
+  Delivery is checked on syscall return to user mode. `sigaltstack`,
+  `SA_RESTART`, reliable queued signals, and full job-control stop/continue
+  semantics are not implemented.
 - No symlinks/hardlinks/rename (`readlink*`/`rename*`/`link*` return ENOSYS or EINVAL).
 - `getrandom` is deterministic fallback, not a CSPRNG.
 - `ppoll`/`pselect6` do not apply signal masks.

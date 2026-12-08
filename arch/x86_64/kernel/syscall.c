@@ -17,6 +17,7 @@
 #include <atto/pipe.h>
 #include <atto/printk.h>
 #include <atto/sched.h>
+#include <atto/signal.h>
 #include <atto/smp.h>
 #include <atto/socket.h>
 #include <atto/stat.h>
@@ -2526,42 +2527,85 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
 
 static int64_t syscall_rt_sigaction(uint64_t sig, const void *act, void *oldact,
                                     uint64_t sigsetsize) {
-  (void)sigsetsize;
-  if (oldact != NULL) {
-    struct linux_sigaction sa;
-    if (!valid_user_pointer(oldact, sizeof(sa)))
-      return -EFAULT;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = (uint64_t)task_set_signal_handler((int)sig, (uint64_t)-1);
-    /* restore original */
-    task_set_signal_handler((int)sig, sa.sa_handler);
-    cpu_stac();
-    memcpy(oldact, &sa, sizeof(sa));
-    cpu_clac();
-  }
+  struct linux_sigaction old;
+  struct linux_sigaction sa;
+  uint64_t old_handler = SIG_DFL;
+  uint64_t old_flags = 0;
+  uint64_t old_restorer = 0;
+  uint64_t old_mask = 0;
+
+  if (sigsetsize != sizeof(uint64_t) && sigsetsize != 0)
+    return -EINVAL;
+
   if (act != NULL) {
-    struct linux_sigaction sa;
     if (!valid_user_pointer(act, sizeof(sa)))
       return -EFAULT;
     cpu_stac();
     memcpy(&sa, act, sizeof(sa));
     cpu_clac();
-    (void)task_set_signal_handler((int)sig, sa.sa_handler);
+    if (sa.sa_handler != SIG_DFL && sa.sa_handler != SIG_IGN) {
+      if (sa.sa_handler >= USER_ADDRESS_LIMIT)
+        return -EFAULT;
+      if ((sa.sa_flags & SA_RESTORER) == 0 || sa.sa_restorer == 0) {
+        sa.sa_restorer = USER_SIGRETURN_TRAMPOLINE;
+        sa.sa_flags |= SA_RESTORER;
+      }
+      if (sa.sa_restorer >= USER_ADDRESS_LIMIT)
+        return -EINVAL;
+    }
+  }
+
+  if (task_sigaction((int)sig, act != NULL ? sa.sa_handler : (uint64_t)-1,
+                     act != NULL ? sa.sa_flags : 0,
+                     act != NULL ? sa.sa_restorer : 0,
+                     act != NULL ? sa.sa_mask : 0, &old_handler, &old_flags,
+                     &old_restorer, &old_mask) < 0)
+    return -EINVAL;
+
+  if (oldact != NULL) {
+    if (!valid_user_pointer(oldact, sizeof(old)))
+      return -EFAULT;
+    memset(&old, 0, sizeof(old));
+    old.sa_handler = old_handler;
+    old.sa_flags = old_flags;
+    old.sa_restorer = old_restorer;
+    old.sa_mask = old_mask;
+    cpu_stac();
+    memcpy(oldact, &old, sizeof(old));
+    cpu_clac();
   }
   return 0;
 }
 
 static int64_t syscall_rt_sigprocmask(uint64_t how, const void *set,
                                       void *oldset, uint64_t sigsetsize) {
-  (void)how;
-  (void)set;
-  (void)sigsetsize;
-  if (oldset != NULL) {
-    uint64_t zero = 0;
-    if (!valid_user_pointer(oldset, sizeof(zero)))
+  uint64_t oldmask = 0;
+  uint64_t mask = 0;
+
+  if (sigsetsize != sizeof(uint64_t) && sigsetsize != 0)
+    return -EINVAL;
+
+  if (set != NULL) {
+    if (sigsetsize == 0)
+      return -EINVAL;
+    if (!valid_user_pointer(set, sizeof(mask)))
       return -EFAULT;
     cpu_stac();
-    memcpy(oldset, &zero, sizeof(zero));
+    memcpy(&mask, set, sizeof(mask));
+    cpu_clac();
+    if (task_sigprocmask((int)how, mask, &oldmask) < 0)
+      return -EINVAL;
+  } else {
+    (void)task_sigprocmask(SIG_SETMASK, 0, &oldmask);
+    /* restore - query only */
+    (void)task_sigprocmask(SIG_SETMASK, oldmask, NULL);
+  }
+
+  if (oldset != NULL) {
+    if (!valid_user_pointer(oldset, sizeof(oldmask)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(oldset, &oldmask, sizeof(oldmask));
     cpu_clac();
   }
   return 0;
@@ -2691,7 +2735,12 @@ void syscall_dispatch(struct syscall_frame *frame) {
                                  (void *)frame->arg3, frame->arg4);
     break;
   case SYS_rt_sigreturn:
-    ret = 0; /* no real signal frame delivery yet */
+    ret = task_rt_sigreturn(frame);
+    if (ret == 0) {
+      /* rt_sigreturn restored frame->number (rax) already. */
+      task_deliver_signals_syscall(frame);
+      return;
+    }
     break;
   case SYS_ioctl:
     ret = syscall_ioctl(frame->arg1, frame->arg2, frame->arg3);
@@ -2900,7 +2949,7 @@ void syscall_dispatch(struct syscall_frame *frame) {
     task_exit_group((int)frame->arg1);
     return;
   case SYS_tgkill:
-    ret = task_send_signal((int)frame->arg2, (int)frame->arg3);
+    ret = task_tgkill((int)frame->arg1, (int)frame->arg2, (int)frame->arg3);
     break;
   case SYS_openat:
     ret = syscall_openat((int)frame->arg1, (const char *)frame->arg2,
@@ -2985,4 +3034,5 @@ void syscall_dispatch(struct syscall_frame *frame) {
   }
 
   frame->number = (uint64_t)ret;
+  task_deliver_signals_syscall(frame);
 }
