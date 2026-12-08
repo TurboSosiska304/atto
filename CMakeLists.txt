@@ -742,6 +742,7 @@ add_custom_command(
           -nostdlib
           -fuse-ld=lld
           -Wl,-pie
+          -Wl,--no-dynamic-linker
           -Wl,-e,_start
           -Wl,--build-id=none
           -o "${ATTO_PIETEST_ELF}"
