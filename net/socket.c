@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/errno.h>
+#include <atto/lapic.h>
 #include <atto/net.h>
 #include <atto/sched.h>
 #include <atto/socket.h>
@@ -628,8 +629,8 @@ int net_socket_setsockopt(struct net_socket *socket, int level, int option,
     } else {
       return -EINVAL;
     }
-    /* Nominal 100 ticks per second. */
-    ticks = sec * 100U + (usec + 9999U) / 10000U;
+    ticks = sec * LAPIC_TIMER_HZ + (usec + (1000000U / LAPIC_TIMER_HZ) - 1U) /
+                                       (1000000U / LAPIC_TIMER_HZ);
     if (option == SO_RCVTIMEO)
       socket->rcv_timeout_ticks = ticks;
     else
@@ -667,8 +668,8 @@ int net_socket_getsockopt(struct net_socket *socket, int level, int option,
                                            : socket->snd_timeout_ticks;
     uint64_t tv[2];
 
-    tv[0] = ticks / 100U;
-    tv[1] = (ticks % 100U) * 10000U;
+    tv[0] = ticks / LAPIC_TIMER_HZ;
+    tv[1] = (ticks % LAPIC_TIMER_HZ) * (1000000U / LAPIC_TIMER_HZ);
     if (*length > sizeof(tv))
       *length = sizeof(tv);
     memcpy(value, tv, *length);

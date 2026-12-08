@@ -133,6 +133,9 @@ jobs:
       - name: Debug Linux ABI check
         run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug timer calibration check
+        run: ./tools/timer-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug static musl check
         run: ./tools/musl-check.sh build/x86_64-debug/atto.iso
 
