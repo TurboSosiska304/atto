@@ -130,6 +130,9 @@ jobs:
       - name: L2 IPv6 e1000 (tap/bridge, sudo)
         run: sudo ./tools/l2-check6.sh build/x86_64-debug/atto.iso e1000
 
+      - name: DHCP renew/rebind (tap/bridge, sudo)
+        run: sudo ./tools/dhcp-renew-check.sh build/x86_64-debug/atto.iso
+
       - name: Release smoke
         run: ./tools/smoke.sh build/x86_64-release/atto.iso boot
 
