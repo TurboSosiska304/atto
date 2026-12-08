@@ -70,6 +70,9 @@ jobs:
       - name: Shell check
         run: ./tools/shell-check.sh build/x86_64-debug/atto.iso
 
+      - name: PS/2 keyboard check
+        run: ./tools/ps2-kbd-check.sh build/x86_64-debug/atto.iso
+
       - name: SMP 1 and 4 CPU check
         run: |
           ./tools/smp-check.sh build/x86_64-debug/atto.iso 1

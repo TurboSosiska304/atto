@@ -922,6 +922,12 @@ add_custom_target(ps2-check
   USES_TERMINAL
 )
 
+add_custom_target(ps2-kbd-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ps2-kbd-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
 add_custom_target(pointer-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/pointer-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
