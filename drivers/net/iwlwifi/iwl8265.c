@@ -145,11 +145,17 @@ static void iwl8265_dump_state(struct iwl8265 *dev) {
          dev->fw_loaded ? "yes" : "no", dev->fw_started ? "yes" : "no",
          dev->fw_name[0] != '\0' ? dev->fw_name : "(none)");
   if (dev->fw_loaded) {
-    printk(
-        "atto: iwl8265 diag fw major=%u minor=%u api=%u build=0x%x tlvs=%u\n",
-        (unsigned int)dev->fw.major, (unsigned int)dev->fw.minor,
-        (unsigned int)dev->fw.api, (unsigned int)dev->fw.build,
-        (unsigned int)dev->fw.tlv_count);
+    printk("atto: iwl8265 diag fw hdr major=%u minor=%u api=%u build=0x%x "
+           "tlvs=%u\n",
+           (unsigned int)dev->fw.major, (unsigned int)dev->fw.minor,
+           (unsigned int)dev->fw.api, (unsigned int)dev->fw.build,
+           (unsigned int)dev->fw.tlv_count);
+    if (dev->fw.has_fw_version) {
+      printk("atto: iwl8265 diag fw ver major=%u minor=%u api=%u\n",
+             (unsigned int)dev->fw.fw_ver_major,
+             (unsigned int)dev->fw.fw_ver_minor,
+             (unsigned int)dev->fw.fw_ver_api);
+    }
     printk("atto: iwl8265 diag fw sections inst=%u data=%u init=%u "
            "init_data=%u boot=%u paging=%u cpu=%u\n",
            (unsigned int)dev->fw.inst_sections,
@@ -159,6 +165,16 @@ static void iwl8265_dump_state(struct iwl8265 *dev) {
            (unsigned int)dev->fw.boot_sections,
            (unsigned int)dev->fw.paging_sections,
            (unsigned int)dev->fw.num_of_cpu);
+    printk("atto: iwl8265 diag fw sec rt=%u(%u) init=%u(%u) wowlan=%u(%u) "
+           "rtf=%u(%u)\n",
+           (unsigned int)dev->fw.sec_rt_sections,
+           (unsigned int)dev->fw.sec_rt_bytes,
+           (unsigned int)dev->fw.sec_init_sections,
+           (unsigned int)dev->fw.sec_init_bytes,
+           (unsigned int)dev->fw.sec_wowlan_sections,
+           (unsigned int)dev->fw.sec_wowlan_bytes,
+           (unsigned int)dev->fw.sec_rtf_sections,
+           (unsigned int)dev->fw.sec_rtf_bytes);
   }
 }
 

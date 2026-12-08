@@ -60,8 +60,19 @@ struct iwl_fw_summary {
   uint32_t init_data_sections;
   uint32_t boot_sections;
   uint32_t paging_sections;
+  uint32_t sec_rt_sections;
+  uint32_t sec_init_sections;
+  uint32_t sec_wowlan_sections;
+  uint32_t sec_rtf_sections;
+  uint32_t sec_rt_bytes;
+  uint32_t sec_init_bytes;
+  uint32_t sec_wowlan_bytes;
+  uint32_t sec_rtf_bytes;
   uint32_t num_of_cpu;
   uint8_t has_fw_version;
+  uint32_t fw_ver_major;
+  uint32_t fw_ver_minor;
+  uint32_t fw_ver_api;
   char human_readable[65];
 };
 
