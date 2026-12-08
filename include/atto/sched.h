@@ -27,9 +27,9 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
                               uint64_t stack, unsigned int quantum);
 struct task *task_fork_current(uint64_t cr3,
                                const struct user_context *context);
-struct task *task_clone_current(uint64_t user_stack, uint64_t user_entry,
-                                uint64_t user_arg, uint64_t tls_base,
-                                uint32_t *ctid);
+struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
+                                uint64_t ptid, uint64_t ctid, uint64_t tls,
+                                const struct user_context *context);
 void task_set_init(struct task *task);
 bool task_current_is_init(void);
 
@@ -54,6 +54,13 @@ uint64_t task_current_fs_base(void);
 void task_set_fs_base(uint64_t base);
 
 int task_wait_for_child(int *status);
+int task_wait4(int pid, int *status, int options);
+uint32_t task_current_ppid(void);
+int task_current_set_tid_address(uint32_t *tidptr);
+uint64_t task_current_brk(void);
+uint64_t task_set_current_brk(uint64_t brk);
+uint64_t task_current_mmap_next(void);
+void task_set_current_mmap_next(uint64_t next);
 struct file *task_get_file(int fd);
 int task_alloc_file(struct file *file);
 int task_close_file(int fd);
@@ -65,4 +72,5 @@ int64_t task_futex_wait(uint32_t *uaddr, uint32_t expected);
 int64_t task_futex_wake(uint32_t *uaddr, uint32_t count);
 
 ATTO_NORETURN void task_exit(int status);
+ATTO_NORETURN void task_exit_group(int status);
 ATTO_NORETURN void task_exit_thread(int status);
