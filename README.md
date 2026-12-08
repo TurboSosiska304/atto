@@ -277,7 +277,8 @@ See [Documentation/storage.md](Documentation/storage.md),
 [Documentation/dhcp-dns.md](Documentation/dhcp-dns.md),
 [Documentation/ipv6.md](Documentation/ipv6.md),
 [Documentation/release.md](Documentation/release.md),
-[Documentation/ci.md](Documentation/ci.md), and
+[Documentation/ci.md](Documentation/ci.md),
+[Documentation/linux-abi.md](Documentation/linux-abi.md), and
 [Documentation/modules.md](Documentation/modules.md) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
