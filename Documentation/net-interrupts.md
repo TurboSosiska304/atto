@@ -12,9 +12,12 @@ fallback:
   virtqueue (`queue 0`) to use MSI-X table entry 0, and leaves the TX queue
   on `0xffff` (no interrupt). TX completion is reclaimed by the normal poll
   path.
-- **e1000**: allocates an IDT vector with `irq_alloc()`, enables MSI with
-  `pci_msi_enable()` (QEMU's 82540EM exposes MSI, not MSI-X), masks all
-  causes, reads `ICR` to clear stale state, then unmasks `RXT0` in `IMS`.
+- **e1000**: allocates an IDT vector with `irq_alloc()`, tries MSI with
+  `pci_msi_enable()`, masks all causes, reads `ICR` to clear stale state, and
+  unmasks `RXT0` in `IMS`. Whether this works depends on the PCI device
+  exposing an MSI capability: QEMU's 82540EM model does not, so there the
+  driver logs `atto: e1000 msi unavailable, using polling` and keeps the
+  polling path. Real e1000e/I219 hardware with MSI is not tested yet.
 
 The interrupt handler runs with interrupts disabled (the common IRQ
 dispatcher in `arch/x86_64/kernel/irq.c` calls the handler, then sends LAPIC
@@ -74,6 +77,8 @@ Counters are per-driver (`rx_irq_count`) and are not reset after boot.
 - No NAPI-style budget; `net_poll()` drains all available RX descriptors.
 - No IRQ affinity / per-CPU queues.
 - No MSI-X vector spreading across multiple queues.
+- e1000 MSI is implemented but only exercised on hardware that exposes the
+  capability; QEMU's 82540EM does not.
 - The network stack itself is still single-owner by convention (process
   context pollers); this change does not make socket/TCP fully SMP-safe.
 
@@ -83,5 +88,8 @@ Counters are per-driver (`rx_irq_count`) and are not reset after boot.
 ./tools/msi-check.sh build/atto.iso
 ```
 
-The check boots QEMU q35 with virtio-net and e1000, exercises traffic, and
-requires both the MSI-enabled marker and the first RX interrupt marker.
+The check boots QEMU q35 with virtio-net and e1000 and exercises traffic.
+virtio-net must report MSI-X plus its first RX interrupt. e1000 must either
+report MSI plus its first RX interrupt, or explicitly report that MSI is
+unavailable and network traffic then proves the polling fallback. QEMU's
+82540EM currently takes the second path; e1000 MSI needs hardware validation.

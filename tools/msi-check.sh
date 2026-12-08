@@ -89,8 +89,6 @@ check_e1000() {
     -device e1000,netdev=net0 >"$log" 2>&1 || true
 
   for marker in \
-    "atto: e1000 msi vector=" \
-    "atto: e1000 msi rx-irq=1 vector=" \
     "atto: e1000 ready mac=" \
     "udp echo ok"; do
     if ! grep -q "$marker" "$log"; then
@@ -99,6 +97,23 @@ check_e1000() {
       exit 1
     fi
   done
+
+  if grep -q "atto: e1000 msi rx-irq=1 vector=" "$log"; then
+    grep -q "atto: e1000 msi vector=" "$log" || {
+      echo "msi-check: e1000 IRQ without the MSI marker" >&2
+      cat "$log" >&2
+      exit 1
+    }
+    echo "msi-check: e1000 MSI enabled and delivering RX interrupts"
+  elif grep -q "atto: e1000 msi unavailable, using polling" "$log"; then
+    # QEMU's 82540EM model exposes no PCI MSI capability. The driver must say
+    # so and keep working through polling; e1000 MSI needs real hardware.
+    echo "msi-check: e1000 MSI unavailable on this device, polling fallback verified"
+  else
+    echo "msi-check: e1000 did not report MSI or an explicit fallback" >&2
+    cat "$log" >&2
+    exit 1
+  fi
 }
 
 check_virtio
