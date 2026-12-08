@@ -1,0 +1,132 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "../drivers/net/iwlwifi/iwl8265_fw.h"
+#include "test.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+static void wr_le32(uint8_t *p, uint32_t v) {
+  p[0] = (uint8_t)(v & 0xffU);
+  p[1] = (uint8_t)((v >> 8) & 0xffU);
+  p[2] = (uint8_t)((v >> 16) & 0xffU);
+  p[3] = (uint8_t)((v >> 24) & 0xffU);
+}
+
+static void make_header(uint8_t *buf, uint32_t major, uint32_t minor,
+                        uint32_t api) {
+  uint32_t ver =
+      ((major & 0xffU) << 24) | ((minor & 0xfffU) << 12) | (api & 0xfffU);
+  memset(buf, 0, sizeof(struct iwl_ucode_tlv_header));
+  wr_le32(buf + 0, 0);
+  wr_le32(buf + 4, IWL_UCODE_TLV_MAGIC);
+  memcpy(buf + 8, "iwlwifi-8265-36.ucode", 21);
+  wr_le32(buf + 72, ver);
+  wr_le32(buf + 76, 0x1234);
+}
+
+static size_t add_tlv(uint8_t *buf, size_t off, uint32_t type, uint32_t len,
+                      const void *payload) {
+  size_t pad = (4U - (len & 3U)) & 3U;
+  wr_le32(buf + off, type);
+  wr_le32(buf + off + 4, len);
+  if (payload != NULL && len > 0)
+    memcpy(buf + off + 8, payload, len);
+  if (pad != 0)
+    memset(buf + off + 8 + len, 0, pad);
+  return off + 8 + len + pad;
+}
+
+void test_iwl_fw_header_only(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header)];
+  struct iwl_fw_summary s;
+  int rc;
+
+  make_header(img, 36, 0x0abc, 17);
+  rc = iwl_fw_parse(img, sizeof(img), &s);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT(s.valid);
+  TEST_ASSERT_EQ_UINT(36, s.major);
+  TEST_ASSERT_EQ_UINT(0x0abc, s.minor);
+  TEST_ASSERT_EQ_UINT(17, s.api);
+  TEST_ASSERT_EQ_UINT(0x1234, s.build);
+  TEST_ASSERT_EQ_UINT(0, s.tlv_count);
+  TEST_ASSERT(strcmp(s.human_readable, "iwlwifi-8265-36.ucode") == 0);
+}
+
+void test_iwl_fw_tlvs(void) {
+  uint8_t img[256];
+  uint8_t payload[8];
+  uint32_t num_cpu = 2;
+  struct iwl_fw_summary s;
+  size_t off;
+  int rc;
+
+  memset(img, 0, sizeof(img));
+  make_header(img, 36, 1, 22);
+  off = sizeof(struct iwl_ucode_tlv_header);
+  memset(payload, 0xaa, sizeof(payload));
+  off = add_tlv(img, off, IWL_UCODE_TLV_INST, 8, payload);
+  off = add_tlv(img, off, IWL_UCODE_TLV_DATA, 4, payload);
+  off = add_tlv(img, off, IWL_UCODE_TLV_NUM_OF_CPU, 4, &num_cpu);
+  off = add_tlv(img, off, IWL_UCODE_TLV_FW_VERSION, 0, NULL);
+
+  rc = iwl_fw_parse(img, off, &s);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(4, s.tlv_count);
+  TEST_ASSERT_EQ_UINT(1, s.inst_sections);
+  TEST_ASSERT_EQ_UINT(1, s.data_sections);
+  TEST_ASSERT_EQ_UINT(2, s.num_of_cpu);
+  TEST_ASSERT_EQ_UINT(1, s.has_fw_version);
+}
+
+void test_iwl_fw_bad_magic(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header)];
+  struct iwl_fw_summary s;
+
+  make_header(img, 36, 1, 22);
+  wr_le32(img + 4, 0xdeadbeefU);
+  TEST_ASSERT_EQ_INT(-2, iwl_fw_parse(img, sizeof(img), &s));
+}
+
+void test_iwl_fw_bad_zero(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header)];
+  struct iwl_fw_summary s;
+
+  make_header(img, 36, 1, 22);
+  wr_le32(img + 0, 1);
+  TEST_ASSERT_EQ_INT(-2, iwl_fw_parse(img, sizeof(img), &s));
+}
+
+void test_iwl_fw_truncated_header(void) {
+  uint8_t img[16];
+  struct iwl_fw_summary s;
+
+  memset(img, 0, sizeof(img));
+  TEST_ASSERT_EQ_INT(-1, iwl_fw_parse(img, sizeof(img), &s));
+  TEST_ASSERT_EQ_INT(-1, iwl_fw_parse(NULL, 0, &s));
+}
+
+void test_iwl_fw_truncated_tlv(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 8];
+  struct iwl_fw_summary s;
+
+  memset(img, 0, sizeof(img));
+  make_header(img, 36, 1, 22);
+  wr_le32(img + sizeof(struct iwl_ucode_tlv_header), IWL_UCODE_TLV_INST);
+  wr_le32(img + sizeof(struct iwl_ucode_tlv_header) + 4, 100);
+  TEST_ASSERT_EQ_INT(-4, iwl_fw_parse(img, sizeof(img), &s));
+}
+
+void test_iwl_fw_trailing_garbage(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 2];
+
+  memset(img, 0, sizeof(img));
+  make_header(img, 36, 1, 22);
+  img[sizeof(struct iwl_ucode_tlv_header)] = 0;
+  img[sizeof(struct iwl_ucode_tlv_header) + 1] = 1;
+  TEST_ASSERT_EQ_INT(-6, iwl_fw_parse(img, sizeof(img), NULL));
+}

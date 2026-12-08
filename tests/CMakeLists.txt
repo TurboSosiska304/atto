@@ -18,9 +18,11 @@ add_executable(atto-unit-tests
   test_string.c
   test_page_ref.c
   test_checksum.c
+  test_iwl_fw.c
   ${ATTO_ROOT}/lib/string.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
+  ${ATTO_ROOT}/drivers/net/iwlwifi/iwl8265_fw.c
 )
 
 target_include_directories(atto-unit-tests PRIVATE

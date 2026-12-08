@@ -9,6 +9,7 @@
 #include <atto/console.h>
 #include <atto/cpu.h>
 #include <atto/e1000.h>
+#include <atto/iwl8265.h>
 #include <atto/ext2.h>
 #include <atto/gdt.h>
 #include <atto/initramfs.h>
@@ -334,6 +335,7 @@ void kernel_main(const struct boot_info *info) {
   (void)xhci_init();
   (void)e1000_init();
   (void)virtio_net_init();
+  (void)iwl8265_init();
   (void)virtio_gpu_init();
   if (hda_init()) {
 #ifdef CONFIG_ATTO_TEST_AUDIO

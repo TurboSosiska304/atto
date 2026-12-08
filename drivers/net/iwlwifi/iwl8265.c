@@ -1,0 +1,424 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/*
+ * Intel Wireless 8265 (8086:24fd) - stage A skeleton.
+ *
+ * Hardware sequences are based on the OpenBSD iwm driver (8000 family)
+ * register definitions in if_iwmreg.h (BSD-licensed, see README.atto).
+ * This C file is atto-native and does not copy OpenBSD .c code.
+ *
+ * NOT HARDWARE-VERIFIED. All hardware steps are bounded by timeouts and
+ * fail safely.
+ */
+
+#include <atto/cpu.h>
+#include <atto/dma.h>
+#include <atto/errno.h>
+#include <atto/irq.h>
+#include <atto/iwl8265.h>
+#include <atto/mmio.h>
+#include <atto/pci.h>
+#include <atto/printk.h>
+#include <atto/string.h>
+#include <atto/vfs.h>
+
+#include "iwl8265_fw.h"
+#include "iwl8265_hw.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define IWL8265_VENDOR 0x8086U
+#define IWL8265_DEVICE 0x24fdU
+
+#define IWL8265_CMD_RING_SIZE 32U
+#define IWL8265_RX_RING_SIZE 32U
+#define IWL8265_CMD_BUF_SIZE 256U
+#define IWL8265_RX_BUF_SIZE 4096U
+
+#define IWL8265_TIMEOUT_SPINS 1000000U
+
+struct iwl8265_dma_ring {
+  void *descs;
+  uint64_t descs_phys;
+  size_t descs_size;
+  void *bufs;
+  uint64_t bufs_phys;
+  size_t bufs_size;
+  uint16_t count;
+  uint16_t head;
+  uint16_t tail;
+};
+
+struct iwl8265 {
+  const struct pci_device *pci;
+  volatile uint8_t *regs;
+  size_t regs_size;
+  int irq_vector;
+  bool msi_enabled;
+  volatile bool irq_pending;
+  volatile uint64_t irq_count;
+  struct iwl8265_dma_ring cmd;
+  struct iwl8265_dma_ring rx;
+  struct iwl_fw_summary fw;
+  bool fw_loaded;
+  bool fw_started;
+  char fw_name[64];
+};
+
+static struct iwl8265 g_iwl8265;
+
+static uint32_t iwl_read32(struct iwl8265 *dev, uint32_t offset) {
+  return *(volatile uint32_t *)(dev->regs + offset);
+}
+
+static void iwl_write32(struct iwl8265 *dev, uint32_t offset, uint32_t value) {
+  *(volatile uint32_t *)(dev->regs + offset) = value;
+  cpu_memory_barrier();
+}
+
+static void iwl8265_irq(void *context) {
+  struct iwl8265 *dev = (struct iwl8265 *)context;
+  uint32_t inta;
+  uint32_t fh;
+
+  if (dev == NULL || dev->regs == NULL)
+    return;
+
+  inta = iwl_read32(dev, IWM_CSR_INT);
+  if (inta == 0 || inta == 0xffffffffU)
+    return;
+
+  /* Ack. */
+  iwl_write32(dev, IWM_CSR_INT, inta);
+  fh = iwl_read32(dev, IWM_CSR_FH_INT_STATUS);
+  if (fh != 0)
+    iwl_write32(dev, IWM_CSR_FH_INT_STATUS, fh);
+
+  dev->irq_pending = true;
+  dev->irq_count++;
+}
+
+static void iwl8265_dump_state(struct iwl8265 *dev) {
+  uint32_t hw_rev = 0;
+  uint32_t gp = 0;
+  uint32_t inta_mask = 0;
+
+  if (dev == NULL || dev->regs == NULL) {
+    printk("atto: iwl8265 diag: not mapped\n");
+    return;
+  }
+
+  hw_rev = iwl_read32(dev, IWM_CSR_HW_REV);
+  gp = iwl_read32(dev, IWM_CSR_GP_CNTRL);
+  inta_mask = iwl_read32(dev, IWM_CSR_INT_MASK);
+
+  printk("atto: iwl8265 diag pci=%02x:%02x.%x id=%04x:%04x\n",
+         (unsigned int)dev->pci->bus, (unsigned int)dev->pci->slot,
+         (unsigned int)dev->pci->function, (unsigned int)dev->pci->vendor_id,
+         (unsigned int)dev->pci->device_id);
+  printk("atto: iwl8265 diag bar0=%p size=0x%lx msi=%s vector=%d irqs=%lu\n",
+         (void *)dev->regs, (unsigned long)dev->regs_size,
+         dev->msi_enabled ? "on" : "off", dev->irq_vector,
+         (unsigned long)dev->irq_count);
+  printk("atto: iwl8265 diag hw_rev=0x%x gp_cntrl=0x%x int_mask=0x%x\n",
+         (unsigned int)hw_rev, (unsigned int)gp, (unsigned int)inta_mask);
+  printk("atto: iwl8265 diag fw_loaded=%s fw_started=%s name=%s\n",
+         dev->fw_loaded ? "yes" : "no", dev->fw_started ? "yes" : "no",
+         dev->fw_name[0] != '\0' ? dev->fw_name : "(none)");
+  if (dev->fw_loaded) {
+    printk(
+        "atto: iwl8265 diag fw major=%u minor=%u api=%u build=0x%x tlvs=%u\n",
+        (unsigned int)dev->fw.major, (unsigned int)dev->fw.minor,
+        (unsigned int)dev->fw.api, (unsigned int)dev->fw.build,
+        (unsigned int)dev->fw.tlv_count);
+    printk("atto: iwl8265 diag fw sections inst=%u data=%u init=%u "
+           "init_data=%u boot=%u paging=%u cpu=%u\n",
+           (unsigned int)dev->fw.inst_sections,
+           (unsigned int)dev->fw.data_sections,
+           (unsigned int)dev->fw.init_sections,
+           (unsigned int)dev->fw.init_data_sections,
+           (unsigned int)dev->fw.boot_sections,
+           (unsigned int)dev->fw.paging_sections,
+           (unsigned int)dev->fw.num_of_cpu);
+  }
+}
+
+static void iwl8265_free_ring(struct iwl8265_dma_ring *ring) {
+  if (ring->descs != NULL) {
+    dma_free(ring->descs, ring->descs_size);
+    ring->descs = NULL;
+  }
+  if (ring->bufs != NULL) {
+    dma_free(ring->bufs, ring->bufs_size);
+    ring->bufs = NULL;
+  }
+  ring->descs_phys = 0;
+  ring->bufs_phys = 0;
+  ring->descs_size = 0;
+  ring->bufs_size = 0;
+  ring->count = 0;
+  ring->head = 0;
+  ring->tail = 0;
+}
+
+static bool iwl8265_alloc_ring(struct iwl8265_dma_ring *ring, uint16_t count,
+                               size_t desc_size, size_t buf_size) {
+  size_t descs_size = (size_t)count * desc_size;
+  size_t bufs_size = (size_t)count * buf_size;
+
+  ring->descs = dma_alloc(descs_size, &ring->descs_phys);
+  if (ring->descs == NULL)
+    return false;
+  ring->descs_size = descs_size;
+
+  ring->bufs = dma_alloc(bufs_size, &ring->bufs_phys);
+  if (ring->bufs == NULL) {
+    iwl8265_free_ring(ring);
+    return false;
+  }
+  ring->bufs_size = bufs_size;
+  ring->count = count;
+  return true;
+}
+
+static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
+  struct vfs_node *node;
+  uint8_t *buf;
+  size_t size;
+  size_t read = 0;
+  int rc;
+
+  if (dev == NULL || path == NULL)
+    return -EINVAL;
+
+  node = vfs_lookup(path);
+  if (node == NULL) {
+    printk("atto: iwl8265 firmware not found: %s\n", path);
+    return -ENOENT;
+  }
+  if (node->type != VFS_FILE || node->size == 0) {
+    printk("atto: iwl8265 firmware invalid node: %s\n", path);
+    return -EINVAL;
+  }
+
+  size = node->size;
+  buf = (uint8_t *)dma_alloc(size, NULL);
+  if (buf == NULL) {
+    if (node->data == NULL)
+      return -ENOMEM;
+    /* Fall back: parse in place (initramfs-backed node). */
+    buf = node->data;
+  } else if (node->data != NULL) {
+    memcpy(buf, node->data, size);
+  } else {
+    int n = vfs_read(node, buf, size, 0);
+    if (n < 0 || (size_t)n != size) {
+      printk("atto: iwl8265 firmware read failed: %s rc=%d\n", path, n);
+      dma_free(buf, size);
+      return -EIO;
+    }
+  }
+
+  rc = iwl_fw_parse(buf, size, &dev->fw);
+  if (rc != 0) {
+    printk("atto: iwl8265 firmware parse failed: %s rc=%d size=%lu\n", path, rc,
+           (unsigned long)size);
+    if (buf != node->data)
+      dma_free(buf, size);
+    return -EINVAL;
+  }
+
+  dev->fw_loaded = true;
+  {
+    size_t n = 0;
+    while (path[n] != '\0' && n + 1 < sizeof(dev->fw_name)) {
+      dev->fw_name[n] = path[n];
+      n++;
+    }
+    dev->fw_name[n] = '\0';
+  }
+
+  printk("atto: iwl8265 firmware parsed %s size=%lu major=%u minor=%u api=%u "
+         "build=0x%x tlvs=%u\n",
+         path, (unsigned long)size, (unsigned int)dev->fw.major,
+         (unsigned int)dev->fw.minor, (unsigned int)dev->fw.api,
+         (unsigned int)dev->fw.build, (unsigned int)dev->fw.tlv_count);
+  printk(
+      "atto: iwl8265 firmware sections inst=%u data=%u init=%u init_data=%u "
+      "boot=%u paging=%u cpu=%u\n",
+      (unsigned int)dev->fw.inst_sections, (unsigned int)dev->fw.data_sections,
+      (unsigned int)dev->fw.init_sections,
+      (unsigned int)dev->fw.init_data_sections,
+      (unsigned int)dev->fw.boot_sections,
+      (unsigned int)dev->fw.paging_sections, (unsigned int)dev->fw.num_of_cpu);
+
+  if (buf != node->data)
+    dma_free(buf, size);
+  (void)read;
+  return 0;
+}
+
+static bool iwl8265_hw_stop(struct iwl8265 *dev) {
+  /* Mask and ack interrupts; do not touch device further if not mapped. */
+  if (dev == NULL || dev->regs == NULL)
+    return false;
+
+  iwl_write32(dev, IWM_CSR_INT_MASK, 0);
+  iwl_write32(dev, IWM_CSR_INT, 0xffffffffU);
+  iwl_write32(dev, IWM_CSR_FH_INT_STATUS, 0xffffffffU);
+  return true;
+}
+
+/*
+ * Stage A safe hardware check (NOT a full bring-up).
+ *
+ * Only performs operations that are safe without a verified 8000-family
+ * sequence: mask/ack interrupts and read CSR state. Firmware-to-device
+ * programming is intentionally deferred until the full OpenBSD 8000
+ * APM/nic-init/CPU-section-load sequence is ported and validated on X1.
+ */
+static int iwl8265_hw_start(struct iwl8265 *dev) {
+  uint32_t hw_rev;
+  uint32_t gp;
+
+  if (dev == NULL || dev->regs == NULL)
+    return -EINVAL;
+
+  /* Disable/ack interrupts (safe). */
+  iwl_write32(dev, IWM_CSR_INT_MASK, 0);
+  iwl_write32(dev, IWM_CSR_INT, 0xffffffffU);
+  (void)iwl_read32(dev, IWM_CSR_INT);
+  iwl_write32(dev, IWM_CSR_FH_INT_STATUS, 0xffffffffU);
+
+  hw_rev = iwl_read32(dev, IWM_CSR_HW_REV);
+  gp = iwl_read32(dev, IWM_CSR_GP_CNTRL);
+  printk("atto: iwl8265 hw check: hw_rev=0x%x gp_cntrl=0x%x (no device "
+         "programming)\n",
+         (unsigned int)hw_rev, (unsigned int)gp);
+  printk("atto: iwl8265: firmware-to-device load deferred pending X1 "
+         "validation\n");
+  return 0;
+}
+
+static const char *iwl8265_firmware_path(void) {
+#ifdef CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME
+  return CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME;
+#else
+  return "/lib/firmware/iwlwifi-8265-36.ucode";
+#endif
+}
+
+void iwl8265_diag(void) {
+  iwl8265_dump_state(&g_iwl8265);
+}
+
+bool iwl8265_init(void) {
+  const struct pci_device *pci = NULL;
+  struct iwl8265 *dev = &g_iwl8265;
+  uint32_t i;
+
+  if (dev->regs != NULL)
+    return true;
+
+  for (i = 0; i < pci_device_count(); i++) {
+    const struct pci_device *candidate = pci_get_device(i);
+
+    if (candidate == NULL)
+      continue;
+    if (candidate->vendor_id == IWL8265_VENDOR &&
+        candidate->device_id == IWL8265_DEVICE) {
+      pci = candidate;
+      break;
+    }
+  }
+
+  if (pci == NULL) {
+    printk("atto: iwl8265 not found (expected 8086:24fd)\n");
+    return false;
+  }
+
+  memset(dev, 0, sizeof(*dev));
+  dev->pci = pci;
+  dev->irq_vector = -1;
+
+  printk("atto: iwl8265 pci %02x:%02x.%x id=%04x:%04x rev=%02x irq=%u/%u\n",
+         (unsigned int)pci->bus, (unsigned int)pci->slot,
+         (unsigned int)pci->function, (unsigned int)pci->vendor_id,
+         (unsigned int)pci->device_id, (unsigned int)pci->revision,
+         (unsigned int)pci->irq_line, (unsigned int)pci->irq_pin);
+
+  if (!pci_enable_memory(pci) || !pci_enable_bus_master(pci)) {
+    printk("atto: iwl8265 pci enable failed\n");
+    return false;
+  }
+
+  dev->regs = (volatile uint8_t *)pci_map_bar(pci, 0, &dev->regs_size);
+  if (dev->regs == NULL) {
+    printk("atto: iwl8265 bar0 map failed\n");
+    return false;
+  }
+
+  printk("atto: iwl8265 bar0 mapped %p size=0x%lx\n", (void *)dev->regs,
+         (unsigned long)dev->regs_size);
+
+  /* Mask device interrupts before enabling MSI-X. */
+  iwl_write32(dev, IWM_CSR_INT_MASK, 0);
+  iwl_write32(dev, IWM_CSR_INT, 0xffffffffU);
+
+  {
+    int vector = irq_alloc(iwl8265_irq, dev);
+
+    if (vector >= 0) {
+      if (pci_msi_enable(pci, (uint8_t)vector)) {
+        dev->irq_vector = vector;
+        dev->msi_enabled = true;
+        printk("atto: iwl8265 msi-x/msi vector=%d\n", vector);
+      } else {
+        irq_free(vector);
+        printk("atto: iwl8265 msi unavailable, using polling/disabled irq\n");
+      }
+    } else {
+      printk("atto: iwl8265 no irq vector available\n");
+    }
+  }
+
+  if (!iwl8265_alloc_ring(&dev->cmd, IWL8265_CMD_RING_SIZE,
+                          sizeof(struct iwm_tfd), IWL8265_CMD_BUF_SIZE)) {
+    printk("atto: iwl8265 cmd ring alloc failed\n");
+    goto fail;
+  }
+  if (!iwl8265_alloc_ring(&dev->rx, IWL8265_RX_RING_SIZE, 8,
+                          IWL8265_RX_BUF_SIZE)) {
+    printk("atto: iwl8265 rx ring alloc failed\n");
+    goto fail;
+  }
+
+  printk("atto: iwl8265 rings cmd=%u*%u rx=%u*%u\n",
+         (unsigned int)dev->cmd.count, (unsigned int)IWL8265_CMD_BUF_SIZE,
+         (unsigned int)dev->rx.count, (unsigned int)IWL8265_RX_BUF_SIZE);
+
+  /* Safe hardware check (no firmware programming). */
+  (void)iwl8265_hw_start(dev);
+
+  /* Parse firmware if present. */
+  (void)iwl8265_load_firmware_file(dev, iwl8265_firmware_path());
+
+  iwl8265_dump_state(dev);
+  return true;
+
+fail:
+  iwl8265_hw_stop(dev);
+  iwl8265_free_ring(&dev->rx);
+  iwl8265_free_ring(&dev->cmd);
+  if (dev->msi_enabled && dev->irq_vector >= 0) {
+    irq_free(dev->irq_vector);
+    dev->msi_enabled = false;
+    dev->irq_vector = -1;
+  }
+  dev->regs = NULL;
+  return false;
+}

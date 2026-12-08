@@ -1,0 +1,136 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "iwl8265_fw.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+static uint32_t rd_le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+         ((uint32_t)p[3] << 24);
+}
+
+static void clear_summary(struct iwl_fw_summary *out) {
+  size_t i;
+  uint8_t *p = (uint8_t *)out;
+
+  for (i = 0; i < sizeof(*out); i++)
+    p[i] = 0;
+}
+
+int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out) {
+  const uint8_t *buf = (const uint8_t *)data;
+  struct iwl_fw_summary local;
+  size_t offset;
+  size_t tlv_end;
+
+  if (out != NULL)
+    clear_summary(out);
+  clear_summary(&local);
+
+  if (buf == NULL || size < sizeof(struct iwl_ucode_tlv_header))
+    return -1;
+
+  {
+    uint32_t zero = rd_le32(buf + 0);
+    uint32_t magic = rd_le32(buf + 4);
+    uint32_t ver = rd_le32(buf + 72);
+    uint32_t build = rd_le32(buf + 76);
+    size_t i;
+
+    if (zero != 0 || magic != IWL_UCODE_TLV_MAGIC)
+      return -2;
+
+    local.valid = true;
+    local.major = iwl_ucode_major(ver);
+    local.minor = iwl_ucode_minor(ver);
+    local.api = iwl_ucode_api(ver);
+    local.build = build;
+
+    for (i = 0; i < 64; i++) {
+      local.human_readable[i] = (char)buf[8 + i];
+      if (buf[8 + i] == 0)
+        break;
+    }
+    local.human_readable[64] = '\0';
+  }
+
+  offset = sizeof(struct iwl_ucode_tlv_header);
+  if (offset > size)
+    return -3;
+
+  tlv_end = size;
+  while (offset + sizeof(struct iwl_ucode_tlv) <= tlv_end) {
+    uint32_t type = rd_le32(buf + offset);
+    uint32_t length = rd_le32(buf + offset + 4);
+    size_t payload = offset + sizeof(struct iwl_ucode_tlv);
+    size_t aligned;
+
+    if (length > tlv_end - payload)
+      return -4;
+
+    /* TLVs are padded to a multiple of 4 bytes. */
+    aligned = (size_t)length;
+    if ((aligned & 3U) != 0) {
+      size_t pad = 4U - (aligned & 3U);
+      if (aligned > tlv_end - payload - pad)
+        return -5;
+      aligned += pad;
+    }
+    if (aligned > tlv_end - payload)
+      return -5;
+
+    local.tlv_count++;
+    switch (type) {
+    case IWL_UCODE_TLV_INST:
+      local.inst_sections++;
+      break;
+    case IWL_UCODE_TLV_DATA:
+      local.data_sections++;
+      break;
+    case IWL_UCODE_TLV_INIT:
+      local.init_sections++;
+      break;
+    case IWL_UCODE_TLV_INIT_DATA:
+      local.init_data_sections++;
+      break;
+    case IWL_UCODE_TLV_BOOT:
+      local.boot_sections++;
+      break;
+    case IWL_UCODE_TLV_PAGING:
+      local.paging_sections++;
+      break;
+    case IWL_UCODE_TLV_NUM_OF_CPU:
+      if (length >= 4)
+        local.num_of_cpu = rd_le32(buf + payload);
+      break;
+    case IWL_UCODE_TLV_FW_VERSION:
+      local.has_fw_version = 1;
+      break;
+    default:
+      break;
+    }
+
+    offset = payload + aligned;
+  }
+
+  if (offset != tlv_end) {
+    /* Trailing bytes smaller than a TLV header are tolerated only if zero
+     * padding; otherwise malformed. */
+    size_t rem = tlv_end - offset;
+    size_t i;
+
+    if (rem >= sizeof(struct iwl_ucode_tlv))
+      return -6;
+    for (i = 0; i < rem; i++) {
+      if (buf[offset + i] != 0)
+        return -6;
+    }
+  }
+
+  if (out != NULL)
+    *out = local;
+  return 0;
+}

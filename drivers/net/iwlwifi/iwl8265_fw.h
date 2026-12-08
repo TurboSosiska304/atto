@@ -1,0 +1,97 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#ifndef ATTO_IWL8265_FW_H
+#define ATTO_IWL8265_FW_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/*
+ * Intel iwlwifi TLV ucode image parser.
+ *
+ * This is a pure parser for offline validation and for the kernel driver.
+ * It does not allocate memory and does not touch hardware.
+ */
+
+#define IWL_UCODE_TLV_MAGIC 0x0a4c5749U
+
+/* TLV types we care about for stage A. */
+#define IWL_UCODE_TLV_INST 1U
+#define IWL_UCODE_TLV_DATA 2U
+#define IWL_UCODE_TLV_INIT 3U
+#define IWL_UCODE_TLV_INIT_DATA 4U
+#define IWL_UCODE_TLV_BOOT 5U
+#define IWL_UCODE_TLV_PROBE_MAX_LEN 6U
+#define IWL_UCODE_TLV_PAGING 32U
+#define IWL_UCODE_TLV_NUM_OF_CPU 27U
+#define IWL_UCODE_TLV_FW_VERSION 36U
+#define IWL_UCODE_TLV_SEC_RT 19U
+#define IWL_UCODE_TLV_SEC_INIT 20U
+#define IWL_UCODE_TLV_SEC_WOWLAN 21U
+#define IWL_UCODE_TLV_SEC_RT_USNIFFER 34U
+
+struct iwl_ucode_tlv_header {
+  uint32_t zero;
+  uint32_t magic;
+  uint8_t human_readable[64];
+  uint32_t ver;
+  uint32_t build;
+  uint64_t ignore;
+};
+
+struct iwl_ucode_tlv {
+  uint32_t type;
+  uint32_t length;
+};
+
+struct iwl_fw_summary {
+  bool valid;
+  uint32_t major;
+  uint32_t minor;
+  uint32_t api;
+  uint32_t build;
+  uint32_t tlv_count;
+  uint32_t inst_sections;
+  uint32_t data_sections;
+  uint32_t init_sections;
+  uint32_t init_data_sections;
+  uint32_t boot_sections;
+  uint32_t paging_sections;
+  uint32_t num_of_cpu;
+  uint8_t has_fw_version;
+  char human_readable[65];
+};
+
+/*
+ * Parse an iwlwifi TLV ucode image.
+ *
+ * \param data firmware image bytes
+ * \param size image size in bytes
+ * \param out summary output (may be NULL)
+ *
+ * \returns 0 on success, negative on malformed image
+ */
+int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out);
+
+/* Extract version components from TLV header ver field. */
+static inline uint32_t iwl_ucode_major(uint32_t ver) {
+  return (ver >> 24) & 0xffU;
+}
+
+static inline uint32_t iwl_ucode_minor(uint32_t ver) {
+  return (ver >> 12) & 0xfffU;
+}
+
+static inline uint32_t iwl_ucode_api(uint32_t ver) {
+  return ver & 0xfffU;
+}
+
+static inline uint32_t iwl_ucode_serial(uint32_t ver) {
+  return (ver >> 0) &
+         0xfffU; /* same low bits; serial not encoded same as api */
+}
+
+#endif
