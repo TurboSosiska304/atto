@@ -764,9 +764,8 @@ static void iwl8265_nic_config(struct iwl8265 *dev) {
   uint32_t radio_step;
   uint32_t radio_dash;
   uint32_t reg_val = 0;
-  uint32_t mask;
-  uint32_t val;
   uint32_t hw_rev;
+  uint32_t before;
 
   if (dev == NULL || dev->regs == NULL)
     return;
@@ -787,24 +786,25 @@ static void iwl8265_nic_config(struct iwl8265 *dev) {
   reg_val |= radio_step << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_STEP;
   reg_val |= radio_dash << IWM_CSR_HW_IF_CONFIG_REG_POS_PHY_DASH;
 
-  mask = IWM_CSR_HW_IF_CONFIG_REG_MSK_MAC_DASH |
-         IWM_CSR_HW_IF_CONFIG_REG_MSK_MAC_STEP |
-         IWM_CSR_HW_IF_CONFIG_REG_MSK_PHY_STEP |
-         IWM_CSR_HW_IF_CONFIG_REG_MSK_PHY_DASH |
-         IWM_CSR_HW_IF_CONFIG_REG_MSK_PHY_TYPE |
-         IWM_CSR_HW_IF_CONFIG_REG_BIT_RADIO_SI |
-         IWM_CSR_HW_IF_CONFIG_REG_BIT_MAC_SI;
-
-  val = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
-  val &= ~mask;
-  val |= reg_val;
-  iwl_write32(dev, IWM_CSR_HW_IF_CONFIG_REG, val);
-
-  printk(
-      "atto: iwl8265 nic_config hw_rev=0x%x phy_sku=0x%x has_phy=%s cfg=0x%x\n",
-      (unsigned int)hw_rev, (unsigned int)dev->fw.phy_sku,
-      dev->fw.has_phy_sku ? "yes" : "no",
-      (unsigned int)iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG));
+  before = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
+  /*
+   * OpenBSD iwm_nic_config() (if_iwm.c v1.419, ~2149-2215): computes
+   * MAC/PHY step/dash/type from hw_rev + sc_fw_phy_config and does masked
+   * RMW of CSR_HW_IF_CONFIG_REG for all families; only the APMG PS_CTRL
+   * early-power-off W/A is guarded to 7000 family. No 8000-only exclusion.
+   *
+   * X1 a8 regression: this RMW broke section DMA load (first FH chunk
+   * timeout, int=0 fh=0) and HW_IF_CONFIG_REG read back 0x00089000 (bits
+   * 15/19 set, written MAC/PHY fields not visible). Restore section loading
+   * first: log reference value/readback but do not write until 8000 register
+   * semantics are confirmed on hardware.
+   */
+  printk("atto: iwl8265 nic_config hw_rev=0x%x phy_sku=0x%x has_phy=%s\n",
+         (unsigned int)hw_rev, (unsigned int)dev->fw.phy_sku,
+         dev->fw.has_phy_sku ? "yes" : "no");
+  printk("atto: iwl8265 nic_config ref_val=0x%x before=0x%x after=0x%x "
+         "(no-write)\n",
+         (unsigned int)reg_val, (unsigned int)before, (unsigned int)before);
 }
 
 static bool iwl8265_rx_init(struct iwl8265 *dev) {
@@ -939,8 +939,11 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     return -EIO;
   }
 
-  /* OpenBSD iwm_nic_init(): set shadow reg ctrl before fw load. */
-  iwl8265_set_bits(dev, IWM_CSR_MAC_SHADOW_REG_CTRL, 0x800fffffU);
+  /*
+   * OpenBSD iwm_nic_init() sets CSR_MAC_SHADOW_REG_CTRL=0x800fffff after TX
+   * init (all families, pre-alive). Not applied: a8 regressed section load and
+   * we changed two regs at once; restore a7 behaviour first.
+   */
 
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
@@ -961,6 +964,9 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   iwl8265_prph_write(dev, IWM_RELEASE_CPU_RESET, IWM_RELEASE_CPU_RESET_BIT);
   iwl8265_nic_unlock(dev);
 
+  printk("atto: iwl8265 before ucode load hw_if_cfg=0x%x int_mask=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG),
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
   rc = iwl8265_load_cpu_sections_8000(dev, 1, &first);
   if (rc < 0)
     return rc;
