@@ -122,10 +122,45 @@ void limine_main(void) {
   if (framebuffer_request.response != NULL) {
     const struct limine_framebuffer_response *response =
         framebuffer_request.response;
+    uint64_t best_index = response->framebuffer_count;
+    uint32_t best_score = 0;
+    uint64_t index;
 
     info.framebuffer_count = response->framebuffer_count;
-    if (response->framebuffer_count > 0 && response->framebuffers[0] != NULL) {
-      const struct limine_framebuffer *framebuffer = response->framebuffers[0];
+    for (index = 0; index < response->framebuffer_count; index++) {
+      const struct limine_framebuffer *framebuffer =
+          response->framebuffers[index];
+      uint32_t score;
+
+      if (framebuffer == NULL || framebuffer->address == NULL)
+        continue;
+      if (framebuffer->memory_model != LIMINE_FRAMEBUFFER_RGB)
+        continue;
+      if (framebuffer->bpp != 32 && framebuffer->bpp != 24 &&
+          framebuffer->bpp != 16)
+        continue;
+      if (framebuffer->width == 0 || framebuffer->height == 0 ||
+          framebuffer->pitch == 0)
+        continue;
+      if (framebuffer->red_mask_size == 0 ||
+          framebuffer->green_mask_size == 0 || framebuffer->blue_mask_size == 0)
+        continue;
+      if (framebuffer->pitch <
+          framebuffer->width * ((uint64_t)framebuffer->bpp / 8U))
+        continue;
+
+      score = (uint32_t)framebuffer->bpp;
+      if (framebuffer->width == 1024 && framebuffer->height == 768)
+        score += 1000U;
+      if (score > best_score) {
+        best_score = score;
+        best_index = index;
+      }
+    }
+
+    if (best_index < response->framebuffer_count) {
+      const struct limine_framebuffer *framebuffer =
+          response->framebuffers[best_index];
 
       info.framebuffer.address = framebuffer->address;
       info.framebuffer.width = framebuffer->width;
@@ -139,7 +174,7 @@ void limine_main(void) {
       info.framebuffer.green_mask_shift = framebuffer->green_mask_shift;
       info.framebuffer.blue_mask_size = framebuffer->blue_mask_size;
       info.framebuffer.blue_mask_shift = framebuffer->blue_mask_shift;
-      info.framebuffer_available = framebuffer->address != NULL;
+      info.framebuffer_available = true;
     }
   }
 
