@@ -18,6 +18,7 @@
 
 #include "hid.h"
 #include "usb_cdc.h"
+#include "usb_rndis.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -1390,6 +1391,8 @@ static void cdc_net_log_info(const struct usb_cdc_info *info) {
 
   if (info->kind == USB_CDC_KIND_NCM)
     kind = "ncm";
+  else if (info->kind == USB_CDC_KIND_RNDIS)
+    kind = "rndis";
   printk("atto: usb cdc %s comm=%u data=%u alt=%u mac_idx=%u\n", kind,
          (unsigned int)info->comm_interface, (unsigned int)info->data_interface,
          (unsigned int)info->data_alt_setting,
@@ -1562,6 +1565,165 @@ static void cdc_ncm_read_ntb_params(struct xhci_cdc_net *net) {
          (unsigned int)net->info.ntb_out_max_size);
 }
 
+static bool cdc_rndis_send(struct xhci_cdc_net *net, const void *msg,
+                           uint16_t len) {
+  return cdc_ep0_transfer(net, 0x21, USB_RNDIS_SEND_ENCAPSULATED, 0,
+                          net->info.comm_interface, (void *)msg, len, false);
+}
+
+static bool cdc_rndis_recv(struct xhci_cdc_net *net, void *msg,
+                           uint16_t max_len) {
+  return cdc_ep0_transfer(net, 0xa1, USB_RNDIS_GET_ENCAPSULATED, 0,
+                          net->info.comm_interface, msg, max_len, true);
+}
+
+static bool cdc_rndis_exchange(struct xhci_cdc_net *net,
+                               const uint8_t *send_msg, uint16_t send_len,
+                               uint8_t *resp, uint16_t resp_len) {
+  uint32_t i;
+
+  if (!cdc_rndis_send(net, send_msg, send_len))
+    return false;
+
+  for (i = 0; i < 50; i++) {
+    memset(resp, 0, resp_len);
+    if (cdc_rndis_recv(net, resp, resp_len))
+      return true;
+  }
+  return false;
+}
+
+static bool cdc_rndis_init(struct xhci_cdc_net *net) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint32_t len;
+  uint32_t max_xfer = USB_RNDIS_MAX_TRANSFER;
+
+  len = usb_rndis_build_initialize(msg, sizeof(msg), 1, USB_RNDIS_MAX_TRANSFER);
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  if (!usb_rndis_parse_initialize_cmplt(resp, sizeof(resp), 1, &max_xfer))
+    return false;
+  if (max_xfer < 1514 || max_xfer > USB_CDC_NTB_MAX)
+    max_xfer = USB_RNDIS_MAX_TRANSFER;
+  net->info.ntb_in_max_size = (uint16_t)max_xfer;
+  net->info.ntb_out_max_size = (uint16_t)max_xfer;
+  printk("atto: usb rndis initialized max_xfer=%u\n", (unsigned int)max_xfer);
+  return true;
+}
+
+static bool cdc_rndis_query_u32(struct xhci_cdc_net *net, uint32_t oid,
+                                uint32_t request_id, uint32_t *value) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint8_t out[8];
+  uint32_t len;
+  uint32_t out_len = 0;
+
+  if (value != NULL)
+    *value = 0;
+  len = usb_rndis_build_query(msg, sizeof(msg), request_id, oid, NULL, 0);
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  memset(out, 0, sizeof(out));
+  if (!usb_rndis_parse_query_cmplt(resp, sizeof(resp), request_id, out,
+                                   sizeof(out), &out_len))
+    return false;
+  if (out_len < 4)
+    return false;
+  if (value != NULL)
+    *value = (uint32_t)out[0] | ((uint32_t)out[1] << 8) |
+             ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
+  return true;
+}
+
+static bool cdc_rndis_query_mac(struct xhci_cdc_net *net, uint32_t oid,
+                                uint32_t request_id, uint8_t mac[6]) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint8_t out[32];
+  uint32_t len;
+  uint32_t out_len = 0;
+
+  len = usb_rndis_build_query(msg, sizeof(msg), request_id, oid, NULL, 0);
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  memset(out, 0, sizeof(out));
+  if (!usb_rndis_parse_query_cmplt(resp, sizeof(resp), request_id, out,
+                                   sizeof(out), &out_len))
+    return false;
+  if (out_len < 6)
+    return false;
+  for (len = 0; len < 6; len++)
+    mac[len] = out[len];
+  return true;
+}
+
+static bool cdc_rndis_set_packet_filter(struct xhci_cdc_net *net) {
+  uint8_t msg[USB_RNDIS_CONTROL_MAX];
+  uint8_t resp[USB_RNDIS_CONTROL_MAX];
+  uint8_t filter[4];
+  uint32_t value = USB_RNDIS_PACKET_FILTER_DIRECTED |
+                   USB_RNDIS_PACKET_FILTER_BROADCAST |
+                   USB_RNDIS_PACKET_FILTER_MULTICAST;
+  uint32_t len;
+
+  filter[0] = (uint8_t)(value & 0xffU);
+  filter[1] = (uint8_t)((value >> 8) & 0xffU);
+  filter[2] = (uint8_t)((value >> 16) & 0xffU);
+  filter[3] = (uint8_t)((value >> 24) & 0xffU);
+
+  len = usb_rndis_build_set(msg, sizeof(msg), 10,
+                            USB_RNDIS_OID_GEN_CURRENT_PACKET_FILTER, filter,
+                            sizeof(filter));
+  if (len == 0)
+    return false;
+  if (!cdc_rndis_exchange(net, msg, (uint16_t)len, resp, sizeof(resp)))
+    return false;
+  return usb_rndis_parse_set_cmplt(resp, sizeof(resp), 10);
+}
+
+static bool cdc_rndis_setup(struct xhci_cdc_net *net, uint8_t mac[6]) {
+  uint32_t value = 0;
+
+  if (!cdc_rndis_init(net))
+    return false;
+
+  if (!cdc_rndis_query_mac(net, USB_RNDIS_OID_802_3_PERMANENT_ADDRESS, 2,
+                           mac)) {
+    if (!cdc_rndis_query_mac(net, USB_RNDIS_OID_802_3_CURRENT_ADDRESS, 3,
+                             mac)) {
+      printk("atto: usb rndis mac query failed, using fallback\n");
+    }
+  }
+
+  if (cdc_rndis_query_u32(net, USB_RNDIS_OID_GEN_MAXIMUM_FRAME_SIZE, 4,
+                          &value)) {
+    printk("atto: usb rndis max_frame=%u\n", (unsigned int)value);
+  }
+  if (cdc_rndis_query_u32(net, USB_RNDIS_OID_GEN_LINK_SPEED, 5, &value)) {
+    printk("atto: usb rndis link_speed=%u (100bps units)\n",
+           (unsigned int)value);
+  }
+  if (cdc_rndis_query_u32(net, USB_RNDIS_OID_GEN_MEDIA_CONNECT_STATUS, 6,
+                          &value)) {
+    printk("atto: usb rndis media_status=%u\n", (unsigned int)value);
+  }
+
+  if (!cdc_rndis_set_packet_filter(net)) {
+    printk("atto: usb rndis set packet filter failed\n");
+    return false;
+  }
+
+  return true;
+}
+
 static bool cdc_cmd_configure_endpoints(struct xhci_cdc_net *net) {
   struct xhci_controller *ctrl = net->ctrl;
   struct xhci_trb trb;
@@ -1639,8 +1801,12 @@ static bool cdc_net_arm_rx(struct xhci_cdc_net *net) {
   if (net == NULL || net->rx_armed)
     return true;
 
-  len = net->info.kind == USB_CDC_KIND_NCM ? net->info.ntb_in_max_size
-                                           : NET_MAX_FRAME;
+  if (net->info.kind == USB_CDC_KIND_NCM ||
+      net->info.kind == USB_CDC_KIND_RNDIS) {
+    len = net->info.ntb_in_max_size;
+  } else {
+    len = NET_MAX_FRAME;
+  }
   if (len == 0 || len > USB_CDC_NTB_MAX)
     len = USB_CDC_NTB_MAX;
 
@@ -1687,6 +1853,24 @@ static void cdc_net_handle_rx(struct xhci_cdc_net *net, uint32_t residual) {
     } else {
       for (i = 0; i < count; i++)
         cdc_net_receive_frame(net, rx + offsets[i], lengths[i]);
+    }
+  } else if (net->info.kind == USB_CDC_KIND_RNDIS) {
+    const uint8_t *frame = NULL;
+    uint32_t frame_len = 0;
+    uint32_t msg_len;
+
+    msg_len = net->info.ntb_in_max_size;
+    if (residual < msg_len)
+      msg_len = msg_len - residual;
+    if (msg_len > USB_CDC_NTB_MAX)
+      msg_len = USB_CDC_NTB_MAX;
+    if (usb_rndis_parse_packet(rx, msg_len, &frame, &frame_len)) {
+      if (frame_len >= NET_ETHERNET_HEADER && frame_len <= NET_MAX_FRAME)
+        cdc_net_receive_frame(net, frame, (uint16_t)frame_len);
+      else
+        net->rx_errors++;
+    } else {
+      net->rx_errors++;
     }
   } else {
     uint16_t frame_len = NET_MAX_FRAME;
@@ -1804,6 +1988,14 @@ static int cdc_net_transmit(struct net_device *device, const void *frame,
         net->tx_buf, net->info.ntb_out_max_size, net->info.ndp_out_alignment,
         net->info.ndp_out_divisor, net->info.ndp_out_payload_remainder, frames,
         lengths, 1, net->tx_seq++);
+    if (built == 0) {
+      net->tx_errors++;
+      return -1;
+    }
+    tx_len = built;
+  } else if (net->info.kind == USB_CDC_KIND_RNDIS) {
+    uint32_t built = usb_rndis_build_packet(
+        net->tx_buf, USB_CDC_NTB_MAX, (const uint8_t *)frame, (uint32_t)length);
     if (built == 0) {
       net->tx_errors++;
       return -1;
@@ -1928,7 +2120,8 @@ static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
     return false;
   }
 
-  if (net->info.has_data_interface && net->info.data_alt_setting != 0) {
+  if (net->info.kind != USB_CDC_KIND_RNDIS && net->info.has_data_interface &&
+      net->info.data_alt_setting != 0) {
     if (!cdc_set_interface(net, net->info.data_interface,
                            net->info.data_alt_setting)) {
       printk("atto: usb cdc set interface failed\n");
@@ -1939,31 +2132,41 @@ static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
     }
   }
 
-  if (net->info.mac_string_index != 0) {
-    memset(mac_desc, 0, sizeof(mac_desc));
-    if (cdc_get_string(net, net->info.mac_string_index, mac_desc,
-                       sizeof(mac_desc))) {
-      if (!usb_cdc_parse_mac_string(mac_desc, (uint16_t)mac_desc[0], mac)) {
-        /* Fallback: keep locally administered MAC. */
-        printk("atto: usb cdc mac string parse failed\n");
-      }
-    } else {
-      printk("atto: usb cdc mac string read failed\n");
+  if (net->info.kind == USB_CDC_KIND_RNDIS) {
+    if (!cdc_rndis_setup(net, mac)) {
+      printk("atto: usb rndis setup failed\n");
+      ctrl->dcbaa[net->slot_id] = 0;
+      (void)cmd_disable_slot(ctrl, net->slot_id);
+      cdc_net_free(net);
+      return false;
     }
-  }
+  } else {
+    if (net->info.mac_string_index != 0) {
+      memset(mac_desc, 0, sizeof(mac_desc));
+      if (cdc_get_string(net, net->info.mac_string_index, mac_desc,
+                         sizeof(mac_desc))) {
+        if (!usb_cdc_parse_mac_string(mac_desc, (uint16_t)mac_desc[0], mac)) {
+          /* Fallback: keep locally administered MAC. */
+          printk("atto: usb cdc mac string parse failed\n");
+        }
+      } else {
+        printk("atto: usb cdc mac string read failed\n");
+      }
+    }
 
-  if (net->info.kind == USB_CDC_KIND_NCM) {
-    cdc_ncm_read_ntb_params(net);
-    if (net->info.ntb_in_max_size > USB_CDC_NTB_MAX)
-      net->info.ntb_in_max_size = USB_CDC_NTB_MAX;
-    if (net->info.ntb_out_max_size > USB_CDC_NTB_MAX)
-      net->info.ntb_out_max_size = USB_CDC_NTB_MAX;
-    (void)cdc_ncm_set_ntb_input_size(net, net->info.ntb_in_max_size);
-  }
+    if (net->info.kind == USB_CDC_KIND_NCM) {
+      cdc_ncm_read_ntb_params(net);
+      if (net->info.ntb_in_max_size > USB_CDC_NTB_MAX)
+        net->info.ntb_in_max_size = USB_CDC_NTB_MAX;
+      if (net->info.ntb_out_max_size > USB_CDC_NTB_MAX)
+        net->info.ntb_out_max_size = USB_CDC_NTB_MAX;
+      (void)cdc_ncm_set_ntb_input_size(net, net->info.ntb_in_max_size);
+    }
 
-  if (!cdc_set_packet_filter(net)) {
-    printk("atto: usb cdc set packet filter failed\n");
-    /* Some devices may still work; continue. */
+    if (!cdc_set_packet_filter(net)) {
+      printk("atto: usb cdc set packet filter failed\n");
+      /* Some devices may still work; continue. */
+    }
   }
 
   if (!cdc_cmd_configure_endpoints(net)) {

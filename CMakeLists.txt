@@ -74,6 +74,7 @@ add_executable(atto.elf
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/usb_cdc.c
+  drivers/usb/usb_rndis.c
   drivers/usb/xhci.c
   drivers/video/fb.c
   drivers/video/font8x8.c

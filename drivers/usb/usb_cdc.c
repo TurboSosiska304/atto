@@ -101,10 +101,11 @@ bool usb_cdc_parse_config(const uint8_t *buf, uint16_t len,
   uint8_t current_iface = 0xffU;
   uint8_t current_class = 0;
   uint8_t current_subclass = 0;
+  uint8_t current_proto = 0;
   uint8_t current_alt = 0;
   bool have_comm = false;
   bool have_ncm_func = false;
-  bool have_ecm_func = false;
+  bool have_rndis = false;
   uint8_t comm_iface = 0;
   uint8_t data_iface = 0;
   uint8_t mac_index = 0;
@@ -144,6 +145,7 @@ bool usb_cdc_parse_config(const uint8_t *buf, uint16_t len,
       current_alt = buf[offset + 3];
       current_class = buf[offset + 5];
       current_subclass = buf[offset + 6];
+      current_proto = buf[offset + 7];
 
       if (current_class == USB_CDC_CLASS_COMM &&
           (current_subclass == USB_CDC_SUBCLASS_ECM ||
@@ -152,15 +154,25 @@ bool usb_cdc_parse_config(const uint8_t *buf, uint16_t len,
         comm_iface = current_iface;
         if (current_subclass == USB_CDC_SUBCLASS_NCM)
           have_ncm_func = have_ncm_func || false;
+      } else if (current_class == USB_CDC_CLASS_COMM &&
+                 current_subclass == USB_CDC_SUBCLASS_ACM &&
+                 current_proto == USB_CDC_PROTO_RNDIS) {
+        have_comm = true;
+        have_rndis = true;
+        comm_iface = current_iface;
       } else if (current_class == USB_CDC_CLASS_DATA && have_comm) {
         /*
          * CDC data interface: alt 0 usually has no endpoints, alt 1 has
-         * bulk endpoints. Prefer the alt setting that exposes bulk EPs.
+         * bulk endpoints. RNDIS exposes bulk endpoints on alt 0.
+         * Prefer the alt setting that exposes bulk EPs.
          */
-        if (current_alt == 0 && !has_data) {
+        if (!has_data || (data_in.address == 0 && data_out.address == 0)) {
           data_iface = current_iface;
           data_alt = current_alt;
-          reset_data_alt(info);
+          if (current_alt == 0) {
+            reset_data_alt(info);
+            has_data = true;
+          }
         }
         if (current_alt != 0) {
           data_iface = current_iface;
@@ -177,7 +189,6 @@ bool usb_cdc_parse_config(const uint8_t *buf, uint16_t len,
       uint8_t subtype = buf[offset + 2];
 
       if (subtype == USB_CDC_SUBTYPE_ETHERNET && dlen >= 7) {
-        have_ecm_func = true;
         mac_index = buf[offset + 3];
         max_segment = read_le16(buf + offset + 5);
         if (max_segment == 0)
@@ -210,19 +221,32 @@ bool usb_cdc_parse_config(const uint8_t *buf, uint16_t len,
         comm_intr.max_packet = mps;
         comm_intr.interval = ep_interval;
         has_intr = true;
-      } else if (have_comm && current_iface == data_iface && current_alt != 0 &&
+      } else if (have_comm && current_iface == data_iface &&
                  (attr & 0x3U) == 0x2U) {
-        if ((addr & 0x80U) != 0) {
-          data_in.address = addr;
-          data_in.max_packet = mps;
-          data_in.interval = ep_interval;
-        } else {
-          data_out.address = addr;
-          data_out.max_packet = mps;
-          data_out.interval = ep_interval;
+        /*
+         * Accept bulk endpoints on the selected data alt setting. RNDIS
+         * uses alt 0; CDC ECM/NCM usually use alt 1 but we also accept
+         * alt 0 if it carries bulk endpoints.
+         */
+        if (current_alt == data_alt || !has_data) {
+          if (current_alt != data_alt) {
+            data_alt = current_alt;
+            data_in.address = 0;
+            data_in.max_packet = 0;
+            data_out.address = 0;
+            data_out.max_packet = 0;
+          }
+          if ((addr & 0x80U) != 0) {
+            data_in.address = addr;
+            data_in.max_packet = mps;
+            data_in.interval = ep_interval;
+          } else {
+            data_out.address = addr;
+            data_out.max_packet = mps;
+            data_out.interval = ep_interval;
+          }
+          has_data = true;
         }
-        has_data = true;
-        data_alt = current_alt;
       }
     }
 
@@ -234,19 +258,12 @@ bool usb_cdc_parse_config(const uint8_t *buf, uint16_t len,
   if (data_in.address == 0 || data_out.address == 0)
     return false;
 
-  info->kind = have_ncm_func ? USB_CDC_KIND_NCM : USB_CDC_KIND_ECM;
-  if (!have_ncm_func && !have_ecm_func && current_subclass == 0) {
-    /* no-op: kind stays ECM only when ECM func seen; handled below */
-  }
-  if (!have_ncm_func && !have_ecm_func) {
-    /*
-     * Some devices omit the Ethernet functional descriptor but still use
-     * ECM subclass; accept them.
-     */
-    info->kind = USB_CDC_KIND_ECM;
-  }
   if (have_ncm_func)
     info->kind = USB_CDC_KIND_NCM;
+  else if (have_rndis)
+    info->kind = USB_CDC_KIND_RNDIS;
+  else
+    info->kind = USB_CDC_KIND_ECM;
 
   info->comm_interface = comm_iface;
   info->data_interface = data_iface;

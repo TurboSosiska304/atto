@@ -9,8 +9,11 @@
 #include <stdint.h>
 
 #define USB_CDC_CLASS_COMM 0x02U
+#define USB_CDC_SUBCLASS_ACM 0x02U
 #define USB_CDC_SUBCLASS_ECM 0x06U
 #define USB_CDC_SUBCLASS_NCM 0x0dU
+#define USB_CDC_PROTO_NONE 0x00U
+#define USB_CDC_PROTO_RNDIS 0xffU
 #define USB_CDC_CLASS_DATA 0x0aU
 
 #define USB_CDC_CS_INTERFACE 0x24U
@@ -38,6 +41,7 @@ enum usb_cdc_kind {
   USB_CDC_KIND_NONE = 0,
   USB_CDC_KIND_ECM,
   USB_CDC_KIND_NCM,
+  USB_CDC_KIND_RNDIS,
 };
 
 struct usb_cdc_ep {

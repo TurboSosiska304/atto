@@ -1,4 +1,4 @@
-# USB Ethernet tethering (CDC-ECM / CDC-NCM)
+# USB Ethernet tethering (CDC-ECM / CDC-NCM / RNDIS)
 
 atto can use a USB Ethernet gadget as a normal network interface. The target
 use case is an Android phone (Pixel 7 Pro, USB ID `18d1:4eeb`) in USB tethering
@@ -7,13 +7,17 @@ mode, which Linux exposes as `cdc_ncm`.
 ## Supported classes
 
 - **CDC-ECM** (`02/06/00`, data `0a/00/00`): Ethernet frames are carried
-  directly over bulk endpoints. This is the path exercised by QEMU `usb-net`.
+  directly over bulk endpoints.
 - **CDC-NCM** (`02/0d/00`, data `0a/00/00`): Ethernet frames are carried in
-  NTH16/ND16 NTBs (Network Transfer Blocks). This is the path used by modern
+  NTH16/NDP16 NTBs (Network Transfer Blocks). This is the path used by modern
   Android USB tethering.
+- **RNDIS** (`02/02/ff`, data `0a/00/00`): Microsoft Remote NDIS. Control uses
+  encapsulated RNDIS messages over USB control transfers; Ethernet frames are
+  carried in RNDIS packet messages over bulk endpoints. QEMU `usb-net` presents
+  this class.
 
-Both are implemented from the USB CDC ECM 1.2 and CDC NCM 1.0 specifications.
-No Linux/GPL code was copied.
+All are implemented from public USB CDC/NCM/RNDIS specifications. No Linux/GPL
+code was copied.
 
 ## Descriptor / setup flow
 
@@ -21,13 +25,14 @@ The xHCI port enumerator reads the device descriptor, configuration descriptor,
 and (when present) string descriptors. `drivers/usb/usb_cdc.c` walks the
 configuration descriptor and records:
 
-- communication interface (CDC subclass, Ethernet/NCM functional descriptor);
-- data interface and the alternate setting that exposes bulk endpoints;
+- communication interface (CDC subclass/protocol, Ethernet/NCM functional
+  descriptors for CDC ECM/NCM);
+- data interface and the alternate setting that exposes bulk endpoints (CDC
+  ECM/NCM usually use alt 1; RNDIS uses alt 0);
 - bulk IN/OUT endpoints (and interrupt notification endpoint, if present);
-- MAC address string index (`iMACAddress` from the Ethernet functional
-  descriptor).
+- MAC address string index (`iMACAddress`) for CDC ECM/NCM.
 
-The driver then:
+CDC-ECM/NCM setup:
 
 1. `SET_CONFIGURATION`.
 2. `SET_INTERFACE` for the CDC data interface to the bulk-endpoint alternate
@@ -42,21 +47,50 @@ The driver then:
    packets.
 6. Configures xHCI bulk IN/OUT endpoint contexts and registers a `net_device`.
 
-## NCM framing
+RNDIS setup:
 
-RX (device -> host): the driver arms a bulk IN transfer up to the negotiated
-NTB input size. On completion it validates the NTH16 header (`NCMH`), the first
-NDP16 (`NCM0`), block/entry bounds, and then delivers each datagram to
-`net_receive()` as a normal Ethernet frame.
+1. `SET_CONFIGURATION`.
+2. `SEND_ENCAPSULATED_COMMAND` / `GET_ENCAPSULATED_RESPONSE` (class requests
+   `0x00`/`0x01` on the communication interface) for RNDIS control messages.
+3. `REMOTE_NDIS_INITIALIZE_MSG` (bounded max transfer size) and validation of
+   `REMOTE_NDIS_INITIALIZE_CMPLT` (type, length, request id, status, version).
+4. `REMOTE_NDIS_QUERY_MSG` / `QUERY_CMPLT` for:
+   - `OID_802_3_PERMANENT_ADDRESS` (fallback `OID_802_3_CURRENT_ADDRESS`);
+   - `OID_GEN_MAXIMUM_FRAME_SIZE`;
+   - `OID_GEN_LINK_SPEED`;
+   - `OID_GEN_MEDIA_CONNECT_STATUS`.
+5. `REMOTE_NDIS_SET_MSG` / `SET_CMPLT` for
+   `OID_GEN_CURRENT_PACKET_FILTER` (directed + broadcast + multicast).
+6. Configures xHCI bulk IN/OUT endpoint contexts and registers a `net_device`.
 
-TX (host -> device): the driver builds one NTH16 + one NDP16 containing a
+Control responses are polled with a bounded retry count and validated for
+message type, message length, request id, and success status.
+
+## Framing
+
+CDC-ECM RX/TX: raw Ethernet frames over bulk IN/OUT.
+
+NCM RX (device -> host): the driver arms a bulk IN transfer up to the
+negotiated NTB input size. On completion it validates the NTH16 header
+(`NCMH`), the first NDP16 (`NCM0`), block/entry bounds, and then delivers each
+datagram to `net_receive()` as a normal Ethernet frame.
+
+NCM TX (host -> device): the driver builds one NTH16 + one NDP16 containing a
 single Ethernet datagram, applies NDP alignment and divisor/remainder padding
 constraints, and submits one bulk OUT transfer. The NTB size is bounded by the
 negotiated output size and the driver's 16 KiB buffer; `wNtbOutMaxDatagrams`
 is respected (the current TX path batches one datagram per NTB).
 
-Malformed NTB/NDP lengths are dropped and counted as RX errors; they do not
-make the driver trust out-of-range offsets.
+RNDIS RX: bulk IN payload is a `REMOTE_NDIS_PACKET_MSG` (type 1). The driver
+validates message type/length and DataOffset/DataLength (offsets are relative
+to the start of the 8-byte generic RNDIS header, i.e. the DataOffset field),
+then strips the 44-byte packet header and delivers the Ethernet frame.
+
+RNDIS TX: the driver prepends a 44-byte `REMOTE_NDIS_PACKET_MSG` header with
+DataOffset/DataLength for the Ethernet frame and submits one bulk OUT transfer.
+
+Malformed NTB/NDP/RNDIS lengths are dropped and counted as RX errors; they do
+not make the driver trust out-of-range offsets.
 
 ## net_device integration
 
@@ -71,29 +105,28 @@ device name (`dhcp usb0`).
 
 ## QEMU testing
 
-QEMU 11 provides `usb-net` (`-device usb-net`), but on QEMU 11.1.3 this
-device presents RNDIS/ACM-style descriptors (`02/02/ff` control, `0a/00/00`
-data), not CDC-ECM (`02/06`) or CDC-NCM (`02/0d`). The atto driver intentionally
-does not claim RNDIS support, so `usb-net` is not a valid CDC-ECM end-to-end
-test on this host.
-
-The check script is still provided for environments with a CDC-ECM USB NIC
-model:
+`tools/usb-net-check.sh` boots with:
 
 ```sh
-./tools/usb-net-check.sh build/x86_64-debug/atto.iso
+-device qemu-xhci -device usb-net,netdev=usbnet0 -netdev user,id=usbnet0
 ```
 
-When a matching CDC-ECM device is present, the check requires xHCI/CDC
-enumeration, a `usb0` netcfg, a successful `dhcp usb0`, and a gateway ICMP reply
-from `10.0.2.2`. It also tries DNS and records whether a reply was observed.
-On this host it reports the QEMU descriptor mismatch precisely and exits
-non-zero (no fake pass).
+QEMU `usb-net` presents RNDIS descriptors (`02/02/ff` control, `0a/00/00`
+data), so the automated QEMU check validates the RNDIS path end-to-end:
 
-## Real hardware (ThinkPad X1 Carbon Gen6 + Pixel 7 Pro)
+- `atto: usb cdc rndis ...`
+- `atto: usb net usb0 mac=...`
+- `dhcp usb0` configures `usb0`
+- gateway ICMP reply from `10.0.2.2`
+- DNS is attempted and reported (non-fatal if no reply)
 
-This cannot be validated in the current environment; real-hardware validation
-is pending.
+This confirms USB enumeration, RNDIS control messages, bulk data framing, DHCP,
+and ICMP over `usb0` in QEMU. It does not validate CDC-ECM or CDC-NCM on real
+hardware.
+
+## Real hardware (ThinkPad X1 Carbon Gen 6 + Pixel 7 Pro)
+
+CDC-NCM real-hardware validation is pending (requires physical access).
 
 Procedure:
 
@@ -122,10 +155,13 @@ sees `cdc_ncm`, and the `lsusb -v` descriptor dump.
 
 - No USB hotplug after boot (device must be present at boot; post-boot attach is
   not supported).
-- The CDC notification interrupt endpoint is not used; link speed/state changes
-  are not reported.
+- The CDC/RNDIS notification interrupt endpoint is not used; link speed/state
+  changes after initialization are not reported.
 - NCM RX accepts the first NDP; multiple NDPs in one NTB are not parsed.
 - NCM TX sends one datagram per NTB (no multi-datagram batching).
+- RNDIS control/query coverage is minimal (initialization, MAC, frame size, link
+  speed/status, packet filter). No RNDIS keepalive/remote-reset/halt handling.
+- RNDIS data path assumes one packet message per bulk transfer.
 - No IPv6-specific CDC configuration; IPv6 works only through the existing
   network stack once the link is up.
 - Real Pixel 7 Pro / NCM hardware validation is pending.
