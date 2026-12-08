@@ -5,6 +5,7 @@
 #include <atto/cpu.h>
 #include <atto/dma.h>
 #include <atto/e1000.h>
+#include <atto/irq.h>
 #include <atto/net.h>
 #include <atto/pci.h>
 #include <atto/printk.h>
@@ -21,6 +22,7 @@
 #define E1000_REG_STATUS 0x0008
 #define E1000_REG_EERD 0x0014
 #define E1000_REG_ICR 0x00c0
+#define E1000_REG_IMS 0x00d0
 #define E1000_REG_IMC 0x00d8
 #define E1000_REG_RCTL 0x0100
 #define E1000_REG_TCTL 0x0400
@@ -57,6 +59,11 @@
 
 #define E1000_RX_STATUS_DD (1U << 0)
 #define E1000_RX_STATUS_EOP (1U << 1)
+
+#define E1000_ICR_TXDW 0x00000001U
+#define E1000_ICR_LSC 0x00000004U
+#define E1000_ICR_RXT0 0x00000080U
+#define E1000_IMS_RXT0 E1000_ICR_RXT0
 
 #define E1000_EERD_START (1U << 0)
 #define E1000_EERD_DONE (1U << 4)
@@ -101,6 +108,15 @@ struct e1000_device {
   uint16_t rx_tail;
   uint16_t tx_tail;
   struct net_device netdev;
+  /*
+   * MSI state. The handler acknowledges the interrupt (ICR read) and marks
+   * RX pending; packet processing stays in net_poll()/process context.
+   */
+  bool msi_enabled;
+  int irq_vector;
+  volatile bool irq_pending;
+  volatile uint64_t rx_irq_count;
+  bool rx_irq_logged;
 };
 
 static struct e1000_device e1000_state;
@@ -246,9 +262,33 @@ static bool e1000_setup_tx(struct e1000_device *dev) {
   return true;
 }
 
+static void e1000_irq(void *context) {
+  struct e1000_device *dev = context;
+  uint32_t icr;
+
+  if (dev == NULL)
+    return;
+
+  icr = e1000_read32(dev, E1000_REG_ICR);
+  if (icr == 0)
+    return;
+
+  if ((icr & E1000_ICR_RXT0) != 0)
+    __atomic_add_fetch(&dev->rx_irq_count, 1, __ATOMIC_RELAXED);
+
+  __atomic_store_n(&dev->irq_pending, true, __ATOMIC_RELEASE);
+}
+
 static void e1000_poll(struct net_device *netdev) {
   struct e1000_device *dev = netdev->private_data;
   uint16_t index;
+
+  if (dev->msi_enabled && !dev->rx_irq_logged &&
+      __atomic_load_n(&dev->rx_irq_count, __ATOMIC_ACQUIRE) > 0) {
+    dev->rx_irq_logged = true;
+    printk("atto: e1000 msi rx-irq=1 vector=%d\n", dev->irq_vector);
+  }
+  __atomic_store_n(&dev->irq_pending, false, __ATOMIC_RELEASE);
 
   for (;;) {
     index = (uint16_t)((dev->rx_tail + 1U) % E1000_RX_RING_SIZE);
@@ -395,6 +435,30 @@ bool e1000_init(void) {
   e1000_write32(dev, E1000_REG_CTRL,
                 e1000_read32(dev, E1000_REG_CTRL) | E1000_CTRL_SLU);
 
+  /*
+   * Prefer MSI for RX interrupts. The handler only acks/marks pending;
+   * net_poll() drains packets in process context. Polling remains active
+   * as a fallback when MSI is unavailable.
+   */
+  dev->irq_vector = -1;
+  dev->msi_enabled = false;
+  {
+    int vector = irq_alloc(e1000_irq, dev);
+
+    if (vector >= 0) {
+      if (pci_msi_enable(pci, (uint8_t)vector)) {
+        dev->irq_vector = vector;
+        dev->msi_enabled = true;
+        e1000_write32(dev, E1000_REG_IMC, 0xffffffffU);
+        (void)e1000_read32(dev, E1000_REG_ICR);
+        e1000_write32(dev, E1000_REG_IMS, E1000_IMS_RXT0);
+      } else {
+        irq_free(vector);
+        printk("atto: e1000 msi unavailable, using polling\n");
+      }
+    }
+  }
+
   if (!net_register(&dev->netdev)) {
     printk("atto: e1000 net_register failed\n");
     return false;
@@ -403,5 +467,7 @@ bool e1000_init(void) {
   printk("atto: e1000 ready mac=%02x:%02x:%02x:%02x:%02x:%02x\n",
          (unsigned int)mac[0], (unsigned int)mac[1], (unsigned int)mac[2],
          (unsigned int)mac[3], (unsigned int)mac[4], (unsigned int)mac[5]);
+  if (dev->msi_enabled)
+    printk("atto: e1000 msi vector=%d\n", dev->irq_vector);
   return true;
 }

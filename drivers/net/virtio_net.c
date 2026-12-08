@@ -5,11 +5,13 @@
 #include <atto/cpu.h>
 #include <atto/dma.h>
 #include <atto/errno.h>
+#include <atto/irq.h>
 #include <atto/net.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/slab.h>
+#include <atto/spinlock.h>
 #include <atto/string.h>
 #include <atto/virtio_net.h>
 
@@ -119,6 +121,17 @@ struct virtio_net {
   struct virtio_queue tx;
   bool tx_inflight[VIRTIO_NET_QUEUE_SIZE];
   struct net_device netdev;
+  /*
+   * MSI-X state. The interrupt handler only acknowledges the device and
+   * marks RX pending; packet processing stays in net_poll()/process context
+   * so the non-reentrant network stack and socket wait queues are not
+   * touched from IRQ context.
+   */
+  bool msi_enabled;
+  int irq_vector;
+  volatile bool irq_pending;
+  volatile uint64_t rx_irq_count;
+  bool rx_irq_logged;
 };
 
 static struct virtio_net *virtio_net_device;
@@ -406,6 +419,20 @@ static void virtio_net_poll_tx(struct virtio_net *dev) {
   }
 }
 
+static void virtio_net_irq(void *context) {
+  struct virtio_net *dev = context;
+
+  if (dev == NULL)
+    return;
+
+  /* Acknowledge the virtio interrupt cause (ISR is read-to-clear). */
+  if (dev->isr != NULL)
+    (void)virtio_read8(dev->isr);
+
+  __atomic_add_fetch(&dev->rx_irq_count, 1, __ATOMIC_RELAXED);
+  __atomic_store_n(&dev->irq_pending, true, __ATOMIC_RELEASE);
+}
+
 static int virtio_net_transmit(struct net_device *device, const void *frame,
                                size_t length) {
   struct virtio_net *dev = device->private_data;
@@ -456,6 +483,13 @@ static void virtio_net_poll(struct net_device *device) {
   if (dev->isr != NULL)
     (void)virtio_read8(dev->isr);
 
+  if (dev->msi_enabled && !dev->rx_irq_logged &&
+      __atomic_load_n(&dev->rx_irq_count, __ATOMIC_ACQUIRE) > 0) {
+    dev->rx_irq_logged = true;
+    printk("atto: virtio-net msix rx-irq=1 vector=%d\n", dev->irq_vector);
+  }
+
+  __atomic_store_n(&dev->irq_pending, false, __ATOMIC_RELEASE);
   virtio_net_poll_tx(dev);
   virtio_net_poll_rx(dev);
 }
@@ -589,11 +623,46 @@ static bool virtio_net_probe_device(const struct pci_device *pci) {
       dev->netdev.mac[i] = virtio_read8(&dev->device_cfg->mac[i]);
   }
 
+  /*
+   * Prefer MSI-X for RX notifications. The handler only acknowledges the
+   * device and marks RX pending; net_poll() drains packets in process
+   * context. Polling remains active as a fallback.
+   */
+  dev->irq_vector = -1;
+  dev->msi_enabled = false;
+  {
+    int vector = irq_alloc(virtio_net_irq, dev);
+
+    if (vector >= 0) {
+      if (pci_msi_enable(pci, (uint8_t)vector)) {
+        dev->irq_vector = vector;
+        dev->msi_enabled = true;
+      } else {
+        irq_free(vector);
+      }
+    }
+  }
+
   virtio_write16(&dev->common->queue_select, VIRTIO_NET_QUEUE_RX);
+  virtio_write16(&dev->common->queue_msix_vector,
+                 dev->msi_enabled ? 0 : 0xffff);
+  if (dev->msi_enabled) {
+    uint16_t v = virtio_read16(&dev->common->queue_msix_vector);
+    if (v == 0xffff) {
+      dev->msi_enabled = false;
+      printk("atto: virtio-net msix unavailable, using polling\n");
+      irq_free(dev->irq_vector);
+      dev->irq_vector = -1;
+    }
+  }
   virtio_write16(&dev->common->queue_enable, 1);
   virtio_write16(&dev->common->queue_select, VIRTIO_NET_QUEUE_TX);
+  virtio_write16(&dev->common->queue_msix_vector, 0xffff);
   virtio_write16(&dev->common->queue_enable, 1);
   virtio_rx_refill(dev);
+
+  if (dev->msi_enabled)
+    printk("atto: virtio-net msix vector=%d\n", dev->irq_vector);
 
   virtio_set_status(
       dev, (uint8_t)(virtio_get_status(dev) | VIRTIO_STATUS_DRIVER_OK));

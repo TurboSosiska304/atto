@@ -123,6 +123,8 @@ void net_configure_default(void) {
   device->ipv6_enabled = true;
 }
 
+static bool dhcp_tick_running;
+
 void net_poll(void) {
   struct net_device *device;
 
@@ -133,6 +135,11 @@ void net_poll(void) {
       device->ops->poll(device);
   }
 
+  if (!dhcp_tick_running) {
+    dhcp_tick_running = true;
+    net_dhcp_tick();
+    dhcp_tick_running = false;
+  }
   net_tcp_tick();
 }
 
