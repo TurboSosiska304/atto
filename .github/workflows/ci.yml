@@ -110,6 +110,12 @@ jobs:
       - name: Linux ABI check
         run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
 
+      - name: File mmap check
+        run: ./tools/mmap-check.sh build/x86_64-debug/atto.iso
+
+      - name: PIE loader check
+        run: ./tools/pie-check.sh build/x86_64-debug/atto.iso
+
       - name: Timer calibration check
         run: ./tools/timer-check.sh build/x86_64-debug/atto.iso
 

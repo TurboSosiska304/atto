@@ -2167,28 +2167,76 @@ static int64_t syscall_brk(uint64_t addr) {
   return (int64_t)addr;
 }
 
+static int64_t mmap_read_file(struct file *file, uint8_t *dst, uint64_t length,
+                              uint64_t offset) {
+  uint64_t total = 0;
+
+  while (total < length) {
+    size_t chunk = (size_t)(length - total);
+    int64_t bytes;
+
+    if (chunk > 4096)
+      chunk = 4096;
+    if (file->type == FILE_VFS) {
+      bytes =
+          vfs_read(file->node, dst + total, chunk, (size_t)(offset + total));
+    } else if (file->type == FILE_BLOCK) {
+      bytes = block_read_bytes(file->block, offset + total, dst + total, chunk);
+    } else {
+      return -EACCES;
+    }
+    if (bytes < 0)
+      return bytes;
+    if (bytes == 0)
+      break;
+    total += (uint64_t)bytes;
+    if ((uint64_t)bytes < chunk)
+      break;
+  }
+  if (total < length)
+    memset(dst + total, 0, (size_t)(length - total));
+  return 0;
+}
+
 static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
                             uint64_t flags, uint64_t fd, uint64_t offset) {
   uint64_t map_addr;
   uint64_t pages;
   uint64_t i;
   uint64_t pflags = PAGING_USER;
+  struct file *file = NULL;
+  bool anonymous = (flags & LINUX_MAP_ANONYMOUS) != 0;
+  bool is_private = (flags & LINUX_MAP_PRIVATE) != 0;
+  bool is_shared = (flags & LINUX_MAP_SHARED) != 0;
 
-  (void)fd;
-  (void)offset;
   if (length == 0)
     return -EINVAL;
-  if ((flags & LINUX_MAP_ANONYMOUS) == 0)
-    return -ENODEV;
-  if ((flags & LINUX_MAP_PRIVATE) == 0)
+  if (is_shared)
+    return -ENOSYS;
+  if (!is_private)
     return -EINVAL;
+  if ((flags & LINUX_MAP_FIXED) != 0)
+    return -EINVAL;
+  if ((offset & (ATTO_PAGE_SIZE - 1)) != 0)
+    return -EINVAL;
+  if (!anonymous) {
+    file = task_get_file((int)fd);
+    if (file == NULL)
+      return -EBADF;
+    if ((file->flags & FILE_READ) == 0)
+      return -EACCES;
+    if (file->type != FILE_VFS && file->type != FILE_BLOCK)
+      return -EACCES;
+  }
+
   pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
   if (addr != 0 && (addr & (ATTO_PAGE_SIZE - 1)) == 0) {
     map_addr = addr;
   } else {
     map_addr = task_current_mmap_next();
   }
-  if (map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT)
+  if (map_addr + pages * ATTO_PAGE_SIZE < map_addr ||
+      map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT)
     return -ENOMEM;
   if ((prot & LINUX_PROT_WRITE) != 0)
     pflags |= PAGING_WRITABLE;
@@ -2197,16 +2245,51 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
 
   for (i = 0; i < pages; i++) {
     uint64_t phys = phys_alloc_page();
+    uint64_t va = map_addr + i * ATTO_PAGE_SIZE;
+    int64_t read_result = 0;
+
     if (phys == 0)
-      return -ENOMEM;
+      goto fail;
     page_ref_set(phys, 1);
     memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
-    if (!paging_map_page_in(task_current_cr3(), map_addr + i * ATTO_PAGE_SIZE,
-                            phys, pflags)) {
+    if (!anonymous) {
+      uint64_t file_off = offset + i * ATTO_PAGE_SIZE;
+      uint64_t want = ATTO_PAGE_SIZE;
+
+      if (file_off + want < file_off) {
+        page_ref_set(phys, 0);
+        phys_free_page(phys);
+        return -EINVAL;
+      }
+      read_result = mmap_read_file(file, phys_to_virt(phys), want, file_off);
+      if (read_result < 0) {
+        page_ref_set(phys, 0);
+        phys_free_page(phys);
+        return read_result;
+      }
+    }
+    if (!paging_map_page_in(task_current_cr3(), va, phys, pflags)) {
+      page_ref_set(phys, 0);
       phys_free_page(phys);
-      return -ENOMEM;
+      goto fail;
     }
   }
+  if (addr == 0)
+    task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
+  return (int64_t)map_addr;
+
+fail:
+  while (i > 0) {
+    uint64_t phys = 0;
+    uint64_t va = map_addr + (i - 1) * ATTO_PAGE_SIZE;
+
+    i--;
+    if (paging_unmap_page_in(task_current_cr3(), va, &phys) && phys != 0) {
+      if (page_ref_dec(phys))
+        phys_free_page(phys);
+    }
+  }
+  return -ENOMEM;
   if (addr == 0)
     task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
   return (int64_t)map_addr;
@@ -2222,8 +2305,11 @@ static int64_t syscall_munmap(uint64_t addr, uint64_t length) {
   for (i = 0; i < pages; i++) {
     uint64_t phys = 0;
     uint64_t va = addr + i * ATTO_PAGE_SIZE;
-    if (paging_unmap_page_in(task_current_cr3(), va, &phys) && phys != 0)
-      phys_free_page(phys);
+
+    if (paging_unmap_page_in(task_current_cr3(), va, &phys) && phys != 0) {
+      if (page_ref_dec(phys))
+        phys_free_page(phys);
+    }
   }
   return 0;
 }
