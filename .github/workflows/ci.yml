@@ -83,6 +83,9 @@ jobs:
       - name: TCP check
         run: ./tools/tcp-check.sh build/x86_64-debug/atto.iso
 
+      - name: Linux ABI check
+        run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
+
       - name: POSIX wait/select check
         run: ./tools/posix-check.sh build/x86_64-debug/atto.iso
 

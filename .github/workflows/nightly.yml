@@ -101,6 +101,9 @@ jobs:
       - name: Debug IPv6 e1000 check
         run: ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug Linux ABI check
+        run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug POSIX wait/select check
         run: ./tools/posix-check.sh build/x86_64-debug/atto.iso
 
