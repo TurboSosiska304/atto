@@ -9,6 +9,7 @@
 #include <atto/fb.h>
 #include <atto/ps2.h>
 #include <atto/sched.h>
+#include <atto/signal.h>
 #include <atto/spinlock.h>
 #include <atto/wait.h>
 #include <atto/xhci.h>
@@ -59,15 +60,27 @@ static bool console_input_pop(char *c) {
 }
 
 void console_inject_char(char c) {
-  uint64_t flags = spin_lock_irqsave(&console_input_lock);
-  uint32_t next = console_input_head + 1;
+  uint64_t flags;
 
-  if (next - console_input_tail > CONSOLE_INPUT_RING) {
-    spin_unlock_irqrestore(&console_input_lock, flags);
+  if (c == 0x1a) {
+    uint32_t fg = task_get_foreground_pgrp();
+
+    if (fg != 0)
+      (void)task_signal_pgrp(fg, SIGTSTP, 0, 0);
     return;
   }
-  console_input_ring[console_input_head % CONSOLE_INPUT_RING] = c;
-  console_input_head = next;
+
+  flags = spin_lock_irqsave(&console_input_lock);
+  {
+    uint32_t next = console_input_head + 1;
+
+    if (next - console_input_tail > CONSOLE_INPUT_RING) {
+      spin_unlock_irqrestore(&console_input_lock, flags);
+      return;
+    }
+    console_input_ring[console_input_head % CONSOLE_INPUT_RING] = c;
+    console_input_head = next;
+  }
   spin_unlock_irqrestore(&console_input_lock, flags);
   if (console_wait_ready)
     wait_queue_wake_all(&console_wait);
@@ -132,8 +145,31 @@ int console_read(char *c, bool nonblock) {
     return -EINVAL;
 
   for (;;) {
-    if (console_try_read(c))
+    if (!task_current_in_foreground()) {
+      uint32_t pgid = task_current_pgid();
+
+      if (pgid != 0)
+        (void)task_signal_pgrp(pgid, SIGTTIN, 0, 0);
+      if (!task_current_in_foreground()) {
+        if (nonblock)
+          return -EAGAIN;
+        cpu_enable_interrupts();
+        cpu_wait_for_interrupt();
+        cpu_disable_interrupts();
+        continue;
+      }
+    }
+
+    if (console_try_read(c)) {
+      if (*c == 0x1a) {
+        uint32_t fg = task_get_foreground_pgrp();
+
+        if (fg != 0)
+          (void)task_signal_pgrp(fg, SIGTSTP, 0, 0);
+        continue;
+      }
       return 1;
+    }
     if (nonblock)
       return -EAGAIN;
     cpu_enable_interrupts();

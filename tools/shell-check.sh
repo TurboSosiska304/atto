@@ -57,7 +57,7 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
 
 for marker in \
   "atto# " \
-  "built-ins: cat, cd, drop, echo, exit, help, id, kill, mkdir, pwd, rm, stat, sync" \
+  "built-ins: bg, cat, cd, drop, echo, exit, fg, help, id, jobs, kill, mkdir, pwd, rm, stat, sync" \
   "/tmp" \
   "type=dir mode=755 uid=0 gid=0 size=0" \
   "hello args: one" \
