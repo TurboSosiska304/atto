@@ -9,5 +9,5 @@
 /** Initialize Intel HDA audio output. */
 bool hda_init(void);
 
-/** Play a short built-in test tone when HDA is available. */
+/** Play the built-in Bach Minuet test melody when HDA is available. */
 bool hda_play_test_tone(void);
