@@ -54,6 +54,11 @@
 #define SYS_getuid 102
 #define SYS_setuid 105
 #define SYS_getppid 110
+#define SYS_setpgid 109
+#define SYS_getpgid 121
+#define SYS_getpgrp 111
+#define SYS_setsid 112
+#define SYS_getsid 124
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
 #define SYS_futex 202
@@ -171,6 +176,43 @@ int wait4(int pid, int *status, int options, void *rusage) {
 
 int wait(int *status) {
   return wait4(-1, status, 0, 0);
+}
+
+int waitpid(int pid, int *status, int options) {
+  return wait4(pid, status, options, 0);
+}
+
+int setpgid(int pid, int pgid) {
+  return (int)syscall2(SYS_setpgid, (long)pid, (long)pgid);
+}
+
+int getpgid(int pid) {
+  return (int)syscall1(SYS_getpgid, (long)pid);
+}
+
+int getpgrp(void) {
+  return (int)syscall0(SYS_getpgrp);
+}
+
+int setsid(void) {
+  return (int)syscall0(SYS_setsid);
+}
+
+int getsid(int pid) {
+  return (int)syscall1(SYS_getsid, (long)pid);
+}
+
+int tcgetpgrp(int fd) {
+  int pgrp = -1;
+  long r = syscall3(SYS_ioctl, (long)fd, 0x540fL, (long)&pgrp);
+
+  if (r < 0)
+    return (int)r;
+  return pgrp;
+}
+
+int tcsetpgrp(int fd, int pgrp) {
+  return (int)syscall3(SYS_ioctl, (long)fd, 0x5410L, (long)&pgrp);
 }
 
 int getpid(void) {
