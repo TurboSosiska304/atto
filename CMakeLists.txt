@@ -217,6 +217,13 @@ set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
 set(ATTO_DASH_BUILD "${CMAKE_BINARY_DIR}/dash-build")
 set(ATTO_DASH_ELF "${ATTO_DASH_BUILD}/dash.elf")
 
+set(ATTO_MUSL_ARCH_FLAGS
+  -march=x86-64
+  -mno-avx
+  -mno-avx2
+  -mno-avx512f
+)
+
 set(ATTO_MUSL_SRC "${CMAKE_SOURCE_DIR}/userland/musl")
 set(ATTO_MUSL_BUILD "${CMAKE_BINARY_DIR}/musl-build")
 set(ATTO_MUSL_SYSROOT "${CMAKE_BINARY_DIR}/musl-sysroot")
@@ -243,6 +250,7 @@ add_custom_command(
   COMMAND "${CMAKE_C_COMPILER}"
           --target=x86_64-unknown-linux-gnu
           -static -no-pie -O2 -g -nostdlib
+          ${ATTO_MUSL_ARCH_FLAGS}
           -isystem "${ATTO_MUSL_SYSROOT}/include"
           "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
           "${ATTO_MUSL_SYSROOT}/lib/crti.o"
@@ -313,6 +321,10 @@ set(ATTO_USER_COMMON
 
 set(ATTO_USER_SSE_CFLAGS
   --target=x86_64-unknown-none-elf
+  -march=x86-64
+  -mno-avx
+  -mno-avx2
+  -mno-avx512f
   -ffreestanding
   -fno-builtin
   -fno-stack-protector
