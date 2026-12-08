@@ -29,6 +29,13 @@ option(ATTO_TEST_SMP "Run SMP stress self-test during boot" OFF)
 option(ATTO_TEST_SMP_LONG "Run the one-hour SMP stress at boot" OFF)
 
 option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
+option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
+set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
+set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
+set(_ATTO_IWLWIFI_FW_DEP)
+if(ATTO_IWLWIFI_FIRMWARE)
+  set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
+endif()
 
 set(ATTO_LIMINE_DIR "${CMAKE_SOURCE_DIR}/external/limine" CACHE PATH
     "Directory containing the pinned Limine release")
@@ -779,13 +786,6 @@ add_custom_command(
   VERBATIM
 )
 
-option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
-set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
-set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
-set(_ATTO_IWLWIFI_FW_DEP)
-if(ATTO_IWLWIFI_FIRMWARE)
-  set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
-endif()
 
 set(ATTO_INITRAMFS "${CMAKE_BINARY_DIR}/initramfs.cpio")
 set(ATTO_INITRAMFS_ROOT "${CMAKE_BINARY_DIR}/initramfs-root")
