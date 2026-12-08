@@ -1139,7 +1139,7 @@ static int select_deliverable_signal(struct task *task,
 static bool build_signal_frame(struct syscall_frame_layout *frame,
                                struct task *task, int sig,
                                const struct task_sigaction *act) {
-  struct linux_rt_sigframe kframe;
+  struct linux_rt_sigframe kframe __attribute__((aligned(16)));
   uint64_t rsp;
   uint64_t frame_addr;
   uint8_t fx[512] __attribute__((aligned(16)));
@@ -1278,7 +1278,7 @@ void task_deliver_signals_syscall(void *frame_ptr) {
 int task_rt_sigreturn(void *frame_ptr) {
   struct syscall_frame_layout *frame = frame_ptr;
   struct task *current = current_task_local();
-  struct linux_rt_sigframe kframe;
+  struct linux_rt_sigframe kframe __attribute__((aligned(16)));
   uint64_t frame_addr;
 
   if (frame == NULL || current == NULL || !current->is_user)
@@ -1288,7 +1288,11 @@ int task_rt_sigreturn(void *frame_ptr) {
    * Handler returned via `ret`, popping pretcode. RSP now points just after
    * pretcode, so the frame base is RSP - 8.
    */
+  if (frame->user_rsp < 8)
+    return -EFAULT;
   frame_addr = frame->user_rsp - 8;
+  if (frame_addr < 4096)
+    return -EFAULT;
   if (!copy_from_user(&kframe, (const void *)frame_addr, sizeof(kframe)))
     return -EFAULT;
 
