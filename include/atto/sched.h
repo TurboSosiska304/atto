@@ -66,6 +66,7 @@ int task_alloc_file(struct file *file);
 int task_close_file(int fd);
 int task_dup_file(int oldfd);
 int task_dup2_file(int oldfd, int newfd);
+int task_dup_min(int oldfd, int minfd);
 int task_send_signal(int pid, int sig);
 int64_t task_set_signal_handler(int sig, uint64_t handler);
 int64_t task_futex_wait(uint32_t *uaddr, uint32_t expected);

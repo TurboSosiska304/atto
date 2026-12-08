@@ -17,7 +17,6 @@ enter_user_context:
     movq 56(%rdi), %r13
     movq 64(%rdi), %r14
     movq 72(%rdi), %r15
-    movq 80(%rdi), %r9
     movw $0x1b, %r10w
     movw %r10w, %ds
     movw %r10w, %es
@@ -39,7 +38,14 @@ enter_user_context:
     pushq %r8
     pushq $0x23
     pushq %rcx
-    movq %r9, %rdi
+    /* Restore the caller-saved registers Linux preserves across fork/clone.
+     * musl's vfork keeps its return address in %rdx across the syscall. */
+    movq 120(%rdi), %r10
+    movq 112(%rdi), %r9
+    movq 104(%rdi), %r8
+    movq 96(%rdi), %rdx
+    movq 88(%rdi), %rsi
+    movq 80(%rdi), %rdi
     iretq
 .size enter_user_context, . - enter_user_context
 

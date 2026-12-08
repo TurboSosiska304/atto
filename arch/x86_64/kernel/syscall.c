@@ -10,6 +10,7 @@
 #include <atto/file.h>
 #include <atto/gdt.h>
 #include <atto/net.h>
+#include <atto/page_ref.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/pipe.h>
@@ -614,8 +615,9 @@ static int64_t syscall_fork(struct syscall_frame *frame) {
   struct user_context context;
   struct task *child;
 
-  if (child_cr3 == 0)
+  if (child_cr3 == 0) {
     return -ENOMEM;
+  }
 
   context.rip = frame->user_rip;
   context.rsp = frame->user_rsp;
@@ -627,6 +629,12 @@ static int64_t syscall_fork(struct syscall_frame *frame) {
   context.r13 = frame->r13;
   context.r14 = frame->r14;
   context.r15 = frame->r15;
+  context.rdi = frame->arg1;
+  context.rsi = frame->arg2;
+  context.rdx = frame->arg3;
+  context.r10 = frame->arg4;
+  context.r8 = frame->arg5;
+  context.r9 = frame->arg6;
 
   child = task_fork_current(child_cr3, &context);
   if (child == NULL)
@@ -1340,15 +1348,25 @@ static int64_t syscall_fcntl(uint64_t fd, uint64_t cmd, uint64_t arg) {
     return -EBADF;
 
   switch ((int)cmd) {
-  case USER_F_GETFL: {
+  case LINUX_F_DUPFD:
+    return task_dup_min((int)fd, (int)arg);
+  case LINUX_F_DUPFD_CLOEXEC:
+    /* CLOEXEC is accepted but not tracked per-fd yet. */
+    return task_dup_min((int)fd, (int)arg);
+  case LINUX_F_GETFD:
+    return 0;
+  case LINUX_F_SETFD:
+    (void)arg;
+    return 0;
+  case LINUX_F_GETFL: {
     int flags = 0;
 
     if (file->nonblock)
-      flags |= USER_O_NONBLOCK;
+      flags |= LINUX_O_NONBLOCK;
     return flags;
   }
-  case USER_F_SETFL:
-    file->nonblock = (arg & USER_O_NONBLOCK) != 0;
+  case LINUX_F_SETFL:
+    file->nonblock = (arg & LINUX_O_NONBLOCK) != 0;
     if (file->type == FILE_SOCKET && file->socket != NULL)
       net_socket_set_nonblock(file->socket, file->nonblock);
     return 0;
@@ -1817,8 +1835,6 @@ static int64_t syscall_clone(struct syscall_frame *frame) {
 
   if (stack != 0 && stack >= USER_ADDRESS_LIMIT)
     return -EINVAL;
-  if ((flags & LINUX_CLONE_THREAD) == 0)
-    return -ENOSYS;
 
   context.rip = frame->user_rip;
   context.rsp = frame->user_rsp;
@@ -1830,6 +1846,31 @@ static int64_t syscall_clone(struct syscall_frame *frame) {
   context.r13 = frame->r13;
   context.r14 = frame->r14;
   context.r15 = frame->r15;
+  context.rdi = frame->arg1;
+  context.rsi = frame->arg2;
+  context.rdx = frame->arg3;
+  context.r10 = frame->arg4;
+  context.r8 = frame->arg5;
+  context.r9 = frame->arg6;
+
+  if ((flags & LINUX_CLONE_THREAD) == 0) {
+    uint64_t child_cr3 = paging_copy_address_space(task_current_cr3());
+    struct task *child;
+
+    (void)ptid;
+    (void)ctid;
+    (void)tls;
+    if (child_cr3 == 0) {
+      return -ENOMEM;
+    }
+    if (stack != 0)
+      context.rsp = stack;
+    child = task_fork_current(child_cr3, &context);
+    if (child == NULL) {
+      return -ENOMEM;
+    }
+    return (int64_t)task_pid(child);
+  }
 
   thread = task_clone_current(flags, stack, ptid, ctid, tls, &context);
   if (thread == NULL)
@@ -2088,6 +2129,7 @@ static int64_t syscall_brk(uint64_t addr) {
       uint64_t phys = phys_alloc_page();
       if (phys == 0)
         return (int64_t)cur;
+      page_ref_set(phys, 1);
       memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
       if (!paging_map_page_in(task_current_cr3(), p, phys,
                               PAGING_USER | PAGING_WRITABLE)) {
@@ -2132,6 +2174,7 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     uint64_t phys = phys_alloc_page();
     if (phys == 0)
       return -ENOMEM;
+    page_ref_set(phys, 1);
     memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
     if (!paging_map_page_in(task_current_cr3(), map_addr + i * ATTO_PAGE_SIZE,
                             phys, pflags)) {
@@ -2324,6 +2367,22 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
     cpu_stac();
     memcpy((void *)arg, &ws, sizeof(ws));
     cpu_clac();
+    return 0;
+  }
+
+  if (req == LINUX_TIOCGPGRP) {
+    int pgrp = 1;
+    if (!valid_user_pointer((void *)arg, sizeof(pgrp)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy((void *)arg, &pgrp, sizeof(pgrp));
+    cpu_clac();
+    return 0;
+  }
+
+  if (req == LINUX_TIOCSPGRP) {
+    if (arg != 0 && !valid_user_pointer((void *)arg, sizeof(int)))
+      return -EFAULT;
     return 0;
   }
 
@@ -2611,6 +2670,7 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = syscall_clone(frame);
     break;
   case SYS_fork:
+  case SYS_vfork:
     ret = syscall_fork(frame);
     break;
   case SYS_execve:

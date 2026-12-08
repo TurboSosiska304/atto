@@ -214,11 +214,14 @@ set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
+set(ATTO_DASH_BUILD "${CMAKE_BINARY_DIR}/dash-build")
+set(ATTO_DASH_ELF "${ATTO_DASH_BUILD}/dash.elf")
 
 set(ATTO_MUSL_SRC "${CMAKE_SOURCE_DIR}/userland/musl")
 set(ATTO_MUSL_BUILD "${CMAKE_BINARY_DIR}/musl-build")
 set(ATTO_MUSL_SYSROOT "${CMAKE_BINARY_DIR}/musl-sysroot")
 set(ATTO_MUSL_LIBC "${ATTO_MUSL_SYSROOT}/lib/libc.a")
+set(ATTO_DASH_SRC "${CMAKE_SOURCE_DIR}/userland/dash")
 
 add_custom_command(
   OUTPUT "${ATTO_MUSL_LIBC}"
@@ -250,6 +253,23 @@ add_custom_command(
   DEPENDS "${ATTO_MUSL_LIBC}"
           "${CMAKE_SOURCE_DIR}/user/muslhello.c"
   COMMENT "Building musl hello"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_DASH_ELF}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/build-dash.sh"
+          "${ATTO_DASH_SRC}"
+          "${ATTO_DASH_BUILD}"
+          "${ATTO_MUSL_SYSROOT}"
+          "${CMAKE_C_COMPILER}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/tools/build-dash.sh"
+          "${CMAKE_SOURCE_DIR}/tools/dash-config.sh"
+          "${CMAKE_SOURCE_DIR}/tools/dash-signames.sh"
+          "${ATTO_DASH_SRC}/COPYING"
+          "${ATTO_DASH_SRC}/src/main.c"
+  COMMENT "Building dash"
   VERBATIM
 )
 
@@ -758,6 +778,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/muslhello"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DASH_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/dash"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
@@ -788,6 +811,7 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_SSETEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
+          "${ATTO_DASH_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
@@ -932,6 +956,12 @@ add_custom_target(dns-check
 
 add_custom_target(musl-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/musl-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(dash-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/dash-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
