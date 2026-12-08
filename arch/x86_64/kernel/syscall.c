@@ -11,13 +11,16 @@
 #include <atto/gdt.h>
 #include <atto/net.h>
 #include <atto/paging.h>
+#include <atto/phys.h>
 #include <atto/pipe.h>
+#include <atto/printk.h>
 #include <atto/sched.h>
 #include <atto/smp.h>
 #include <atto/socket.h>
 #include <atto/stat.h>
 #include <atto/string.h>
 #include <atto/syscall.h>
+#include <atto/syscall_abi.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
 #include <atto/wait.h>
@@ -569,7 +572,7 @@ static int64_t syscall_fork(struct syscall_frame *frame) {
   return (int64_t)task_pid(child);
 }
 
-static int64_t syscall_wait(int *status) {
+static __attribute__((unused)) int64_t syscall_wait(int *status) {
   int kernel_status;
   int pid;
 
@@ -792,7 +795,8 @@ static int64_t syscall_unlink(const char *path) {
   return vfs_unlink(kernel_path);
 }
 
-static int64_t syscall_stat(const char *path, struct atto_stat *user_result) {
+static __attribute__((unused)) int64_t
+syscall_stat(const char *path, struct atto_stat *user_result) {
   char user_path[128];
   char kernel_path[PATH_BUFFER_SIZE];
   struct atto_stat result;
@@ -1068,13 +1072,16 @@ static int64_t syscall_recvfrom(uint64_t fd, void *buffer, uint64_t length,
   return result;
 }
 
-static int64_t syscall_send(uint64_t fd, const void *buffer, uint64_t length,
-                            uint64_t flags) {
+static __attribute__((unused)) int64_t syscall_send(uint64_t fd,
+                                                    const void *buffer,
+                                                    uint64_t length,
+                                                    uint64_t flags) {
   return syscall_sendto(fd, buffer, length, flags, NULL, 0);
 }
 
-static int64_t syscall_recv(uint64_t fd, void *buffer, uint64_t length,
-                            uint64_t flags) {
+static __attribute__((unused)) int64_t syscall_recv(uint64_t fd, void *buffer,
+                                                    uint64_t length,
+                                                    uint64_t flags) {
   return syscall_recvfrom(fd, buffer, length, flags, NULL, 0);
 }
 
@@ -1733,239 +1740,1002 @@ static int64_t syscall_dns_query(const char *name, uint32_t server,
   return 0;
 }
 
-static int64_t syscall_clone(uint64_t entry, uint64_t stack, uint64_t arg,
-                             uint64_t tls_base, uint64_t ctid) {
+static int64_t syscall_clone(struct syscall_frame *frame) {
+  uint64_t flags = frame->arg1;
+  uint64_t stack = frame->arg2;
+  uint64_t ptid = frame->arg3;
+  uint64_t ctid = frame->arg4;
+  uint64_t tls = frame->arg5;
+  struct user_context context;
   struct task *thread;
 
-  if (entry == 0 || stack == 0)
+  if (stack != 0 && stack >= USER_ADDRESS_LIMIT)
     return -EINVAL;
-  if (entry >= USER_ADDRESS_LIMIT || stack >= USER_ADDRESS_LIMIT)
-    return -EINVAL;
-  if (ctid != 0) {
-    if ((ctid & 3U) != 0 || ctid >= USER_ADDRESS_LIMIT)
-      return -EFAULT;
-  }
+  if ((flags & LINUX_CLONE_THREAD) == 0)
+    return -ENOSYS;
 
-  thread = task_clone_current(stack, entry, arg, tls_base,
-                              (uint32_t *)(uintptr_t)ctid);
+  context.rip = frame->user_rip;
+  context.rsp = frame->user_rsp;
+  context.rflags = 0x202;
+  context.rax = 0;
+  context.rbx = frame->rbx;
+  context.rbp = frame->rbp;
+  context.r12 = frame->r12;
+  context.r13 = frame->r13;
+  context.r14 = frame->r14;
+  context.r15 = frame->r15;
+
+  thread = task_clone_current(flags, stack, ptid, ctid, tls, &context);
   if (thread == NULL)
     return -ENOMEM;
 
   return (int64_t)task_tid(thread);
 }
 
-static int64_t syscall_thread_exit(uint64_t status) {
-  task_exit_thread((int)status);
-  __builtin_unreachable();
-}
-
-static int64_t syscall_set_fs_base(uint64_t base) {
-  if (base >= USER_ADDRESS_LIMIT)
-    return -EINVAL;
-  task_set_fs_base(base);
-  return 0;
-}
-
 static int64_t syscall_futex(uint64_t uaddr, uint64_t op, uint64_t val) {
+  uint32_t cmd = (uint32_t)op & ~LINUX_FUTEX_PRIVATE_FLAG;
+
   if ((uaddr & 3U) != 0 || uaddr >= USER_ADDRESS_LIMIT)
     return -EFAULT;
 
-  switch (op) {
-  case FUTEX_WAIT:
+  switch (cmd) {
+  case LINUX_FUTEX_WAIT:
     return task_futex_wait((uint32_t *)uaddr, (uint32_t)val);
-  case FUTEX_WAKE:
+  case LINUX_FUTEX_WAKE:
     return task_futex_wake((uint32_t *)uaddr, (uint32_t)val);
   default:
     return -ENOSYS;
   }
 }
 
-void syscall_dispatch(struct syscall_frame *frame) {
-  switch (frame->number) {
-  case 1:
-    frame->number = (uint64_t)syscall_write(
-        frame->arg1, (const void *)frame->arg2, frame->arg3);
-    break;
-  case 2:
-    syscall_exit(frame->arg1);
-  case 3:
-    frame->number =
-        (uint64_t)syscall_read(frame->arg1, (void *)frame->arg2, frame->arg3);
-    break;
-  case 4: {
-    int64_t result = syscall_execve(frame);
+static void fill_linux_stat(struct linux_stat *st, const struct atto_stat *in) {
+  memset(st, 0, sizeof(*st));
+  st->st_nlink = 1;
+  st->st_mode = in->mode;
+  st->st_uid = in->uid;
+  st->st_gid = in->gid;
+  st->st_size = (int64_t)in->size;
+  st->st_blksize = 4096;
+  st->st_blocks = (int64_t)((in->size + 511) / 512);
+  if (in->type == ATTO_STAT_DIR)
+    st->st_mode |= 0040000;
+  else if (in->type == ATTO_STAT_BLOCK)
+    st->st_mode |= 0060000;
+  else
+    st->st_mode |= 0100000;
+}
 
-    if (result < 0)
-      frame->number = (uint64_t)result;
+static int64_t syscall_stat_linux(const char *path, struct linux_stat *user) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct atto_stat info;
+  struct linux_stat st;
+
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!valid_user_pointer(user, sizeof(*user)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!vfs_stat(kernel_path, &info))
+    return -ENOENT;
+  fill_linux_stat(&st, &info);
+  cpu_stac();
+  memcpy(user, &st, sizeof(st));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_fstat_linux(uint64_t fd, struct linux_stat *user) {
+  struct file *file = task_get_file((int)fd);
+  struct atto_stat info;
+  struct linux_stat st;
+
+  if (file == NULL)
+    return -EBADF;
+  if (!valid_user_pointer(user, sizeof(*user)))
+    return -EFAULT;
+  memset(&info, 0, sizeof(info));
+  if (file->type == FILE_VFS && file->node != NULL) {
+    const char *name = file->node->name[0] != '\0' ? file->node->name : "/";
+    char path[PATH_BUFFER_SIZE];
+
+    path[0] = '/';
+    path[1] = '\0';
+    if (name[0] != '\0') {
+      size_t n = strlen(name);
+      if (n + 2 < sizeof(path)) {
+        memcpy(path + 1, name, n);
+        path[1 + n] = '\0';
+      }
+    }
+    /* fallback: use node metadata directly */
+    info.size = file->node->size;
+    info.mode = file->node->mode;
+    info.uid = file->node->uid;
+    info.gid = file->node->gid;
+    info.type = file->node->type == VFS_DIR     ? ATTO_STAT_DIR
+                : file->node->type == VFS_BLOCK ? ATTO_STAT_BLOCK
+                                                : ATTO_STAT_FILE;
+  } else if (file->type == FILE_BLOCK) {
+    info.type = ATTO_STAT_BLOCK;
+    info.mode = 0600;
+  } else {
+    info.type = ATTO_STAT_FILE;
+    info.mode = 0600;
+  }
+  fill_linux_stat(&st, &info);
+  cpu_stac();
+  memcpy(user, &st, sizeof(st));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_newfstatat(int dirfd, const char *path, void *user,
+                                  int flags) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct atto_stat info;
+  struct linux_stat st;
+
+  (void)flags;
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (user_path[0] == '/' || dirfd == AT_FDCWD) {
+    if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+      return -ENAMETOOLONG;
+  } else {
+    return -EBADF;
+  }
+  if (!valid_user_pointer(user, sizeof(struct linux_stat)))
+    return -EFAULT;
+  if (!vfs_stat(kernel_path, &info))
+    return -ENOENT;
+  fill_linux_stat(&st, &info);
+  cpu_stac();
+  memcpy(user, &st, sizeof(st));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_access_linux(const char *path, int mode) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct atto_stat info;
+  uint32_t need = 0;
+
+  (void)mode;
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!vfs_stat(kernel_path, &info))
+    return -ENOENT;
+  /* Minimal: existence check is enough for most uses; mode bits ignored. */
+  (void)need;
+  return 0;
+}
+
+static int64_t syscall_openat(int dirfd, const char *path, uint64_t flags,
+                              uint64_t mode) {
+  (void)mode;
+  if (path == NULL)
+    return -EFAULT;
+  if (dirfd != AT_FDCWD) {
+    char p[128];
+    if (!copy_user_string(p, path, sizeof(p)))
+      return -EFAULT;
+    if (p[0] != '/')
+      return -EBADF;
+  }
+  return syscall_open(path, flags);
+}
+
+static int64_t syscall_pipe2(int *user_fds, uint64_t flags) {
+  int64_t r = syscall_pipe(user_fds);
+  if (r < 0)
+    return r;
+  if ((flags & LINUX_O_NONBLOCK) != 0) {
+    /* best effort: mark both ends nonblock */
+    /* fds were copied to user; we can't read them back safely here, ignore */
+  }
+  (void)flags;
+  return r;
+}
+
+static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
+  struct file *file = task_get_file((int)fd);
+  struct vfs_node *node;
+  struct vfs_node *child;
+  uint8_t *out;
+  uint64_t pos = 0;
+  uint64_t index = 0;
+  uint64_t want;
+
+  if (file == NULL || (file->flags & FILE_READ) == 0)
+    return -EBADF;
+  if (file->type != FILE_VFS || file->node == NULL)
+    return -ENOTDIR;
+  node = file->node;
+  if (vfs_type_of(node) != VFS_DIR)
+    return -ENOTDIR;
+  if (!valid_user_pointer(dirp, count))
+    return -EFAULT;
+
+  out = (uint8_t *)dirp;
+  want = (uint64_t)file->offset;
+  /* iterate children in list order */
+  for (child = node->children; child != NULL; child = child->next) {
+    struct linux_dirent64 *de;
+    size_t name_len = strlen(child->name);
+    size_t reclen = sizeof(struct linux_dirent64) + name_len + 1;
+    reclen = (reclen + 7U) & ~(size_t)7U;
+
+    if (index < want) {
+      index++;
+      continue;
+    }
+    if (pos + reclen > count)
+      break;
+    if (pos + reclen > USER_IO_LIMIT)
+      break;
+    de = (struct linux_dirent64 *)(out + pos);
+    cpu_stac();
+    de->d_ino = 1;
+    de->d_off = (int64_t)(index + 1);
+    de->d_reclen = (uint16_t)reclen;
+    de->d_type = vfs_type_of(child) == VFS_DIR     ? LINUX_DT_DIR
+                 : vfs_type_of(child) == VFS_BLOCK ? LINUX_DT_BLK
+                                                   : LINUX_DT_REG;
+    memcpy(de->d_name, child->name, name_len + 1);
+    cpu_clac();
+    pos += reclen;
+    index++;
+  }
+  if (pos > 0)
+    file->offset = (uint64_t)index;
+  return (int64_t)pos;
+}
+
+static int64_t syscall_brk(uint64_t addr) {
+  uint64_t cur = task_current_brk();
+  uint64_t base = 0x0000000040000000ULL;
+
+  if (cur == 0) {
+    cur = base;
+    (void)task_set_current_brk(cur);
+  }
+  if (addr == 0)
+    return (int64_t)cur;
+  if (addr < base || addr >= USER_ADDRESS_LIMIT)
+    return (int64_t)cur;
+
+  /* map pages as needed */
+  {
+    uint64_t old_page =
+        (cur + ATTO_PAGE_SIZE - 1) & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+    uint64_t new_page =
+        (addr + ATTO_PAGE_SIZE - 1) & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+    uint64_t p;
+
+    for (p = old_page; p < new_page; p += ATTO_PAGE_SIZE) {
+      uint64_t phys = phys_alloc_page();
+      if (phys == 0)
+        return (int64_t)cur;
+      memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
+      if (!paging_map_page_in(task_current_cr3(), p, phys,
+                              PAGING_USER | PAGING_WRITABLE)) {
+        phys_free_page(phys);
+        return (int64_t)cur;
+      }
+    }
+  }
+  (void)task_set_current_brk(addr);
+  return (int64_t)addr;
+}
+
+static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
+                            uint64_t flags, uint64_t fd, uint64_t offset) {
+  uint64_t map_addr;
+  uint64_t pages;
+  uint64_t i;
+  uint64_t pflags = PAGING_USER;
+
+  (void)fd;
+  (void)offset;
+  if (length == 0)
+    return -EINVAL;
+  if ((flags & LINUX_MAP_ANONYMOUS) == 0)
+    return -ENODEV;
+  if ((flags & LINUX_MAP_PRIVATE) == 0)
+    return -EINVAL;
+  pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
+  if (addr != 0 && (addr & (ATTO_PAGE_SIZE - 1)) == 0) {
+    map_addr = addr;
+  } else {
+    map_addr = task_current_mmap_next();
+  }
+  if (map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT)
+    return -ENOMEM;
+  if ((prot & LINUX_PROT_WRITE) != 0)
+    pflags |= PAGING_WRITABLE;
+  if ((prot & LINUX_PROT_EXEC) == 0)
+    pflags |= PAGING_NO_EXECUTE;
+
+  for (i = 0; i < pages; i++) {
+    uint64_t phys = phys_alloc_page();
+    if (phys == 0)
+      return -ENOMEM;
+    memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
+    if (!paging_map_page_in(task_current_cr3(), map_addr + i * ATTO_PAGE_SIZE,
+                            phys, pflags)) {
+      phys_free_page(phys);
+      return -ENOMEM;
+    }
+  }
+  if (addr == 0)
+    task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
+  return (int64_t)map_addr;
+}
+
+static int64_t syscall_munmap(uint64_t addr, uint64_t length) {
+  uint64_t pages;
+  uint64_t i;
+
+  if ((addr & (ATTO_PAGE_SIZE - 1)) != 0 || length == 0)
+    return -EINVAL;
+  pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
+  for (i = 0; i < pages; i++) {
+    uint64_t phys = 0;
+    uint64_t va = addr + i * ATTO_PAGE_SIZE;
+    if (paging_unmap_page_in(task_current_cr3(), va, &phys) && phys != 0)
+      phys_free_page(phys);
+  }
+  return 0;
+}
+
+static int64_t syscall_mprotect(uint64_t addr, uint64_t length, uint64_t prot) {
+  uint64_t pages;
+  uint64_t i;
+  uint64_t set_flags = PAGING_USER;
+  uint64_t clear_flags = 0;
+
+  if ((addr & (ATTO_PAGE_SIZE - 1)) != 0)
+    return -EINVAL;
+  if (length == 0)
+    return 0;
+  pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
+  if ((prot & LINUX_PROT_WRITE) != 0)
+    set_flags |= PAGING_WRITABLE;
+  else
+    clear_flags |= PAGING_WRITABLE;
+  if ((prot & LINUX_PROT_EXEC) == 0)
+    set_flags |= PAGING_NO_EXECUTE;
+  else
+    clear_flags |= PAGING_NO_EXECUTE;
+  for (i = 0; i < pages; i++) {
+    (void)paging_protect_page_in(task_current_cr3(), addr + i * ATTO_PAGE_SIZE,
+                                 set_flags, clear_flags);
+  }
+  return 0;
+}
+
+static int64_t syscall_arch_prctl(uint64_t code, uint64_t addr) {
+  if (code == ARCH_SET_FS) {
+    if (addr >= USER_ADDRESS_LIMIT)
+      return -EINVAL;
+    task_set_fs_base(addr);
+    return 0;
+  }
+  if (code == ARCH_GET_FS) {
+    uint64_t value = task_current_fs_base();
+    if (!valid_user_pointer((void *)addr, sizeof(value)))
+      return -EFAULT;
+    cpu_stac();
+    *(uint64_t *)addr = value;
+    cpu_clac();
+    return 0;
+  }
+  return -EINVAL;
+}
+
+static int64_t syscall_uname(void *buf) {
+  struct linux_utsname u;
+
+  if (!valid_user_pointer(buf, sizeof(u)))
+    return -EFAULT;
+  memset(&u, 0, sizeof(u));
+  memcpy(u.sysname, "atto", 5);
+  memcpy(u.nodename, "atto", 5);
+  memcpy(u.release, "0.2.0", 6);
+  memcpy(u.version, "atto", 5);
+  memcpy(u.machine, "x86_64", 7);
+  memcpy(u.domainname, "(none)", 7);
+  cpu_stac();
+  memcpy(buf, &u, sizeof(u));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_gettimeofday(void *tv_user, void *tz_user) {
+  struct linux_timeval tv;
+  uint64_t ticks = sched_ticks();
+
+  if (tv_user != NULL) {
+    if (!valid_user_pointer(tv_user, sizeof(tv)))
+      return -EFAULT;
+    tv.tv_sec = (int64_t)(ticks / 100ULL);
+    tv.tv_usec = (int64_t)((ticks % 100ULL) * 10000ULL);
+    cpu_stac();
+    memcpy(tv_user, &tv, sizeof(tv));
+    cpu_clac();
+  }
+  if (tz_user != NULL) {
+    struct linux_timezone tz;
+    if (!valid_user_pointer(tz_user, sizeof(tz)))
+      return -EFAULT;
+    tz.tz_minuteswest = 0;
+    tz.tz_dsttime = 0;
+    cpu_stac();
+    memcpy(tz_user, &tz, sizeof(tz));
+    cpu_clac();
+  }
+  return 0;
+}
+
+static int64_t syscall_clock_getres(uint64_t clock_id, void *user_ts) {
+  struct user_timespec ts;
+
+  if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_REALTIME)
+    return -EINVAL;
+  if (user_ts == NULL)
+    return 0;
+  if (!valid_user_pointer(user_ts, sizeof(ts)))
+    return -EFAULT;
+  ts.tv_sec = 0;
+  ts.tv_nsec = 10000000; /* 10ms */
+  cpu_stac();
+  memcpy(user_ts, &ts, sizeof(ts));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_getrandom(void *buf, uint64_t len, uint64_t flags) {
+  uint8_t *out = (uint8_t *)buf;
+  uint64_t i;
+  uint64_t seed = sched_ticks() ^ 0x9e3779b97f4a7c15ULL;
+
+  (void)flags;
+  if (!valid_user_pointer(buf, len))
+    return -EFAULT;
+  if (len > 256)
+    len = 256;
+  for (i = 0; i < len; i++) {
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    cpu_stac();
+    out[i] = (uint8_t)seed;
+    cpu_clac();
+  }
+  return (int64_t)len;
+}
+
+static int64_t syscall_wait4(uint64_t pid, int *status, uint64_t options,
+                             void *rusage) {
+  int kernel_status = 0;
+  int result;
+
+  (void)rusage;
+  if (status != NULL && (uintptr_t)status >= USER_ADDRESS_LIMIT)
+    return -EFAULT;
+  result = task_wait4((int)pid, status != NULL ? &kernel_status : NULL,
+                      (int)options);
+  if (result < 0)
+    return result;
+  if (status != NULL && result > 0) {
+    cpu_stac();
+    *status = kernel_status;
+    cpu_clac();
+  }
+  return result;
+}
+
+static int64_t syscall_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
+  struct file *file = task_get_file((int)fd);
+
+  if (file == NULL)
+    return -EBADF;
+
+  if (req == LINUX_TIOCGWINSZ) {
+    struct linux_winsize ws;
+    if (!valid_user_pointer((void *)arg, sizeof(ws)))
+      return -EFAULT;
+    ws.ws_row = 25;
+    ws.ws_col = 80;
+    ws.ws_xpixel = 0;
+    ws.ws_ypixel = 0;
+    cpu_stac();
+    memcpy((void *)arg, &ws, sizeof(ws));
+    cpu_clac();
+    return 0;
+  }
+
+  if (req == LINUX_TCGETS) {
+    struct linux_termios t;
+    if (!valid_user_pointer((void *)arg, sizeof(t)))
+      return -EFAULT;
+    memset(&t, 0, sizeof(t));
+    t.c_lflag = 0x0000000bU; /* ECHO|ICANON|ISIG-ish */
+    t.c_oflag = 0x00000001U; /* OPOST */
+    t.c_cflag = 0x00000030U;
+    t.c_cc[6] = 4; /* VINTR */
+    cpu_stac();
+    memcpy((void *)arg, &t, sizeof(t));
+    cpu_clac();
+    return 0;
+  }
+
+  if (req == LINUX_TCSETS || req == LINUX_TCSETSW || req == LINUX_TCSETSF) {
+    if (arg != 0 &&
+        !valid_user_pointer((void *)arg, sizeof(struct linux_termios)))
+      return -EFAULT;
+    return 0;
+  }
+
+  if (file->type == FILE_SOCKET || file->type == FILE_CONSOLE)
+    return 0;
+  return -ENOTTY;
+}
+
+static int64_t syscall_rt_sigaction(uint64_t sig, const void *act, void *oldact,
+                                    uint64_t sigsetsize) {
+  (void)sigsetsize;
+  if (oldact != NULL) {
+    struct linux_sigaction sa;
+    if (!valid_user_pointer(oldact, sizeof(sa)))
+      return -EFAULT;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = (uint64_t)task_set_signal_handler((int)sig, (uint64_t)-1);
+    /* restore original */
+    task_set_signal_handler((int)sig, sa.sa_handler);
+    cpu_stac();
+    memcpy(oldact, &sa, sizeof(sa));
+    cpu_clac();
+  }
+  if (act != NULL) {
+    struct linux_sigaction sa;
+    if (!valid_user_pointer(act, sizeof(sa)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(&sa, act, sizeof(sa));
+    cpu_clac();
+    (void)task_set_signal_handler((int)sig, sa.sa_handler);
+  }
+  return 0;
+}
+
+static int64_t syscall_rt_sigprocmask(uint64_t how, const void *set,
+                                      void *oldset, uint64_t sigsetsize) {
+  (void)how;
+  (void)set;
+  (void)sigsetsize;
+  if (oldset != NULL) {
+    uint64_t zero = 0;
+    if (!valid_user_pointer(oldset, sizeof(zero)))
+      return -EFAULT;
+    cpu_stac();
+    memcpy(oldset, &zero, sizeof(zero));
+    cpu_clac();
+  }
+  return 0;
+}
+
+static int64_t syscall_clock_nanosleep(uint64_t clock_id, uint64_t flags,
+                                       const void *request, void *remain) {
+  struct user_timespec req;
+  uint64_t ticks;
+  uint64_t deadline;
+  int result;
+
+  if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_REALTIME)
+    return -EINVAL;
+  if (!valid_user_pointer(request, sizeof(req)))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(&req, request, sizeof(req));
+  cpu_clac();
+  ticks = ticks_from_timespec(&req);
+  if (ticks == (uint64_t)-1)
+    return -EINVAL;
+  if ((flags & 1) != 0) { /* TIMER_ABSTIME */
+    uint64_t now = sched_ticks();
+    uint64_t abs = ticks;
+    deadline = abs;
+    if (abs <= now)
+      return 0;
+  } else {
+    deadline = sched_ticks() + ticks;
+  }
+  result = sched_sleep_until(deadline);
+  if (result < 0) {
+    if (remain != NULL && valid_user_pointer(remain, sizeof(req))) {
+      struct user_timespec rem;
+      uint64_t now = sched_ticks();
+      uint64_t left = now >= deadline ? 0 : deadline - now;
+      timespec_from_ticks(left, &rem);
+      cpu_stac();
+      memcpy(remain, &rem, sizeof(rem));
+      cpu_clac();
+    }
+    return -EINTR;
+  }
+  return 0;
+}
+
+void syscall_dispatch(struct syscall_frame *frame) {
+  int64_t ret = -ENOSYS;
+
+  switch (frame->number) {
+  case SYS_read:
+    ret = syscall_read(frame->arg1, (void *)frame->arg2, frame->arg3);
+    break;
+  case SYS_write:
+    ret = syscall_write(frame->arg1, (const void *)frame->arg2, frame->arg3);
+    break;
+  case SYS_open:
+    ret = syscall_open((const char *)frame->arg1, frame->arg2);
+    break;
+  case SYS_close:
+    ret = syscall_close(frame->arg1);
+    break;
+  case SYS_stat:
+  case SYS_lstat:
+    ret = syscall_stat_linux((const char *)frame->arg1,
+                             (struct linux_stat *)frame->arg2);
+    break;
+  case SYS_fstat:
+    ret = syscall_fstat_linux(frame->arg1, (struct linux_stat *)frame->arg2);
+    break;
+  case SYS_poll:
+    ret = syscall_poll((void *)frame->arg1, frame->arg2, (int64_t)frame->arg3);
+    break;
+  case SYS_lseek: {
+    struct file *file = task_get_file((int)frame->arg1);
+    int64_t offset = (int64_t)frame->arg2;
+    uint64_t whence = frame->arg3;
+    uint64_t base;
+
+    if (file == NULL)
+      ret = -EBADF;
+    else if (file->type == FILE_PIPE || file->type == FILE_SOCKET)
+      ret = -ESPIPE;
+    else {
+      if (whence == 0)
+        base = 0;
+      else if (whence == 1)
+        base = file->offset;
+      else if (whence == 2) {
+        if (file->type == FILE_VFS && file->node != NULL)
+          base = file->node->size;
+        else
+          base = file->offset;
+      } else {
+        base = 0;
+        ret = -EINVAL;
+        break;
+      }
+      if ((int64_t)base + offset < 0)
+        ret = -EINVAL;
+      else {
+        file->offset = (uint64_t)((int64_t)base + offset);
+        ret = (int64_t)file->offset;
+      }
+    }
     break;
   }
-  case 5:
-    frame->number =
-        (uint64_t)syscall_open((const char *)frame->arg1, frame->arg2);
+  case SYS_mmap:
+    ret = syscall_mmap(frame->arg1, frame->arg2, frame->arg3, frame->arg4,
+                       frame->arg5, frame->arg6);
     break;
-  case 6:
-    frame->number = (uint64_t)syscall_close(frame->arg1);
+  case SYS_mprotect:
+    ret = syscall_mprotect(frame->arg1, frame->arg2, frame->arg3);
     break;
-  case 7:
-    frame->number = (uint64_t)syscall_fork(frame);
+  case SYS_munmap:
+    ret = syscall_munmap(frame->arg1, frame->arg2);
     break;
-  case 8:
-    frame->number = (uint64_t)syscall_wait((int *)frame->arg1);
+  case SYS_brk:
+    ret = syscall_brk(frame->arg1);
     break;
-  case 9:
-    frame->number = task_current_pid();
+  case SYS_rt_sigaction:
+    ret = syscall_rt_sigaction(frame->arg1, (const void *)frame->arg2,
+                               (void *)frame->arg3, frame->arg4);
     break;
-  case 10:
-    frame->number = task_current_uid();
+  case SYS_rt_sigprocmask:
+    ret = syscall_rt_sigprocmask(frame->arg1, (const void *)frame->arg2,
+                                 (void *)frame->arg3, frame->arg4);
     break;
-  case 11:
-    frame->number =
-        (uint64_t)(int64_t)task_current_setuid((uint32_t)frame->arg1);
+  case SYS_rt_sigreturn:
+    ret = 0; /* no real signal frame delivery yet */
     break;
-  case 12:
-    frame->number = (uint64_t)syscall_pipe((int *)frame->arg1);
+  case SYS_ioctl:
+    ret = syscall_ioctl(frame->arg1, frame->arg2, frame->arg3);
     break;
-  case 13:
-    frame->number = (uint64_t)syscall_dup(frame->arg1);
+  case SYS_access:
+    ret = syscall_access_linux((const char *)frame->arg1, (int)frame->arg2);
     break;
-  case 14:
-    frame->number = (uint64_t)syscall_dup2(frame->arg1, frame->arg2);
+  case SYS_pipe:
+    ret = syscall_pipe((int *)frame->arg1);
     break;
-  case 15:
-    frame->number = (uint64_t)syscall_chdir((const char *)frame->arg1);
+  case SYS_select:
+    ret = syscall_select(frame->arg1, (void *)frame->arg2, (void *)frame->arg3,
+                         (void *)frame->arg4, (void *)frame->arg5);
     break;
-  case 16:
-    frame->number = (uint64_t)syscall_getcwd((char *)frame->arg1, frame->arg2);
+  case SYS_sched_yield:
+    schedule();
+    ret = 0;
     break;
-  case 17:
-    frame->number =
-        (uint64_t)syscall_mkdir((const char *)frame->arg1, frame->arg2);
+  case SYS_dup:
+    ret = syscall_dup(frame->arg1);
     break;
-  case 18:
-    frame->number = (uint64_t)syscall_unlink((const char *)frame->arg1);
+  case SYS_dup2:
+    ret = syscall_dup2(frame->arg1, frame->arg2);
     break;
-  case 19:
-    frame->number = (uint64_t)syscall_stat((const char *)frame->arg1,
-                                           (struct atto_stat *)frame->arg2);
+  case SYS_nanosleep:
+    ret = syscall_nanosleep((const void *)frame->arg1, (void *)frame->arg2);
     break;
-  case 20:
-    frame->number =
-        (uint64_t)task_send_signal((int)frame->arg1, (int)frame->arg2);
+  case SYS_getpid:
+    ret = (int64_t)task_current_pid();
     break;
-  case 21:
-    frame->number =
-        (uint64_t)task_set_signal_handler((int)frame->arg1, frame->arg2);
+  case SYS_socket:
+    ret = syscall_socket(frame->arg1, frame->arg2, frame->arg3);
     break;
-  case 22:
-    frame->number = (uint64_t)vfs_sync();
+  case SYS_connect:
+    ret = syscall_connect(frame->arg1, (const void *)frame->arg2, frame->arg3);
     break;
-  case 23:
-    frame->number =
-        (uint64_t)syscall_socket(frame->arg1, frame->arg2, frame->arg3);
+  case SYS_accept:
+    ret = syscall_accept(frame->arg1, (void *)frame->arg2, frame->arg3);
     break;
-  case 24:
-    frame->number = (uint64_t)syscall_bind(
-        frame->arg1, (const void *)frame->arg2, frame->arg3);
+  case SYS_sendto:
+    ret = syscall_sendto(frame->arg1, (const void *)frame->arg2, frame->arg3,
+                         frame->arg4, (const void *)frame->arg5, frame->arg6);
     break;
-  case 25:
-    frame->number = (uint64_t)syscall_connect(
-        frame->arg1, (const void *)frame->arg2, frame->arg3);
+  case SYS_recvfrom:
+    ret = syscall_recvfrom(frame->arg1, (void *)frame->arg2, frame->arg3,
+                           frame->arg4, (void *)frame->arg5, frame->arg6);
     break;
-  case 26:
-    frame->number = (uint64_t)syscall_sendto(
-        frame->arg1, (const void *)frame->arg2, frame->arg3, frame->arg4,
-        (const void *)frame->arg5, frame->arg6);
+  case SYS_sendmsg:
+  case SYS_recvmsg:
+    ret = -ENOSYS;
     break;
-  case 27:
-    frame->number = (uint64_t)syscall_recvfrom(
-        frame->arg1, (void *)frame->arg2, frame->arg3, frame->arg4,
-        (void *)frame->arg5, frame->arg6);
+  case SYS_shutdown:
+    ret = 0;
     break;
-  case 28:
-    frame->number = (uint64_t)syscall_send(
-        frame->arg1, (const void *)frame->arg2, frame->arg3, frame->arg4);
+  case SYS_bind:
+    ret = syscall_bind(frame->arg1, (const void *)frame->arg2, frame->arg3);
     break;
-  case 29:
-    frame->number = (uint64_t)syscall_recv(frame->arg1, (void *)frame->arg2,
-                                           frame->arg3, frame->arg4);
+  case SYS_listen:
+    ret = syscall_listen(frame->arg1, frame->arg2);
     break;
-  case 30:
-    frame->number = (uint64_t)syscall_listen(frame->arg1, frame->arg2);
+  case SYS_getsockname:
+    ret = syscall_getsockname(frame->arg1, (void *)frame->arg2,
+                              (void *)frame->arg3);
     break;
-  case 31:
-    frame->number =
-        (uint64_t)syscall_accept(frame->arg1, (void *)frame->arg2, frame->arg3);
+  case SYS_getpeername:
+    ret = syscall_getpeername(frame->arg1, (void *)frame->arg2,
+                              (void *)frame->arg3);
     break;
-  case 32:
-    frame->number =
-        (uint64_t)syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
-                               (void *)frame->arg3, (void *)frame->arg4);
+  case SYS_setsockopt:
+    ret = syscall_setsockopt(frame->arg1, frame->arg2, frame->arg3,
+                             (const void *)frame->arg4, frame->arg5);
     break;
-  case 33:
-    frame->number = (uint64_t)syscall_dns_resolve((const char *)frame->arg1,
-                                                  (uint32_t *)frame->arg2);
+  case SYS_getsockopt:
+    ret = syscall_getsockopt(frame->arg1, frame->arg2, frame->arg3,
+                             (void *)frame->arg4, (void *)frame->arg5);
     break;
-  case 34:
-    frame->number = (uint64_t)syscall_dns_query((const char *)frame->arg1,
-                                                (uint32_t)frame->arg2,
-                                                (uint32_t *)frame->arg3);
+  case SYS_clone:
+    ret = syscall_clone(frame);
     break;
-  case 35:
-    frame->number = (uint64_t)syscall_select(
-        frame->arg1, (void *)frame->arg2, (void *)frame->arg3,
-        (void *)frame->arg4, (void *)frame->arg5);
+  case SYS_fork:
+    ret = syscall_fork(frame);
     break;
-  case 36:
-    frame->number = (uint64_t)syscall_poll((void *)frame->arg1, frame->arg2,
-                                           (int64_t)frame->arg3);
+  case SYS_execve:
+    ret = syscall_execve(frame);
+    if (ret == 0)
+      return;
     break;
-  case 37:
-    frame->number =
-        (uint64_t)syscall_fcntl(frame->arg1, frame->arg2, frame->arg3);
+  case SYS_exit:
+    syscall_exit(frame->arg1);
+    return;
+  case SYS_wait4:
+    ret = syscall_wait4(frame->arg1, (int *)frame->arg2, frame->arg3,
+                        (void *)frame->arg4);
     break;
-  case 38:
-    frame->number = (uint64_t)syscall_nanosleep((const void *)frame->arg1,
-                                                (void *)frame->arg2);
+  case SYS_kill:
+    ret = task_send_signal((int)frame->arg1, (int)frame->arg2);
     break;
-  case 39:
-    frame->number =
-        (uint64_t)syscall_clock_gettime(frame->arg1, (void *)frame->arg2);
+  case SYS_uname:
+    ret = syscall_uname((void *)frame->arg1);
     break;
-  case 40:
-    frame->number =
-        (uint64_t)syscall_setsockopt(frame->arg1, frame->arg2, frame->arg3,
-                                     (const void *)frame->arg4, frame->arg5);
+  case SYS_fcntl:
+    ret = syscall_fcntl(frame->arg1, frame->arg2, frame->arg3);
     break;
-  case 41:
-    frame->number =
-        (uint64_t)syscall_getsockopt(frame->arg1, frame->arg2, frame->arg3,
-                                     (void *)frame->arg4, (void *)frame->arg5);
+  case SYS_fsync:
+    ret = 0;
     break;
-  case 42:
-    frame->number = (uint64_t)syscall_getsockname(
-        frame->arg1, (void *)frame->arg2, (void *)frame->arg3);
+  case SYS_getdents:
+  case SYS_getdents64:
+    ret = syscall_getdents64(frame->arg1, (void *)frame->arg2, frame->arg3);
     break;
-  case 43:
-    frame->number = (uint64_t)syscall_getpeername(
-        frame->arg1, (void *)frame->arg2, (void *)frame->arg3);
+  case SYS_getcwd:
+    ret = syscall_getcwd((char *)frame->arg1, frame->arg2);
     break;
-  case 44:
-    frame->number = (uint64_t)syscall_clone(
-        frame->arg1, frame->arg2, frame->arg3, frame->arg4, frame->arg5);
+  case SYS_chdir:
+    ret = syscall_chdir((const char *)frame->arg1);
     break;
-  case 45:
-    frame->number =
-        (uint64_t)syscall_futex(frame->arg1, frame->arg2, frame->arg3);
+  case SYS_rename:
+    ret = -ENOSYS;
     break;
-  case 46:
-    frame->number = (uint64_t)syscall_thread_exit(frame->arg1);
+  case SYS_mkdir:
+    ret = syscall_mkdir((const char *)frame->arg1, frame->arg2);
     break;
-  case 47:
-    frame->number = (uint64_t)syscall_set_fs_base(frame->arg1);
+  case SYS_rmdir:
+  case SYS_unlink:
+    ret = syscall_unlink((const char *)frame->arg1);
     break;
+  case SYS_creat:
+    ret = syscall_open((const char *)frame->arg1,
+                       LINUX_O_CREAT | LINUX_O_WRONLY | 01000);
+    break;
+  case SYS_readlink:
+    ret = -EINVAL;
+    break;
+  case SYS_chmod:
+  case SYS_fchmod:
+  case SYS_chown:
+  case SYS_fchown:
+    ret = 0;
+    break;
+  case SYS_umask:
+    ret = 022;
+    break;
+  case SYS_gettimeofday:
+    ret = syscall_gettimeofday((void *)frame->arg1, (void *)frame->arg2);
+    break;
+  case SYS_getuid:
+  case SYS_geteuid:
+    ret = (int64_t)task_current_uid();
+    break;
+  case SYS_getgid:
+  case SYS_getegid:
+    ret = (int64_t)task_current_gid();
+    break;
+  case SYS_setuid:
+    ret = (int64_t)task_current_setuid((uint32_t)frame->arg1);
+    break;
+  case SYS_setgid:
+    ret = 0;
+    break;
+  case SYS_getppid:
+    ret = (int64_t)task_current_ppid();
+    break;
+  case SYS_getpgrp:
+    ret = (int64_t)task_current_pid();
+    break;
+  case SYS_setpgid:
+  case SYS_getpgid:
+  case SYS_setsid:
+    ret = 0;
+    break;
+  case SYS_arch_prctl:
+    ret = syscall_arch_prctl(frame->arg1, frame->arg2);
+    break;
+  case SYS_gettid:
+    ret = (int64_t)task_current_tid();
+    break;
+  case SYS_futex:
+    ret = syscall_futex(frame->arg1, frame->arg2, frame->arg3);
+    break;
+  case SYS_set_tid_address:
+    ret = task_current_set_tid_address((uint32_t *)frame->arg1);
+    break;
+  case SYS_clock_gettime:
+    ret = syscall_clock_gettime(frame->arg1, (void *)frame->arg2);
+    break;
+  case SYS_clock_getres:
+    ret = syscall_clock_getres(frame->arg1, (void *)frame->arg2);
+    break;
+  case SYS_clock_nanosleep:
+    ret =
+        syscall_clock_nanosleep(frame->arg1, frame->arg2,
+                                (const void *)frame->arg3, (void *)frame->arg4);
+    break;
+  case SYS_exit_group:
+    task_exit_group((int)frame->arg1);
+    return;
+  case SYS_tgkill:
+    ret = task_send_signal((int)frame->arg2, (int)frame->arg3);
+    break;
+  case SYS_openat:
+    ret = syscall_openat((int)frame->arg1, (const char *)frame->arg2,
+                         frame->arg3, frame->arg4);
+    break;
+  case SYS_mkdirat:
+    if ((int)frame->arg1 != AT_FDCWD)
+      ret = -EBADF;
+    else
+      ret = syscall_mkdir((const char *)frame->arg2, frame->arg3);
+    break;
+  case SYS_newfstatat:
+    ret = syscall_newfstatat((int)frame->arg1, (const char *)frame->arg2,
+                             (void *)frame->arg3, (int)frame->arg4);
+    break;
+  case SYS_unlinkat:
+    if ((int)frame->arg1 != AT_FDCWD)
+      ret = -EBADF;
+    else
+      ret = syscall_unlink((const char *)frame->arg2);
+    break;
+  case SYS_renameat:
+  case SYS_linkat:
+  case SYS_symlinkat:
+    ret = -ENOSYS;
+    break;
+  case SYS_readlinkat:
+    ret = -EINVAL;
+    break;
+  case SYS_fchmodat:
+    ret = 0;
+    break;
+  case SYS_faccessat:
+  case SYS_faccessat2:
+    if ((int)frame->arg1 != AT_FDCWD)
+      ret = -EBADF;
+    else
+      ret = syscall_access_linux((const char *)frame->arg2, (int)frame->arg3);
+    break;
+  case SYS_pselect6:
+    ret = syscall_select(frame->arg1, (void *)frame->arg2, (void *)frame->arg3,
+                         (void *)frame->arg4, (void *)frame->arg5);
+    break;
+  case SYS_ppoll:
+    ret = syscall_poll((void *)frame->arg1, frame->arg2, -1);
+    break;
+  case SYS_set_robust_list:
+  case SYS_get_robust_list:
+    ret = 0;
+    break;
+  case SYS_dup3:
+    ret = syscall_dup2(frame->arg1, frame->arg2);
+    break;
+  case SYS_pipe2:
+    ret = syscall_pipe2((int *)frame->arg1, frame->arg2);
+    break;
+  case SYS_prlimit64:
+    ret = 0;
+    break;
+  case SYS_getrandom:
+    ret = syscall_getrandom((void *)frame->arg1, frame->arg2, frame->arg3);
+    break;
+  case SYS_statx:
+    ret = -ENOSYS;
+    break;
+  case SYS_atto_dns_resolve:
+    ret =
+        syscall_dns_resolve((const char *)frame->arg1, (uint32_t *)frame->arg2);
+    break;
+  case SYS_atto_dns_query:
+    ret = syscall_dns_query((const char *)frame->arg1, (uint32_t)frame->arg2,
+                            (uint32_t *)frame->arg3);
+    break;
+  case SYS_atto_dhcp:
+    ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
+                       (void *)frame->arg3, (void *)frame->arg4);
     break;
   default:
-    frame->number = (uint64_t)(-ENOSYS);
+    ret = -ENOSYS;
     break;
   }
+
+  frame->number = (uint64_t)ret;
 }

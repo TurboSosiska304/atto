@@ -10,7 +10,7 @@
 #define O_RDONLY 0
 #define O_WRONLY 1
 #define O_RDWR 2
-#define O_CREAT 0x40
+#define O_CREAT 0100
 #define O_NONBLOCK 00004000
 
 #define F_GETFL 3
@@ -40,6 +40,17 @@
 #define IPPROTO_ICMPV6 58
 #define MSG_DONTWAIT 0x40
 
+#define AT_FDCWD -100
+
+#define PROT_READ 0x1
+#define PROT_WRITE 0x2
+#define PROT_EXEC 0x4
+#define MAP_PRIVATE 0x02
+#define MAP_ANONYMOUS 0x20
+
+#define ARCH_SET_FS 0x1002
+#define ARCH_GET_FS 0x1003
+
 struct sockaddr_in {
   uint16_t sin_family;
   uint16_t sin_port;
@@ -59,6 +70,11 @@ struct sockaddr_in6 {
   ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) |              \
    ((uint32_t)(d) << 24))
 
+#define S_IFMT 0170000
+#define S_IFDIR 0040000
+#define S_IFREG 0100000
+#define S_IFBLK 0060000
+
 #define STAT_TYPE_DIR 1
 #define STAT_TYPE_FILE 2
 #define STAT_TYPE_BLOCK 3
@@ -73,12 +89,24 @@ struct sockaddr_in6 {
 #define SIG_IGN 1UL
 
 struct stat {
-  uint64_t size;
-  uint32_t mode;
-  uint32_t uid;
-  uint32_t gid;
-  uint32_t type;
-  uint32_t pad;
+  uint64_t st_dev;
+  uint64_t st_ino;
+  uint64_t st_nlink;
+  uint32_t st_mode;
+  uint32_t st_uid;
+  uint32_t st_gid;
+  uint32_t __pad0;
+  uint64_t st_rdev;
+  int64_t st_size;
+  int64_t st_blksize;
+  int64_t st_blocks;
+  uint64_t st_atime;
+  uint64_t st_atime_nsec;
+  uint64_t st_mtime;
+  uint64_t st_mtime_nsec;
+  uint64_t st_ctime;
+  uint64_t st_ctime_nsec;
+  int64_t __unused[3];
 };
 
 struct timespec {
@@ -113,7 +141,10 @@ int open(const char *path, int flags);
 int close(int fd);
 int fork(void);
 int wait(int *status);
+int wait4(int pid, int *status, int options, void *rusage);
 int getpid(void);
+int getppid(void);
+int gettid(void);
 int getuid(void);
 int setuid(unsigned int uid);
 int pipe(int fds[2]);
@@ -124,6 +155,8 @@ long getcwd(char *buf, size_t size);
 int mkdir(const char *path, unsigned int mode);
 int unlink(const char *path);
 int stat(const char *path, struct stat *buf);
+int fstat(int fd, struct stat *buf);
+int access(const char *path, int mode);
 int kill(int pid, int sig);
 unsigned long signal(int sig, unsigned long handler);
 int sync(void);
@@ -163,6 +196,11 @@ int futex_wait(volatile uint32_t *uaddr, uint32_t expected);
 int futex_wake(volatile uint32_t *uaddr, uint32_t count);
 void thread_exit(int status) __attribute__((noreturn));
 int set_fs_base(unsigned long base);
+int arch_prctl(int code, unsigned long addr);
+void *mmap(void *addr, size_t length, int prot, int flags, int fd, long offset);
+int munmap(void *addr, size_t length);
+int brk(void *addr);
+void exit_group(int status) __attribute__((noreturn));
 
 int puts(const char *s);
 int putchar(int c);

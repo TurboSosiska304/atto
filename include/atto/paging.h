@@ -33,4 +33,7 @@ void paging_switch(uint64_t cr3);
 bool paging_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
 bool paging_map_page_in(uint64_t cr3, uint64_t virt, uint64_t phys,
                         uint64_t flags);
+bool paging_unmap_page_in(uint64_t cr3, uint64_t virt, uint64_t *phys_out);
+bool paging_protect_page_in(uint64_t cr3, uint64_t virt, uint64_t set_flags,
+                            uint64_t clear_flags);
 uint64_t paging_virt_to_phys(uint64_t virt);
