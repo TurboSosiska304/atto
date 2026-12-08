@@ -105,6 +105,9 @@ jobs:
       - name: DHCP check
         run: ./tools/dhcp-check.sh build/x86_64-debug/atto.iso
 
+      - name: RX MSI check
+        run: ./tools/msi-check.sh build/x86_64-debug/atto.iso
+
       - name: DNS check
         run: ./tools/dns-check.sh build/x86_64-debug/atto.iso
 
