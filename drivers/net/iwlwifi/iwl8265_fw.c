@@ -174,3 +174,56 @@ const char *iwl8265_firmware_default_path(void) {
   return "/lib/firmware/iwlwifi-8265-36.ucode";
 #endif
 }
+
+int iwl_fw_collect_sections(const void *image, size_t size,
+                            struct iwl_fw_section_info *out, uint32_t max,
+                            uint32_t *count) {
+  const uint8_t *buf = (const uint8_t *)image;
+  size_t offset;
+  uint32_t n = 0;
+
+  if (count != NULL)
+    *count = 0;
+  if (buf == NULL || size < sizeof(struct iwl_ucode_tlv_header))
+    return -1;
+  if (rd_le32(buf) != 0 || rd_le32(buf + 4) != IWL_UCODE_TLV_MAGIC)
+    return -2;
+
+  offset = sizeof(struct iwl_ucode_tlv_header);
+  while (offset + sizeof(struct iwl_ucode_tlv) <= size) {
+    uint32_t type = rd_le32(buf + offset);
+    uint32_t length = rd_le32(buf + offset + 4);
+    size_t payload = offset + sizeof(struct iwl_ucode_tlv);
+    size_t remaining;
+    size_t pad;
+    size_t aligned;
+
+    remaining = size - payload;
+    if ((size_t)length > remaining)
+      return -4;
+    pad = (4U - ((size_t)length & 3U)) & 3U;
+    if (pad > remaining - (size_t)length)
+      return -5;
+    aligned = (size_t)length + pad;
+
+    if (type == IWL_UCODE_TLV_SEC_RT || type == IWL_UCODE_TLV_SEC_INIT ||
+        type == IWL_UCODE_TLV_SEC_WOWLAN ||
+        type == IWL_UCODE_TLV_SEC_RT_USNIFFER) {
+      if (length < 4)
+        return -6;
+      if (n >= max)
+        return -7;
+      out[n].type = type;
+      out[n].offset = rd_le32(buf + payload);
+      out[n].data = buf + payload + 4;
+      out[n].len = length - 4;
+      n++;
+    }
+
+    offset = payload + aligned;
+  }
+
+  if (count != NULL)
+    *count = n;
+  return 0;
+}
