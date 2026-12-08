@@ -13,7 +13,7 @@ _start:
   andq $-16, %rsp
   call main
   movl %eax, %edi
-  movl $2, %eax
+  movl $60, %eax
   syscall
 1:
   hlt

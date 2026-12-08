@@ -65,6 +65,9 @@ struct task_proc {
   uint32_t live_threads;
   uint32_t refs;
   struct spinlock lock;
+  uint64_t brk_base;
+  uint64_t brk;
+  uint64_t mmap_next;
 };
 
 struct task {
@@ -345,6 +348,9 @@ static struct task_proc *task_proc_alloc(uint32_t tgid) {
   proc->live_threads = 1;
   proc->refs = 1;
   proc->lock = (struct spinlock)SPINLOCK_INIT("proc");
+  proc->brk_base = 0x0000000040000000ULL;
+  proc->brk = proc->brk_base;
+  proc->mmap_next = 0x0000001000000000ULL;
   return proc;
 }
 
@@ -437,6 +443,53 @@ uint32_t task_current_pid(void) {
 
 uint32_t task_current_tid(void) {
   return current_task_local()->tid;
+}
+
+uint32_t task_current_ppid(void) {
+  struct task *current = current_task_local();
+
+  if (current->parent != NULL && current->parent->proc != NULL)
+    return current->parent->proc->tgid;
+  if (current->parent != NULL)
+    return current->parent->pid;
+  return 0;
+}
+
+int task_current_set_tid_address(uint32_t *tidptr) {
+  current_task_local()->clear_child_tid = tidptr;
+  return (int)task_current_tid();
+}
+
+uint64_t task_current_brk(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc == NULL)
+    return 0;
+  return current->proc->brk;
+}
+
+uint64_t task_set_current_brk(uint64_t brk) {
+  struct task *current = current_task_local();
+
+  if (current->proc == NULL)
+    return 0;
+  current->proc->brk = brk;
+  return current->proc->brk;
+}
+
+uint64_t task_current_mmap_next(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc == NULL)
+    return 0;
+  return current->proc->mmap_next;
+}
+
+void task_set_current_mmap_next(uint64_t next) {
+  struct task *current = current_task_local();
+
+  if (current->proc != NULL)
+    current->proc->mmap_next = next;
 }
 
 uint32_t task_current_uid(void) {
@@ -719,7 +772,6 @@ int task_send_signal(int pid, int sig) {
   if (match->state == TASK_BLOCKED) {
     match->wait_interrupted = true;
     wake_task_locked(match);
-
   }
   spin_unlock_irqrestore(&sched_lock, flags);
   return 0;
@@ -782,7 +834,7 @@ static void task_reap(struct task *task) {
   kfree(task);
 }
 
-int task_wait_for_child(int *status) {
+int task_wait4(int pid, int *status, int options) {
   for (;;) {
     uint64_t flags = spin_lock_irqsave(&sched_lock);
     struct task *child = all_tasks;
@@ -792,15 +844,18 @@ int task_wait_for_child(int *status) {
       struct task *next = child->all_next;
 
       if (child->parent == current_task_local() && !child->is_thread) {
-        has_child = true;
-        if (child->state == TASK_ZOMBIE) {
-          int pid = (int)(child->proc != NULL ? child->proc->tgid : child->pid);
+        int child_pid =
+            (int)(child->proc != NULL ? child->proc->tgid : child->pid);
 
-          if (status != NULL)
-            *status = child->exit_status;
-          task_reap(child);
-          spin_unlock_irqrestore(&sched_lock, flags);
-          return pid;
+        if (pid == -1 || pid == 0 || pid == child_pid) {
+          has_child = true;
+          if (child->state == TASK_ZOMBIE) {
+            if (status != NULL)
+              *status = child->exit_status;
+            task_reap(child);
+            spin_unlock_irqrestore(&sched_lock, flags);
+            return child_pid;
+          }
         }
       }
 
@@ -810,9 +865,15 @@ int task_wait_for_child(int *status) {
 
     if (!has_child)
       return -ECHILD;
+    if ((options & 1) != 0) /* WNOHANG */
+      return 0;
 
     (void)wait_queue_wait(&child_wait_queue, true, 0);
   }
+}
+
+int task_wait_for_child(int *status) {
+  return task_wait4(-1, status, 0);
 }
 
 void wait_queue_init(struct wait_queue *queue, const char *name) {
@@ -1280,14 +1341,24 @@ struct task *task_fork_current(uint64_t cr3,
   return child;
 }
 
-struct task *task_clone_current(uint64_t user_stack, uint64_t user_entry,
-                                uint64_t user_arg, uint64_t tls_base,
-                                uint32_t *ctid) {
+struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
+                                uint64_t ptid, uint64_t ctid, uint64_t tls,
+                                const struct user_context *context) {
   struct task *thread;
   struct task *current = current_task_local();
+  uint64_t clone_flags = flags & 0xffULL;
 
   if (current->mm == NULL || current->proc == NULL || !current->is_user)
     return NULL;
+
+  /*
+   * Support the Linux thread clone shape used by pthreads/musl. Unknown
+   * flag combinations fall back to -EINVAL in the syscall layer.
+   */
+  if ((flags & 0x00010000ULL) == 0) /* CLONE_THREAD */
+    return NULL;
+
+  (void)clone_flags;
 
   thread = task_alloc_common("thread", TASK_DEFAULT_QUANTUM);
   if (thread == NULL)
@@ -1298,16 +1369,17 @@ struct task *task_clone_current(uint64_t user_stack, uint64_t user_entry,
   thread->is_user = true;
   thread->is_thread = true;
   thread->cr3 = current->mm->cr3;
-  thread->user_entry = user_entry;
-  thread->user_stack = user_stack;
-  thread->user_context = current->user_context;
-  thread->user_context.rip = user_entry;
-  thread->user_context.rsp = user_stack;
-  thread->user_context.rflags = 0x202;
+  thread->user_entry = context->rip;
+  thread->user_stack = user_stack != 0 ? user_stack : context->rsp;
+  thread->user_context = *context;
   thread->user_context.rax = 0;
-  thread->user_context.rdi = user_arg;
-  thread->fs_base = tls_base;
-  thread->clear_child_tid = ctid;
+  if (user_stack != 0)
+    thread->user_context.rsp = user_stack;
+  thread->fs_base =
+      (flags & 0x00080000ULL) != 0 ? tls : current->fs_base; /* CLONE_SETTLS */
+  thread->clear_child_tid = (flags & 0x00200000ULL) != 0
+                                ? (uint32_t *)(uintptr_t)ctid
+                                : NULL; /* CLONE_CHILD_CLEARTID */
 
   thread->mm = current->mm;
   task_mm_ref(thread->mm);
@@ -1319,16 +1391,22 @@ struct task *task_clone_current(uint64_t user_stack, uint64_t user_entry,
   task_proc_ref(thread->proc);
 
   {
-    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    uint64_t irq = spin_lock_irqsave(&sched_lock);
     thread->pid = next_pid++;
-    spin_unlock_irqrestore(&sched_lock, flags);
+    spin_unlock_irqrestore(&sched_lock, irq);
   }
   thread->tid = thread->pid;
-  if (tls_base != 0 && tls_base + 16 < USER_ADDRESS_LIMIT) {
-    uint32_t *tid_ptr = (uint32_t *)(uintptr_t)(tls_base + 12);
 
+  if ((flags & 0x01000000ULL) != 0 && ctid != 0 &&
+      ctid < USER_ADDRESS_LIMIT) { /* CLONE_CHILD_SETTID */
     cpu_stac();
-    *tid_ptr = thread->tid;
+    *(uint32_t *)(uintptr_t)ctid = thread->tid;
+    cpu_clac();
+  }
+  if ((flags & 0x00100000ULL) != 0 && ptid != 0 &&
+      ptid < USER_ADDRESS_LIMIT) { /* CLONE_PARENT_SETTID */
+    cpu_stac();
+    *(uint32_t *)(uintptr_t)ptid = thread->tid;
     cpu_clac();
   }
 
@@ -1585,6 +1663,10 @@ ATTO_NORETURN void task_exit_thread(int status) {
 
   for (;;)
     cpu_wait_for_interrupt();
+}
+
+ATTO_NORETURN void task_exit_group(int status) {
+  task_exit(status);
 }
 
 ATTO_NORETURN void task_exit(int status) {

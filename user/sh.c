@@ -119,20 +119,20 @@ static void cmd_stat(const char *path) {
   }
 
   write_str("type=");
-  if (st.type == STAT_TYPE_DIR)
+  if ((st.st_mode & S_IFMT) == S_IFDIR)
     write_str("dir");
-  else if (st.type == STAT_TYPE_BLOCK)
+  else if ((st.st_mode & S_IFMT) == S_IFBLK)
     write_str("block");
   else
     write_str("file");
   write_str(" mode=");
-  write_uoct((unsigned int)st.mode);
+  write_uoct((unsigned int)(st.st_mode & 07777));
   write_str(" uid=");
-  write_uint((unsigned int)st.uid);
+  write_uint((unsigned int)st.st_uid);
   write_str(" gid=");
-  write_uint((unsigned int)st.gid);
+  write_uint((unsigned int)st.st_gid);
   write_str(" size=");
-  write_uint((unsigned int)st.size);
+  write_uint((unsigned int)st.st_size);
   write_str("\n");
 }
 
