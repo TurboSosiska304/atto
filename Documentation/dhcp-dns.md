@@ -105,3 +105,17 @@ Existing socket calls 23-31 are unchanged.
 `dhcp-check` boots QEMU user-mode with virtio-net, runs `dhcp`, verifies
 `10.0.2.15`, and pings the gateway. `dns-check` runs the deterministic
 loopback `dnstest`. Neither test needs external internet access.
+
+`dhcp-renew-check` needs a tap/bridge and sudo. dnsmasq clamps lease times to
+two minutes, so the check starts a small local DHCP test server
+(`tools/dhcp-test-server.py`) with a short lease. The server ignores unicast
+RENEWING requests, which forces the client through REBINDING, and answers the
+broadcast REQUEST. The check requires `atto: dhcp renewing`,
+`atto: dhcp rebinding`, and `atto: dhcp renewed`, plus the matching server
+log entries.
+
+Timer units are LAPIC ticks with the same nominal 100 Hz assumption used by
+TCP/socket timeouts. The actual rate depends on the platform and QEMU's LAPIC
+model, so lease timers can run slower than wall time until the timer is
+calibrated. T1/T2/expiry remain correctly ordered because they share the
+same clock.
