@@ -88,7 +88,8 @@ still pending hardware access; see [uefi.md](uefi.md).
 Must work in 0.2.0:
 
 - UEFI boot from a USB drive to the shell through Limine.
-- Internal PS/2 keyboard.
+- Internal PS/2 keyboard (i8042 driver implemented; QEMU `sendkey` check
+  passes; real X1 validation pending).
 - Limine framebuffer console.
 - Intel HDA output with a synthesized **Bach Minuet**, about 15 seconds,
   48 kHz/16-bit stereo, generated from a note table (no embedded recording).
