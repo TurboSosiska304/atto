@@ -148,6 +148,9 @@ jobs:
       - name: Debug PIE loader check
         run: ./tools/pie-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug PT_INTERP check
+        run: ./tools/interp-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug timer calibration check
         run: ./tools/timer-check.sh build/x86_64-debug/atto.iso
 

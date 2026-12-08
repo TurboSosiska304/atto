@@ -35,8 +35,17 @@ The ELF loader accepts `ET_EXEC` and `ET_DYN` images.
   interpreter entry point.
 - An `ET_DYN` interpreter is loaded at fixed base `0x7f00000000`. An `ET_EXEC`
   interpreter uses its own virtual addresses.
+- `AT_PHDR` is computed from the `PT_LOAD` segment that covers the program
+  header table.
 - If the interpreter is missing or invalid, the loader prints a diagnostic and
   the exec fails.
+
+Runtime validation: `tools/interp-check.sh` boots a tiny ET_DYN stub
+interpreter (`/bin/interpstub`) via a PT_INTERP main executable
+(`/bin/interpmain`). The stub reads auxv and verifies `AT_BASE`,
+`AT_ENTRY`, `AT_PHDR`/`AT_PHENT`/`AT_PHNUM` before printing
+`interp: AT_BASE ok AT_ENTRY ok AT_PHDR ok`. No dynamic linker, relocations,
+shared libraries, or `dlopen` are involved.
 
 ## Auxiliary vector
 
