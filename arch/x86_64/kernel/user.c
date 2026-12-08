@@ -162,7 +162,7 @@ static bool build_stack(uint64_t cr3, uint64_t stack_phys,
   uint64_t execfn_offset;
   uint64_t words;
   uint64_t *table;
-  uint64_t auxv[32];
+  uint64_t auxv[40];
   size_t auxc = 0;
   int index;
   static const uint8_t random_bytes[16] = {0x42, 1, 2,  3,  4,  5,  6,  7,

@@ -45,14 +45,15 @@ numbering is removed; all user programs are rebuilt from source.
 | 52 | getpeername | |
 | 54 | setsockopt | |
 | 55 | getsockopt | |
-| 56 | clone | Linux thread clone (`CLONE_THREAD` + VM/FS/FILES/SIGHAND/SETTLS/CHILD_SETTID/CHILD_CLEARTID) |
+| 56 | clone | Thread clone with `CLONE_THREAD`; without it, fork-like copy of the address space |
 | 57 | fork | |
+| 58 | vfork | Same fork-like path; no parent suspension |
 | 59 | execve | |
 | 60 | exit | |
 | 61 | wait4 | `WNOHANG` supported |
 | 62 | kill | |
 | 63 | uname | |
-| 72 | fcntl | `F_GETFL`/`F_SETFL` |
+| 72 | fcntl | `F_DUPFD`/`F_DUPFD_CLOEXEC`/`F_GETFD`/`F_SETFD`/`F_GETFL`/`F_SETFL` |
 | 74 | fsync | No-op success |
 | 78/217 | getdents/getdents64 | Linux `dirent64` over VFS directories |
 | 79 | getcwd | |

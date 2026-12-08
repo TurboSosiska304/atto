@@ -53,6 +53,7 @@
 #define SYS_getsockopt 55
 #define SYS_clone 56
 #define SYS_fork 57
+#define SYS_vfork 58
 #define SYS_execve 59
 #define SYS_exit 60
 #define SYS_wait4 61
@@ -168,6 +169,8 @@
 #define LINUX_TCSETS 0x5402
 #define LINUX_TCSETSW 0x5403
 #define LINUX_TCSETSF 0x5404
+#define LINUX_TIOCGPGRP 0x540f
+#define LINUX_TIOCSPGRP 0x5410
 #define LINUX_TIOCGWINSZ 0x5413
 #define LINUX_TIOCSWINSZ 0x5414
 

@@ -69,6 +69,10 @@ bool exception_handler(struct interrupt_frame *frame) {
     printk("atto: page fault address=%p\n", (void *)address);
     if ((frame->cs & 3) == 3)
       task_exit(SIGSEGV);
+  } else if ((frame->cs & 3) == 3) {
+    printk("atto: user exception %u (%s) error=0x%x rip=%p\n", vector, name,
+           (unsigned int)frame->error_code, (void *)frame->rip);
+    task_exit(SIGSEGV);
   }
 
   panic("exception %u (%s) error=0x%x rip=%p", vector, name,
