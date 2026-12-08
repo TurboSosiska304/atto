@@ -14,7 +14,12 @@
 
 #define CPIO_HEADER_SIZE 110
 #define CPIO_PATH_SIZE 128
-#define INITRAMFS_MAX_FILE_SIZE (1ULL << 20)
+/*
+ * Larger initramfs payloads (for example the ~2.5 MiB Intel 8265 firmware)
+ * must fit. The file is copied into one contiguous allocation; the buddy
+ * allocator supports at most order ATTO_MAX_ORDER-1 (4 MiB for 4 KiB pages).
+ */
+#define INITRAMFS_MAX_FILE_SIZE (4ULL << 20)
 
 struct cpio_header {
   char magic[6];
