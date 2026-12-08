@@ -218,6 +218,7 @@ set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
+set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
 set(ATTO_DASH_BUILD "${CMAKE_BINARY_DIR}/dash-build")
 set(ATTO_DASH_ELF "${ATTO_DASH_BUILD}/dash.elf")
@@ -357,6 +358,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user ssetest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_TIMERTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_TIMERTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/timertest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/timertest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user timertest"
   VERBATIM
 )
 
@@ -793,6 +809,9 @@ add_custom_command(
           "${ATTO_SSETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ssetest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_TIMERTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/timertest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/muslhello"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -827,6 +846,7 @@ add_custom_command(
           "${ATTO_PTHREADTEST_ELF}"
           "${ATTO_ABITEST_ELF}"
           "${ATTO_SSETEST_ELF}"
+          "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_DASH_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"

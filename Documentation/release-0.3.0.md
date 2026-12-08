@@ -58,3 +58,10 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - GNU coreutils are GPL and remain a separate, explicit decision for a later
   milestone.
 - The syscall ABI is independently implemented; no Linux kernel code is copied.
+
+## Status
+
+- LAPIC timer calibration landed on x86_64: PIT channel 2 calibrates a real
+  100 Hz scheduler tick at boot, BSP/AP timers use the calibrated count, and
+  kernel time conversions use the shared `LAPIC_TIMER_HZ` rate. See
+  `Documentation/timers.md`.
