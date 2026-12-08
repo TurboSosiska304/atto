@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(atto LANGUAGES C ASM)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
   message(FATAL_ERROR "atto currently supports x86_64 only")
 endif()
