@@ -225,7 +225,7 @@ static void run_line(char *line) {
     exit(0);
   } else if (strcmp(cmd, "help") == 0) {
     write_str("built-ins: cat, cd, drop, echo, exit, help, id, kill, mkdir, "
-              "pwd, rm, stat, sync\n");
+              "pwd, rm, stat, sync, wifi\n");
   } else if (strcmp(cmd, "echo") == 0) {
     write_str(arg);
     write_str("\n");
@@ -258,6 +258,32 @@ static void run_line(char *line) {
   } else if (strcmp(cmd, "sync") == 0) {
     if (sync() < 0)
       write_str("sh: sync failed\n");
+  } else if (strcmp(cmd, "wifi") == 0) {
+    if (strcmp(arg, "init") == 0) {
+      int rc = atto_wifi(ATTO_WIFI_CMD_INIT);
+      if (rc == 0)
+        write_str("wifi: init ok\n");
+      else if (rc == -19)
+        write_str("wifi: device not found (8086:24fd)\n");
+      else if (rc == -38)
+        write_str("wifi: not available in this build\n");
+      else {
+        write_str("wifi: init failed rc=");
+        write_uint((unsigned int)(-rc));
+        write_str("\n");
+      }
+    } else if (strcmp(arg, "diag") == 0) {
+      int rc = atto_wifi(ATTO_WIFI_CMD_DIAG);
+      if (rc == -38)
+        write_str("wifi: not available in this build\n");
+      else if (rc < 0) {
+        write_str("wifi: diag failed rc=");
+        write_uint((unsigned int)(-rc));
+        write_str("\n");
+      }
+    } else {
+      write_str("usage: wifi init|diag\n");
+    }
   } else {
     run_external(cmd, arg);
   }
