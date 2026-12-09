@@ -14,21 +14,42 @@ License
   are preserved in ported source files.
 
 Scope (intentionally narrow)
-- 8000-family / Intel 8265 legacy RX + firmware load + ALIVE handling only.
-- Functions ported/adapted:
-  - iwm_nic_rx_legacy_init (RX BD/status ring programming, 256 RBs, 4KiB)
-  - iwm_notif_intr / RX packet dispatch (alive notification handling)
-  - iwm_load_firmware_8000 / iwm_load_cpu_sections_8000 (INIT image first alive)
-  - alive response parsing/struct usage for IWM_ALIVE / status 0xCAFE
-- Not included: TX queues/command queue, scan, assoc, net80211, mbufs, ifnet,
-  power management, firmware paging, DQA/MQ RX, 9000+ specifics beyond constants.
+- 8000-family / Intel 8265 legacy RX init + first-ALIVE bring-up only.
+- No TX queues/command queue, scan, assoc, net80211, mbufs, ifnet, power
+  management, firmware paging, DQA/MQ RX, 9000+ specifics beyond constants.
+
+Ported into third_party (near-verbatim structure, atto adapter)
+- iwm_nic_rx_legacy_init() register-programming sequence
+  (upstream if_iwm.c ~2258-2315): reset/flush pointers, BD/status base,
+  RCSR_CHNL0_CONFIG enable, INT_COALESCING, WPTR=8.
+  atto: iwl8265_port_rx_legacy_init() in iwm_8265_port.c.
+- iwm_notif_intr() RX WPTR release formula
+  (upstream if_iwm.c ~11395-11410): hw=(hw==0?count-1:hw-1); write hw&~7.
+  atto: iwl8265_port_rx_release_wptr() in iwm_8265_port.c.
+
+Not ported (kept as atto-original implementations; reason)
+- iwm_notif_intr()/iwm_rx_pkt() RX packet walk + ALIVE dispatch:
+  OpenBSD version depends on mbufs/if_input/taskq and full RX dispatch;
+  porting verbatim would require inventing atto mbuf/net80211 semantics.
+  atto keeps iwl8265_rx_drain()/iwl8265_rx_handle_alive() in iwl8265.c,
+  which performs the same legacy ring walk (closed_rb_num index), len_n_flags
+  bounds check, ALIVE cmd/status(0xCAFE) acceptance, and WPTR release via the
+  ported formula.
+- iwm_load_firmware_8000()/iwm_load_cpu_sections_8000():
+  OpenBSD version depends on iwm_fw_sects/firmware loader/task state and
+  async load bookkeeping; atto has pre-parsed sections and bounded waits.
+  atto keeps iwl8265_load_cpu_sections_8000()/start path in iwl8265.c,
+  aligned to reference semantics: INIT image (SEC_INIT, type 0x14) for first
+  alive, CPU1/CPU2 split with separator skip, dst==devoff (no shift/mask),
+  FH_UCODE_LOAD_STATUS finalize 0xFFFF/0xFFFFFFFF.
+- Alive response parsing structs: atto uses iwl8265_fw.c parser/tests
+  (IWM_ALIVE + status 0xCAFE) rather than copying OpenBSD mbuf-coupled structs.
 
 atto adaptations
-- OpenBSD bus_dma/tsleep/mbuf/task APIs replaced by atto adapter:
-  pre-allocated DMA buffers in struct iwl8265, iwl_write32/read32/prph_*,
-  bounded spin waits, printk diagnostics.
-- No dynamic allocation or sleeping in ported paths.
-- INIT image (SEC_INIT, IWM_UCODE_TYPE_INIT) is loaded for first alive;
-  REGULAR/SEC_RT remains stored for post-alive stage (not loaded here).
-- Diagnostics retained: rx alloc/armed, fh_rx decoded, ucode status, alive
-  timeout with iters/tick_delta.
+- Adapter maps IWM_WRITE/READ/WRITE_1 to iwl8265 MMIO accessors; no
+  bus_dma/tsleep/mbuf/task APIs. Ported functions do not allocate or sleep.
+- RX buffers/ring/status are pre-allocated by atto and passed as physical
+  addresses.
+- 7260/3160 interrupt-coalescing workaround omitted (8265-only port).
+- Diagnostics retained: rx alloc/armed, fh_rx decoded, ucode src/status,
+  secure-boot cpu1/cpu2, gp1/gp2, alive wait iters/tick_delta.
