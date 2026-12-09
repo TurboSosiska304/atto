@@ -324,17 +324,17 @@ int iwl_rx_parse_alive(const void *payload, uint32_t len,
  * CSR_HW_IF_CONFIG_REG bit layout:
  *   MAC_DASH bits [1:0], MAC_STEP bits [3:2]
  *   PHY_TYPE bits [11:10], PHY_DASH bits [13:12], PHY_STEP bits [15:14]
- *   RADIO_SI bit 28, MAC_SI bit 29
+ *   MAC_SI bit 8, RADIO_SI bit 9 (OpenBSD if_iwmreg.h v1.70)
  * HW_REV: DASH = hw_rev[1:0], STEP = hw_rev[3:2]
  * PHY_SKU: RADIO_TYPE [1:0], RADIO_STEP [3:2], RADIO_DASH [5:4]
  */
 #define IWL_HW_IF_MAC_DASH_MSK 0x00000003U
 #define IWL_HW_IF_MAC_STEP_MSK 0x0000000CU
+#define IWL_HW_IF_MAC_SI_BIT 0x00000100U
+#define IWL_HW_IF_RADIO_SI_BIT 0x00000200U
 #define IWL_HW_IF_PHY_TYPE_MSK 0x00000C00U
 #define IWL_HW_IF_PHY_DASH_MSK 0x00003000U
 #define IWL_HW_IF_PHY_STEP_MSK 0x0000C000U
-#define IWL_HW_IF_RADIO_SI_BIT 0x10000000U
-#define IWL_HW_IF_MAC_SI_BIT 0x20000000U
 
 #define IWL_HW_IF_MAC_DASH_POS 0U
 #define IWL_HW_IF_MAC_STEP_POS 2U

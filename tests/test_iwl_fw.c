@@ -362,7 +362,7 @@ void test_iwl_hw_if_config_value(void) {
   TEST_ASSERT((v & ~mask) == 0);
 
   /* Mask itself must not include unknown bits outside documented fields. */
-  TEST_ASSERT_EQ_UINT(0x3000FC0FU, mask);
+  TEST_ASSERT_EQ_UINT(0x0000FF0FU, mask);
 }
 
 void test_iwl_fw_phy_sku_tlv(void) {

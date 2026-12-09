@@ -1065,11 +1065,10 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   dev->rx_read = 0;
   dev->rx_ready = true;
 
-  printk("atto: iwl8265 rx alloc limit=0x%llx bd=0x%lx stts=0x%lx buf0=0x%lx "
-         "bufs=%u size=4k\n",
-         (unsigned long long)IWL8265_DMA_MAX_PHYS,
-         (unsigned long)dev->rx_bd_phys, (unsigned long)dev->rx_rb_status_phys,
-         (unsigned long)dev->rx_buf_phys[0], (unsigned int)IWL8265_RX_BUFS);
+  printk(
+      "atto: iwl8265 rx alloc bd=0x%lx stts=0x%lx buf0=0x%lx bufs=%u size=4k\n",
+      (unsigned long)dev->rx_bd_phys, (unsigned long)dev->rx_rb_status_phys,
+      (unsigned long)dev->rx_buf_phys[0], (unsigned int)IWL8265_RX_BUFS);
   iwl8265_rx_dump(dev, "armed");
   return true;
 }
