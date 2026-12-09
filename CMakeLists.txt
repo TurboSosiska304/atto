@@ -158,7 +158,8 @@ target_compile_options(atto.elf PRIVATE
 if(ATTO_IWLWIFI)
   target_sources(atto.elf PRIVATE
     drivers/net/iwlwifi/iwl8265.c
-    drivers/net/iwlwifi/iwl8265_fw.c)
+    drivers/net/iwlwifi/iwl8265_fw.c
+    drivers/third_party/openbsd-iwm/iwm_8265_port.c)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_IWLWIFI=1)
   target_compile_definitions(atto.elf PRIVATE
     CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME=${ATTO_IWLWIFI_FIRMWARE_NAME})
