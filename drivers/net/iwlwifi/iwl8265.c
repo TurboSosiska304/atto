@@ -969,6 +969,44 @@ static int iwl8265_nic_tx_init(struct iwl8265 *dev) {
   return 0;
 }
 
+static int iwl8265_prepare_card_hw(struct iwl8265 *dev) {
+  /*
+   * OpenBSD iwm_prepare_card_hw()/iwm_set_hw_ready() (if_iwm.c v1.419).
+   * Minimal bring-up: set NIC_READY, bounded poll, then set OS_ALIVE.
+   * No CSR_RESET SW_RESET in this commit (separate experiment if needed).
+   */
+  uint32_t hw_before;
+  uint32_t hw_after;
+  uint32_t mbox_before;
+  uint32_t mbox_after;
+  bool ready;
+
+  if (dev == NULL || dev->regs == NULL)
+    return -EINVAL;
+
+  hw_before = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
+  iwl8265_set_bits(dev, IWM_CSR_HW_IF_CONFIG_REG,
+                   IWM_CSR_HW_IF_CONFIG_REG_BIT_NIC_READY);
+  ready = iwl8265_poll(dev, IWM_CSR_HW_IF_CONFIG_REG,
+                       IWM_CSR_HW_IF_CONFIG_REG_BIT_NIC_READY,
+                       IWM_CSR_HW_IF_CONFIG_REG_BIT_NIC_READY, 50000);
+  hw_after = iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG);
+
+  mbox_before = iwl_read32(dev, IWM_CSR_MBOX_SET_REG);
+  if (ready) {
+    iwl_write32(dev, IWM_CSR_MBOX_SET_REG,
+                mbox_before | IWM_CSR_MBOX_SET_REG_OS_ALIVE);
+  }
+  mbox_after = iwl_read32(dev, IWM_CSR_MBOX_SET_REG);
+
+  printk("atto: iwl8265 prepare_card_hw nic_ready=%s hw_if=0x%x->0x%x "
+         "mbox=0x%x->0x%x\n",
+         ready ? "yes" : "no", (unsigned int)hw_before, (unsigned int)hw_after,
+         (unsigned int)mbox_before, (unsigned int)mbox_after);
+
+  return ready ? 0 : -ETIMEDOUT;
+}
+
 static void iwl8265_nic_config(struct iwl8265 *dev) {
   uint32_t reg_val;
   uint32_t mask;
@@ -1110,6 +1148,14 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   dev->fw_started = false;
   dev->alive_seen = false;
   dev->fw_load_ok = false;
+
+  {
+    int rc_hw = iwl8265_prepare_card_hw(dev);
+    if (rc_hw < 0) {
+      printk("atto: iwl8265 prepare_card_hw failed rc=%d\n", rc_hw);
+      return rc_hw;
+    }
+  }
 
   iwl_write32(dev, IWM_CSR_INT, ~0U);
 
