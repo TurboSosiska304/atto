@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/acpi.h>
+#include <atto/acpi_aml.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -11,6 +12,19 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#define ACPI_MAX_AML_TABLES 8
+
+struct acpi_aml_table_info {
+  char signature[5];
+  uint64_t phys;
+  const uint8_t *aml;
+  uint32_t aml_len;
+};
+
+static struct acpi_aml_table_info g_aml_tables[ACPI_MAX_AML_TABLES];
+static size_t g_aml_table_count;
+static bool g_aml_walked;
 
 struct rsdp {
   char signature[8];
@@ -156,10 +170,80 @@ static void acpi_log_table(const struct acpi_sdt_header *header,
          (unsigned int)header->revision);
 }
 
+static void acpi_record_aml_table(const struct acpi_sdt_header *header,
+                                  uint64_t phys) {
+  struct acpi_aml_table_info *slot;
+  size_t i;
+
+  if (header == NULL || header->length < sizeof(*header))
+    return;
+  if (g_aml_table_count >= ACPI_MAX_AML_TABLES) {
+    printk("atto: acpi aml table limit reached\n");
+    return;
+  }
+  for (i = 0; i < g_aml_table_count; i++) {
+    if (g_aml_tables[i].phys == phys)
+      return;
+  }
+
+  slot = &g_aml_tables[g_aml_table_count++];
+  slot->signature[0] = header->signature[0];
+  slot->signature[1] = header->signature[1];
+  slot->signature[2] = header->signature[2];
+  slot->signature[3] = header->signature[3];
+  slot->signature[4] = '\0';
+  slot->phys = phys;
+  slot->aml = (const uint8_t *)(header + 1);
+  slot->aml_len = header->length - (uint32_t)sizeof(*header);
+  printk("atto: acpi aml %s len=%u\n", slot->signature,
+         (unsigned int)slot->aml_len);
+}
+
 static bool acpi_sig_eq(const struct acpi_sdt_header *header, const char *sig) {
   if (header == NULL || sig == NULL)
     return false;
   return memcmp(header->signature, sig, 4) == 0;
+}
+
+static void acpi_print_aml_dev(void *ctx,
+                               const struct acpi_aml_device_info *info) {
+  (void)ctx;
+  if (info == NULL)
+    return;
+  if (info->has_adr) {
+    printk("atto: acpi dev path=%s HID=%s CID=%s ADR=0x%lx CRS=%s\n",
+           info->path, info->hid[0] != '\0' ? info->hid : "-",
+           info->cid[0] != '\0' ? info->cid : "-", (unsigned long)info->adr,
+           info->crs);
+  } else {
+    printk("atto: acpi dev path=%s HID=%s CID=%s ADR=- CRS=%s\n", info->path,
+           info->hid[0] != '\0' ? info->hid : "-",
+           info->cid[0] != '\0' ? info->cid : "-", info->crs);
+  }
+}
+
+static void acpi_walk_aml_tables(void) {
+  size_t i;
+
+  if (g_aml_walked)
+    return;
+  g_aml_walked = true;
+
+  for (i = 0; i < g_aml_table_count; i++) {
+    struct acpi_aml_walk_stats stats;
+    size_t err_off = 0;
+    bool ok;
+
+    ok = acpi_aml_walk(g_aml_tables[i].aml, g_aml_tables[i].aml_len,
+                       acpi_print_aml_dev, NULL, &stats, &err_off);
+    printk("atto: acpi aml blob=%s objects=%u skipped=%u devices=%u\n",
+           g_aml_tables[i].signature, (unsigned int)stats.objects,
+           (unsigned int)stats.skipped, (unsigned int)stats.devices);
+    if (!ok) {
+      printk("atto: acpi aml blob=%s parse-stopped off=0x%lx\n",
+             g_aml_tables[i].signature, (unsigned long)err_off);
+    }
+  }
 }
 
 static bool parse_madt(const struct madt *madt, struct acpi_info *out) {
@@ -233,6 +317,9 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
     return false;
 
   memset(out, 0, sizeof(*out));
+  memset(g_aml_tables, 0, sizeof(g_aml_tables));
+  g_aml_table_count = 0;
+  g_aml_walked = false;
 
   if (boot == NULL || boot->rsdp_address == 0 || !boot->hhdm_available) {
     printk("atto: acpi rsdp unavailable\n");
@@ -345,17 +432,17 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
         continue;
       }
       acpi_log_table(dsdt, dsdt_addr);
-      printk("atto: acpi aml DSDT len=%u\n",
-             (unsigned int)(dsdt->length - sizeof(*dsdt)));
+      acpi_record_aml_table(dsdt, dsdt_addr);
       continue;
     }
 
     if (acpi_sig_eq(header, "SSDT")) {
-      printk("atto: acpi aml SSDT len=%u\n",
-             (unsigned int)(header->length - sizeof(*header)));
+      acpi_record_aml_table(header, phys_addr);
       continue;
     }
   }
+
+  acpi_walk_aml_tables();
 
   if (!out->valid)
     printk("atto: acpi madt not found\n");
