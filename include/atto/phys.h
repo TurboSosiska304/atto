@@ -16,7 +16,6 @@
 bool phys_alloc_init(const struct boot_info *info);
 
 uint64_t phys_alloc_order(unsigned int order);
-uint64_t phys_alloc_order_below(unsigned int order, uint64_t max_phys);
 void phys_free_order(uint64_t page, unsigned int order);
 
 uint64_t phys_alloc_page(void);

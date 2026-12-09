@@ -3,7 +3,6 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/boot.h>
-#include <atto/dma.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/spinlock.h>
@@ -130,16 +129,20 @@ static void phys_log_memmap(const struct boot_info *info) {
 }
 
 static void phys_probe_low_dma(void) {
-  uint64_t phys = 0;
-  void *p = dma_alloc_below(1024 * 1024, 0x100000000ULL, &phys);
-
-  if (p == NULL) {
-    printk("atto: phys dma32 probe: no memory below 4 GiB\n");
+  /*
+   * Read-only: do not allocate. The buddy pool is a single best region, so
+   * "below 4 GiB" is determined by region_start. This avoids mutating free
+   * lists during boot diagnostics.
+   */
+  if (region_start < 0x100000000ULL) {
+    printk("atto: phys dma32 probe: buddy region reaches below 4 GiB "
+           "(region_start=0x%lx)\n",
+           (unsigned long)region_start);
     return;
   }
-  printk("atto: phys dma32 probe: ok phys=0x%lx size=0x100000\n",
-         (unsigned long)phys);
-  dma_free(p, 1024 * 1024);
+  printk("atto: phys dma32 probe: no buddy memory below 4 GiB "
+         "(region starts at 0x%lx)\n",
+         (unsigned long)region_start);
 }
 
 bool phys_alloc_init(const struct boot_info *info) {
@@ -262,52 +265,6 @@ uint64_t phys_alloc_order(unsigned int order) {
 
   flags = spin_lock_irqsave(&phys_lock);
   page = phys_alloc_order_locked(order);
-  spin_unlock_irqrestore(&phys_lock, flags);
-  return page;
-}
-
-uint64_t phys_alloc_order_below(unsigned int order, uint64_t max_phys) {
-  uint64_t page;
-  uint64_t rejected[64];
-  size_t rejected_count = 0;
-  size_t i;
-  uint64_t flags;
-  uint64_t size;
-
-  if (!is_initialized || order >= ATTO_MAX_ORDER)
-    return 0;
-
-  size = order_size(order);
-  if (max_phys == 0 || max_phys < size)
-    return 0;
-
-  flags = spin_lock_irqsave(&phys_lock);
-  for (;;) {
-    page = phys_alloc_order_locked(order);
-    if (page == 0)
-      break;
-    if (page + size <= max_phys)
-      break;
-    if (rejected_count < (sizeof(rejected) / sizeof(rejected[0]))) {
-      rejected[rejected_count++] = page;
-    } else {
-      /*
-       * Too many high allocations to remember; restore and fail cleanly.
-       * This is a boot-time safety bound, not a general allocator.
-       */
-      struct free_block *block = phys_to_virt(page);
-
-      push_block(block, order);
-      page = 0;
-      break;
-    }
-  }
-
-  for (i = 0; i < rejected_count; i++) {
-    struct free_block *block = phys_to_virt(rejected[i]);
-
-    push_block(block, order);
-  }
   spin_unlock_irqrestore(&phys_lock, flags);
   return page;
 }
