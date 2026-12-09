@@ -1,0 +1,34 @@
+OpenBSD iwm (8265/8000 legacy path) - vendored reference/port
+============================================================
+
+Upstream
+- Project: OpenBSD src
+- Files: sys/dev/pci/if_iwm.c (rev 1.419), sys/dev/pci/if_iwmreg.h (rev 1.70 context)
+- Source: https://cvsweb.openbsd.org/src/sys/dev/pci/
+- Retrieved: 2026-12-09 (raw.githubusercontent.com/openbsd/src/master)
+
+License
+- if_iwm.c contains ISC/BSD-licensed portions and Intel dual BSD/GPLv2-derived
+  material; the BSD/ISC permissions are used for this vendored port.
+- See LICENSES/ISC.txt and LICENSES/BSD-2-Clause.txt. Original license headers
+  are preserved in ported source files.
+
+Scope (intentionally narrow)
+- 8000-family / Intel 8265 legacy RX + firmware load + ALIVE handling only.
+- Functions ported/adapted:
+  - iwm_nic_rx_legacy_init (RX BD/status ring programming, 256 RBs, 4KiB)
+  - iwm_notif_intr / RX packet dispatch (alive notification handling)
+  - iwm_load_firmware_8000 / iwm_load_cpu_sections_8000 (INIT image first alive)
+  - alive response parsing/struct usage for IWM_ALIVE / status 0xCAFE
+- Not included: TX queues/command queue, scan, assoc, net80211, mbufs, ifnet,
+  power management, firmware paging, DQA/MQ RX, 9000+ specifics beyond constants.
+
+atto adaptations
+- OpenBSD bus_dma/tsleep/mbuf/task APIs replaced by atto adapter:
+  pre-allocated DMA buffers in struct iwl8265, iwl_write32/read32/prph_*,
+  bounded spin waits, printk diagnostics.
+- No dynamic allocation or sleeping in ported paths.
+- INIT image (SEC_INIT, IWM_UCODE_TYPE_INIT) is loaded for first alive;
+  REGULAR/SEC_RT remains stored for post-alive stage (not loaded here).
+- Diagnostics retained: rx alloc/armed, fh_rx decoded, ucode status, alive
+  timeout with iters/tick_delta.

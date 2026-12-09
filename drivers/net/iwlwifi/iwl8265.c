@@ -25,6 +25,7 @@
 #include <atto/string.h>
 #include <atto/vfs.h>
 
+#include "../../third_party/openbsd-iwm/iwm_8265_port.h"
 #include "iwl8265_fw.h"
 #include "iwl8265_hw.h"
 
@@ -154,6 +155,19 @@ static void iwl_write8(struct iwl8265 *dev, uint32_t offset, uint8_t value) {
     return;
   *(volatile uint8_t *)(dev->regs + offset) = value;
   cpu_memory_barrier();
+}
+
+/* OpenBSD iwm adapter glue (used by vendored/ported hardware-path code). */
+uint32_t iwl8265_mmio_read32(struct iwl8265 *sc, uint32_t reg) {
+  return iwl_read32(sc, reg);
+}
+
+void iwl8265_mmio_write32(struct iwl8265 *sc, uint32_t reg, uint32_t val) {
+  iwl_write32(sc, reg, val);
+}
+
+void iwl8265_mmio_write8(struct iwl8265 *sc, uint32_t reg, uint8_t val) {
+  iwl_write8(sc, reg, val);
 }
 
 static void iwl8265_rx_drain(struct iwl8265 *dev);
@@ -842,7 +856,8 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
    */
   {
     uint32_t old_wptr = iwl_read32(dev, IWM_FH_RSCSR_CHNL0_WPTR);
-    uint16_t new_wptr = iwl_rx_release_wptr(dev->rx_read, IWL8265_RX_BUFS);
+    uint16_t new_wptr =
+        iwl8265_port_rx_release_wptr(dev->rx_read, IWL8265_RX_BUFS);
 
     iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, (uint32_t)new_wptr);
     if (consumed != 0 || old_wptr != (uint32_t)new_wptr) {
@@ -982,42 +997,14 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
            (unsigned int)iwl_read32(dev, IWM_FH_MEM_RSSR_RX_STATUS_REG));
   }
 
-  iwl_write32(dev, IWM_FH_MEM_RCSR_CHNL0_RBDCB_WPTR, 0);
-  iwl_write32(dev, IWM_FH_MEM_RCSR_CHNL0_FLUSH_RB_REQ, 0);
-  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_RDPTR, 0);
-  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG, 0);
-
-  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_BASE_REG,
-              (uint32_t)(dev->rx_bd_phys >> 8));
-  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_STTS_WPTR_REG,
-              (uint32_t)(dev->rx_rb_status_phys >> 4));
-
   /*
-   * Enable RX. Bit layout matches OpenBSD iwm_nic_rx_legacy_init():
-   * ENABLE | IGNORE_RXF_EMPTY | IRQ_DEST_INT_HOST | RB_TIMEOUT<<4 |
-   * RB_SIZE_4K | QUEUE_SIZE_LOG<<20.
+   * Ported from OpenBSD iwm_nic_rx_legacy_init() (if_iwm.c v1.419):
+   * reset pointers, program BD/status base, enable RX, set WPTR=8.
    */
-  iwl_write32(
-      dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG,
-      IWM_FH_RCSR_RX_CONFIG_CHNL_EN_ENABLE_VAL |
-          IWM_FH_RCSR_CHNL0_RX_IGNORE_RXF_EMPTY |
-          IWM_FH_RCSR_CHNL0_RX_CONFIG_IRQ_DEST_INT_HOST_VAL |
-          (IWM_RX_RB_TIMEOUT << IWM_FH_RCSR_RX_CONFIG_REG_IRQ_RBTH_POS) |
-          IWM_FH_RCSR_RX_CONFIG_REG_VAL_RB_SIZE_4K |
-          (IWL8265_RX_QUEUE_LOG << IWM_FH_RCSR_RX_CONFIG_RBDCB_SIZE_POS));
-
-  (void)iwl_read32(dev, IWM_FH_MEM_RCSR_CHNL0_CONFIG_REG);
-
-  /* Coalescing like OpenBSD (8-bit, CSR 0x004). */
-  iwl_write8(dev, IWM_CSR_INT_COALESCING, IWM_HOST_INT_TIMEOUT_DEF);
+  (void)iwl8265_port_rx_legacy_init(dev, dev->rx_bd_phys,
+                                    dev->rx_rb_status_phys);
 
   iwl8265_nic_unlock(dev);
-
-  /*
-   * OpenBSD: "initially 0 ... and should be 8 after preparing the first 8 RBs".
-   * Written after unlock.
-   */
-  iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, 8);
   dev->rx_read = 0;
   dev->rx_ready = true;
 
