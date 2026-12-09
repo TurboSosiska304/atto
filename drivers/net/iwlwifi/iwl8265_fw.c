@@ -242,6 +242,16 @@ uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max) {
   return (byte_count + chunk_max - 1U) / chunk_max;
 }
 
+uint16_t iwl_rx_release_wptr(uint16_t read_idx, uint16_t ring_size) {
+  uint16_t w;
+
+  if (ring_size == 0)
+    return 0;
+
+  w = (read_idx == 0) ? (uint16_t)(ring_size - 1U) : (uint16_t)(read_idx - 1U);
+  return (uint16_t)(w & (uint16_t)~7U);
+}
+
 int iwl_rx_parse_packet(const void *buf, uint32_t buf_len,
                         struct iwl_rx_pkt_info *out) {
   const uint8_t *p = (const uint8_t *)buf;
