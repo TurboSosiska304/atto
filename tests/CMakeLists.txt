@@ -18,9 +18,13 @@ add_executable(atto-unit-tests
   test_string.c
   test_page_ref.c
   test_checksum.c
+  test_hid_report.c
+  test_acpi_aml.c
   ${ATTO_ROOT}/lib/string.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
+  ${ATTO_ROOT}/drivers/i2c/hid_report.c
+  ${ATTO_ROOT}/arch/x86_64/kernel/acpi_aml.c
 )
 
 target_include_directories(atto-unit-tests PRIVATE

@@ -11,6 +11,7 @@
 #include <atto/e1000.h>
 #include <atto/ext2.h>
 #include <atto/gdt.h>
+#include <atto/i2c_hid.h>
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
 #include <atto/ioapic.h>
@@ -327,6 +328,8 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: pci devices=%u\n", (unsigned int)pci_device_count());
   else
     printk("atto: no pci devices\n");
+
+  (void)i2c_hid_touchpad_init();
 
   net_init();
   (void)ahci_init();
