@@ -238,6 +238,36 @@ struct iwm_tfd {
 #define IWM_FW_RSCSR_CHNL0_RXDCB_RDPTR_REG (IWM_FH_MEM_RSCSR_CHNL0 + 0x00c)
 #define IWM_FH_RSCSR_CHNL0_RDPTR IWM_FW_RSCSR_CHNL0_RXDCB_RDPTR_REG
 
+/* Keep Warm page (OpenBSD if_iwmreg.h). */
+#define IWM_FH_KW_MEM_ADDR_REG (IWM_FH_MEM_LOWER_BOUND + 0x97C)
+
+/*
+ * Tx DMA circular buffer base (CBBC) per queue (OpenBSD if_iwmreg.h).
+ * Used by iwm_nic_tx_init() to program TX queue descriptor addresses.
+ */
+#define IWM_FH_MEM_CBBC_0_15_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0x9D0)
+#define IWM_FH_MEM_CBBC_16_19_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0xBF0)
+#define IWM_FH_MEM_CBBC_20_31_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0xB20)
+
+static inline uint32_t iwm_fh_mem_cbbc_queue(uint32_t chnl) {
+  if (chnl < 16)
+    return IWM_FH_MEM_CBBC_0_15_LOWER_BOUND + 4 * chnl;
+  if (chnl < 20)
+    return IWM_FH_MEM_CBBC_16_19_LOWER_BOUND + 4 * (chnl - 16);
+  return IWM_FH_MEM_CBBC_20_31_LOWER_BOUND + 4 * (chnl - 20);
+}
+
+/* Scheduler registers (OpenBSD if_iwmreg.h). */
+#define IWM_SCD_BASE 0x00a02c00U
+#define IWM_SCD_TXFACT (IWM_SCD_BASE + 0x10)
+#define IWM_SCD_GP_CTRL (IWM_SCD_BASE + 0x1a8)
+#define IWM_SCD_GP_CTRL_ENABLE_31_QUEUES (1U << 0)
+#define IWM_SCD_GP_CTRL_AUTO_ACTIVE_MODE (1U << 18)
+
+/* Command queue used for first-alive bring-up. */
+#define IWM_CMD_QUEUE 9U
+#define IWM_NUM_TX_QUEUES 32U
+
 #define IWM_FH_MEM_RSSR_LOWER_BOUND (IWM_FH_MEM_LOWER_BOUND + 0xC40)
 #define IWM_FH_MEM_RSSR_RX_STATUS_REG (IWM_FH_MEM_RSSR_LOWER_BOUND + 0x004)
 #define IWM_FH_RSSR_CHNL0_RX_STATUS_CHNL_IDLE (0x01000000)

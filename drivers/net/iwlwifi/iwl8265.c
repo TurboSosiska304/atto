@@ -21,6 +21,7 @@
 #include <atto/lapic.h>
 #include <atto/mmio.h>
 #include <atto/pci.h>
+#include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/string.h>
 #include <atto/vfs.h>
@@ -96,12 +97,15 @@ struct iwl8265 {
   volatile bool fw_chunk_done;
   struct iwl8265_dma_ring cmd;
   struct iwl8265_dma_ring rx;
+  void *kw_page;
+  uint64_t kw_page_phys;
   struct iwl_fw_summary fw;
   bool fw_loaded;
   bool fw_started;
   bool apm_ready;
   bool prph_ready;
   bool nic_ready;
+  bool tx_ready;
   bool fw_load_ok;
   bool alive_seen;
   char fw_name[64];
@@ -910,6 +914,61 @@ static void iwl8265_rx_dump(struct iwl8265 *dev, const char *tag) {
   }
 }
 
+static int iwl8265_nic_tx_init(struct iwl8265 *dev) {
+  uint32_t qid;
+
+  /*
+   * Ported/adapted from OpenBSD iwm_nic_tx_init() (if_iwm.c v1.419).
+   * 8000/8265 legacy path: deactivate scheduler, program KW page and CBBC queue
+   * base addresses, then enable scheduler GP_CTRL bits.
+   *
+   * We only have a command-queue ring allocated; program queue 9
+   * (IWM_CMD_QUEUE) with that ring and program other queue CBBC entries to 0
+   * (no ring). This is the minimal faithful bring-up adaptation (no TX data
+   * queues).
+   */
+  if (dev == NULL || dev->regs == NULL)
+    return -EINVAL;
+  if (dev->kw_page == NULL || dev->cmd.descs == NULL)
+    return -EINVAL;
+  if (dev->tx_ready)
+    return 0;
+
+  if (!iwl8265_nic_lock(dev)) {
+    printk("atto: iwl8265 tx init nic_lock failed\n");
+    return -ETIMEDOUT;
+  }
+
+  /* Deactivate TX scheduler. */
+  iwl8265_prph_write(dev, IWM_SCD_TXFACT, 0);
+
+  /* Set physical address of "keep warm" page (16-byte aligned). */
+  iwl_write32(dev, IWM_FH_KW_MEM_ADDR_REG, (uint32_t)(dev->kw_page_phys >> 4));
+
+  for (qid = 0; qid < IWM_NUM_TX_QUEUES; qid++) {
+    uint64_t paddr = (qid == IWM_CMD_QUEUE) ? dev->cmd.descs_phys : 0;
+
+    /* Set physical address of TX ring (256-byte aligned). */
+    iwl_write32(dev, iwm_fh_mem_cbbc_queue(qid), (uint32_t)(paddr >> 8));
+  }
+
+  {
+    uint32_t gp_ctrl = iwl8265_prph_read(dev, IWM_SCD_GP_CTRL);
+
+    gp_ctrl |=
+        IWM_SCD_GP_CTRL_AUTO_ACTIVE_MODE | IWM_SCD_GP_CTRL_ENABLE_31_QUEUES;
+    iwl8265_prph_write(dev, IWM_SCD_GP_CTRL, gp_ctrl);
+    iwl8265_nic_unlock(dev);
+
+    dev->tx_ready = true;
+    printk("atto: iwl8265 tx init ok kw=0x%lx cmd_q=%u cmd_bd=0x%lx "
+           "gp_ctrl=0x%x (auto_active|enable_31_queues)\n",
+           (unsigned long)dev->kw_page_phys, (unsigned int)IWM_CMD_QUEUE,
+           (unsigned long)dev->cmd.descs_phys, (unsigned int)gp_ctrl);
+  }
+  return 0;
+}
+
 static void iwl8265_nic_config(struct iwl8265 *dev) {
   uint32_t reg_val;
   uint32_t mask;
@@ -1040,11 +1099,6 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     return -ETIMEDOUT;
   }
 
-  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
-  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
-              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
-  iwl_write32(dev, IWM_CSR_INT, ~0U);
-
   iwl8265_nic_config(dev);
 
   if (!iwl8265_rx_init(dev)) {
@@ -1052,11 +1106,32 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     return -EIO;
   }
 
+  {
+    int tx_rc = iwl8265_nic_tx_init(dev);
+    if (tx_rc < 0) {
+      printk("atto: iwl8265 tx init failed rc=%d\n", tx_rc);
+      return tx_rc;
+    }
+  }
+
   /*
-   * OpenBSD iwm_nic_init() sets CSR_MAC_SHADOW_REG_CTRL=0x800fffff after TX
-   * init (all families, pre-alive). Not applied: a8 regressed section load and
-   * we changed two regs at once; restore a7 behaviour first.
+   * OpenBSD iwm_nic_init(): IWM_SETBITS(sc, IWM_CSR_MAC_SHADOW_REG_CTRL,
+   * 0x800fffff) after TX init.
    */
+  {
+    uint32_t shadow_before = iwl_read32(dev, IWM_CSR_MAC_SHADOW_REG_CTRL);
+
+    iwl_write32(dev, IWM_CSR_MAC_SHADOW_REG_CTRL, shadow_before | 0x800fffffU);
+    printk("atto: iwl8265 mac_shadow before=0x%x after=0x%x\n",
+           (unsigned int)shadow_before,
+           (unsigned int)iwl_read32(dev, IWM_CSR_MAC_SHADOW_REG_CTRL));
+  }
+
+  /* OpenBSD iwm_start_fw(): clear RFKILL/CMD_BLOCKED after nic init. */
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
+              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
 
   /*
    * Two-phase interrupt mask (reference: iwm_start_fw /
@@ -1411,6 +1486,11 @@ bool iwl8265_init(void) {
     printk("atto: iwl8265 rx ring alloc failed\n");
     goto fail;
   }
+  dev->kw_page = dma_alloc(ATTO_PAGE_SIZE, &dev->kw_page_phys);
+  if (dev->kw_page == NULL) {
+    printk("atto: iwl8265 kw page alloc failed\n");
+    goto fail;
+  }
 
   printk("atto: iwl8265 rings cmd=%u*%u rx=%u*%u\n",
          (unsigned int)dev->cmd.count, (unsigned int)IWL8265_CMD_BUF_SIZE,
@@ -1431,6 +1511,11 @@ bool iwl8265_init(void) {
 
 fail:
   iwl8265_hw_stop(dev);
+  if (dev->kw_page != NULL) {
+    dma_free(dev->kw_page, ATTO_PAGE_SIZE);
+    dev->kw_page = NULL;
+    dev->kw_page_phys = 0;
+  }
   iwl8265_free_ring(&dev->rx);
   iwl8265_free_ring(&dev->cmd);
   if (dev->msi_enabled && dev->irq_vector >= 0) {
