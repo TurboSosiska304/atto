@@ -46,11 +46,10 @@ static void test_nested_scope_device_static_hid(void) {
       0x0d, 'A',  'C',  'P',  'I',  '0', '0', '0', '4',  0x00};
   struct acpi_aml_walk_stats stats;
   struct dev_capture cap;
-  size_t err = 0;
   bool ok;
 
   memset(&cap, 0, sizeof(cap));
-  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats, &err);
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
   TEST_ASSERT(ok);
   TEST_ASSERT(cap.count == 2);
   TEST_ASSERT(strcmp(cap.devs[0].path, "\\_SB_.I2C0") == 0);
@@ -76,11 +75,10 @@ static void test_method_backed_crs_reported(void) {
   };
   struct acpi_aml_walk_stats stats;
   struct dev_capture cap;
-  size_t err = 0;
   bool ok;
 
   memset(&cap, 0, sizeof(cap));
-  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats, &err);
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
   TEST_ASSERT(ok);
   TEST_ASSERT(cap.count == 1);
   TEST_ASSERT(strcmp(cap.devs[0].hid, "PNP0C50") == 0);
@@ -91,26 +89,29 @@ static void test_truncated_blob_fails_safely(void) {
   static const uint8_t aml[] = {0x10, 0x20, 0x5c, 0x5f};
   struct acpi_aml_walk_stats stats;
   struct dev_capture cap;
-  size_t err = 0;
   bool ok;
 
   memset(&cap, 0, sizeof(cap));
-  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats, &err);
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
   TEST_ASSERT(!ok);
 }
 
 static void test_unknown_opcode_stops_safely(void) {
-  /* 0xCC is not a handled opcode; walker must stop, not loop/crash. */
-  static const uint8_t aml[] = {0x5b, 0x82, 0x04, 'X', 'X', 'X', 'X', 0xcc};
+  /*
+   * Device(XDEV) { 0xCC }
+   * 0xCC is not a handled opcode; walker must stop at it and report bytes.
+   */
+  static const uint8_t aml[] = {0x5b, 0x82, 0x06, 'X', 'D', 'E', 'V', 0xcc};
   struct acpi_aml_walk_stats stats;
   struct dev_capture cap;
-  size_t err = (size_t)-1;
   bool ok;
 
   memset(&cap, 0, sizeof(cap));
-  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats, &err);
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
   TEST_ASSERT(!ok);
-  TEST_ASSERT(err != (size_t)-1);
+  TEST_ASSERT(stats.error_offset == 7);
+  TEST_ASSERT(stats.error_bytes_len > 0);
+  TEST_ASSERT(stats.error_bytes[0] == 0xccU);
 }
 
 static void test_static_crs_buffer_reported(void) {
@@ -124,11 +125,10 @@ static void test_static_crs_buffer_reported(void) {
   };
   struct acpi_aml_walk_stats stats;
   struct dev_capture cap;
-  size_t err = 0;
   bool ok;
 
   memset(&cap, 0, sizeof(cap));
-  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats, &err);
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
   TEST_ASSERT(ok);
   TEST_ASSERT(cap.count == 1);
   TEST_ASSERT(strcmp(cap.devs[0].crs, "static") == 0);
