@@ -962,9 +962,8 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   }
   memset(dev->rx_rb_status, 0, sizeof(struct iwm_rb_status));
 
-  dev->rx_bd =
-      (uint32_t *)dma_alloc_below(IWL8265_RX_BUFS * sizeof(uint32_t),
-                                  IWL8265_DMA_MAX_PHYS, &dev->rx_bd_phys);
+  dev->rx_bd = (uint32_t *)dma_alloc(IWL8265_RX_BUFS * sizeof(uint32_t),
+                                     &dev->rx_bd_phys);
   if (dev->rx_bd == NULL) {
     printk("atto: iwl8265 rx bd alloc failed\n");
     return false;
@@ -972,8 +971,7 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   memset(dev->rx_bd, 0, IWL8265_RX_BUFS * sizeof(uint32_t));
 
   for (i = 0; i < IWL8265_RX_BUFS; i++) {
-    dev->rx_buf[i] = (uint8_t *)dma_alloc_below(
-        IWM_RB_SIZE_4K, IWL8265_DMA_MAX_PHYS, &dev->rx_buf_phys[i]);
+    dev->rx_buf[i] = (uint8_t *)dma_alloc(IWM_RB_SIZE_4K, &dev->rx_buf_phys[i]);
     if (dev->rx_buf[i] == NULL) {
       printk("atto: iwl8265 rx buf alloc failed idx=%u\n", (unsigned int)i);
       return false;
