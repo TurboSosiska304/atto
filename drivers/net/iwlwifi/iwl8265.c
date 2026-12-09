@@ -148,6 +148,7 @@ static void iwl8265_irq(void *context) {
   static uint32_t last_rx_log_closed;
   static uint32_t last_rx_log_wptr;
   static bool rx_log_have;
+  static bool alive_bit_logged;
 
   if (dev == NULL || dev->regs == NULL)
     return;
@@ -184,8 +185,23 @@ static void iwl8265_irq(void *context) {
     }
     iwl8265_rx_drain(dev);
   }
-  if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0)
-    dev->alive_seen = true;
+  if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0 && !dev->alive_seen) {
+    /*
+     * Do not treat the CSR bit as alive proof. OpenBSD iwm_notif_intr()
+     * marks alive only after parsing an IWM_ALIVE RX notification with
+     * status IWM_ALIVE_STATUS_OK (0xCAFE).
+     */
+    iwl8265_rx_drain(dev);
+    if (!dev->alive_seen && !alive_bit_logged) {
+      uint32_t closed = 0;
+      if (dev->rx_rb_status != NULL)
+        closed = (uint32_t)dev->rx_rb_status->closed_rb_num;
+      printk("atto: iwl8265 alive bit set but no valid packet int=0x%x "
+             "fh=0x%x closed=%u\n",
+             (unsigned int)inta, (unsigned int)fh, (unsigned int)closed);
+      alive_bit_logged = true;
+    }
+  }
 
   dev->irq_pending = true;
   dev->irq_count++;
@@ -1036,7 +1052,14 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
         return 0;
       }
       if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0) {
-        /* Legacy path: mark alive bit seen, but prefer parsed ALIVE pkt. */
+        /*
+         * Do not treat the CSR bit as alive proof. OpenBSD iwm_notif_intr()
+         * marks alive only after parsing an IWM_ALIVE RX notification with
+         * status IWM_ALIVE_STATUS_OK (0xCAFE).
+         */
+        static bool alive_bit_logged;
+        uint32_t fh = iwl_read32(dev, IWM_CSR_FH_INT_STATUS);
+
         iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_ALIVE);
         iwl8265_rx_drain(dev);
         if (dev->alive_seen) {
@@ -1046,6 +1069,15 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                  (unsigned int)inta, (unsigned int)dev->alive_status,
                  (unsigned int)elapsed_ms);
           return 0;
+        }
+        if (!alive_bit_logged) {
+          uint32_t closed = 0;
+          if (dev->rx_rb_status != NULL)
+            closed = (uint32_t)dev->rx_rb_status->closed_rb_num;
+          printk("atto: iwl8265 alive bit set but no valid packet int=0x%x "
+                 "fh=0x%x closed=%u\n",
+                 (unsigned int)inta, (unsigned int)fh, (unsigned int)closed);
+          alive_bit_logged = true;
         }
       }
       if ((inta & (IWM_CSR_INT_BIT_HW_ERR | IWM_CSR_INT_BIT_SW_ERR)) != 0) {
