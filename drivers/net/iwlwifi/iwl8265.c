@@ -51,6 +51,13 @@
 #define IWL8265_ALIVE_WAIT_ITERS 4000000U
 #define IWL8265_MAX_FW_SECTIONS 64
 
+/*
+ * Conservative 32-bit DMA bound for legacy RX structures/buffers.
+ * OpenBSD iwm does not request BUS_DMA_64BIT in if_iwm.c; keep addresses
+ * below 4 GiB unless/until 64-bit DMA is proven.
+ */
+#define IWL8265_DMA_MAX_PHYS 0x100000000ULL
+
 struct iwl8265_dma_ring {
   void *descs;
   uint64_t descs_phys;
@@ -599,6 +606,7 @@ static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
                               const uint8_t *chunk, uint32_t byte_cnt) {
   void *dma_buf;
   uint64_t phys = 0;
+  static bool logged_phys;
 
   if (byte_cnt == 0 || byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
     return -EINVAL;
@@ -607,6 +615,11 @@ static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
   if (dma_buf == NULL)
     return -ENOMEM;
   memcpy(dma_buf, chunk, byte_cnt);
+  if (!logged_phys) {
+    printk("atto: iwl8265 ucode dma src phys=0x%lx len=%u (first chunk)\n",
+           (unsigned long)phys, (unsigned int)byte_cnt);
+    logged_phys = true;
+  }
 
   if (dst_addr >= IWM_FW_MEM_EXTENDED_START &&
       dst_addr <= IWM_FW_MEM_EXTENDED_END) {
@@ -926,16 +939,18 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   if (dev->rx_ready)
     return true;
 
-  dev->rx_rb_status = (struct iwm_rb_status *)dma_alloc(
-      sizeof(struct iwm_rb_status), &dev->rx_rb_status_phys);
+  dev->rx_rb_status = (struct iwm_rb_status *)dma_alloc_below(
+      sizeof(struct iwm_rb_status), IWL8265_DMA_MAX_PHYS,
+      &dev->rx_rb_status_phys);
   if (dev->rx_rb_status == NULL) {
     printk("atto: iwl8265 rx status alloc failed\n");
     return false;
   }
   memset(dev->rx_rb_status, 0, sizeof(struct iwm_rb_status));
 
-  dev->rx_bd = (uint32_t *)dma_alloc(IWL8265_RX_BUFS * sizeof(uint32_t),
-                                     &dev->rx_bd_phys);
+  dev->rx_bd =
+      (uint32_t *)dma_alloc_below(IWL8265_RX_BUFS * sizeof(uint32_t),
+                                  IWL8265_DMA_MAX_PHYS, &dev->rx_bd_phys);
   if (dev->rx_bd == NULL) {
     printk("atto: iwl8265 rx bd alloc failed\n");
     return false;
@@ -943,7 +958,8 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   memset(dev->rx_bd, 0, IWL8265_RX_BUFS * sizeof(uint32_t));
 
   for (i = 0; i < IWL8265_RX_BUFS; i++) {
-    dev->rx_buf[i] = (uint8_t *)dma_alloc(IWM_RB_SIZE_4K, &dev->rx_buf_phys[i]);
+    dev->rx_buf[i] = (uint8_t *)dma_alloc_below(
+        IWM_RB_SIZE_4K, IWL8265_DMA_MAX_PHYS, &dev->rx_buf_phys[i]);
     if (dev->rx_buf[i] == NULL) {
       printk("atto: iwl8265 rx buf alloc failed idx=%u\n", (unsigned int)i);
       return false;
@@ -1006,9 +1022,11 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   dev->rx_read = 0;
   dev->rx_ready = true;
 
-  printk("atto: iwl8265 rx ring dma bd=0x%lx stts=0x%lx bufs=%u size=4k\n",
+  printk("atto: iwl8265 rx alloc limit=0x%llx bd=0x%lx stts=0x%lx buf0=0x%lx "
+         "bufs=%u size=4k\n",
+         (unsigned long long)IWL8265_DMA_MAX_PHYS,
          (unsigned long)dev->rx_bd_phys, (unsigned long)dev->rx_rb_status_phys,
-         (unsigned int)IWL8265_RX_BUFS);
+         (unsigned long)dev->rx_buf_phys[0], (unsigned int)IWL8265_RX_BUFS);
   iwl8265_rx_dump(dev, "armed");
   return true;
 }

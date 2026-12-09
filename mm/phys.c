@@ -189,35 +189,86 @@ bool phys_alloc_init(const struct boot_info *info) {
   return true;
 }
 
-uint64_t phys_alloc_order(unsigned int order) {
+static uint64_t phys_alloc_order_locked(unsigned int order) {
   struct free_block *block;
   uint64_t page;
   unsigned int current;
-  uint64_t flags;
 
-  if (!is_initialized || order >= ATTO_MAX_ORDER)
-    return 0;
-
-  flags = spin_lock_irqsave(&phys_lock);
   for (current = order; current < ATTO_MAX_ORDER; current++) {
     block = pop_block(current);
     if (block != NULL)
       break;
   }
 
-  if (block == NULL) {
-    spin_unlock_irqrestore(&phys_lock, flags);
+  if (block == NULL)
     return 0;
-  }
 
   while (current > order) {
     current--;
     push_block((struct free_block *)((uintptr_t)block + order_size(current)),
                current);
   }
-  spin_unlock_irqrestore(&phys_lock, flags);
 
   page = virt_to_phys(block);
+  return page;
+}
+
+uint64_t phys_alloc_order(unsigned int order) {
+  uint64_t page;
+  uint64_t flags;
+
+  if (!is_initialized || order >= ATTO_MAX_ORDER)
+    return 0;
+
+  flags = spin_lock_irqsave(&phys_lock);
+  page = phys_alloc_order_locked(order);
+  spin_unlock_irqrestore(&phys_lock, flags);
+  return page;
+}
+
+uint64_t phys_alloc_order_below(unsigned int order, uint64_t max_phys) {
+  uint64_t page;
+  uint64_t rejected[64];
+  size_t rejected_count = 0;
+  size_t i;
+  uint64_t flags;
+  uint64_t size;
+
+  if (!is_initialized || order >= ATTO_MAX_ORDER)
+    return 0;
+
+  size = order_size(order);
+  if (max_phys == 0 || max_phys < size)
+    return 0;
+
+  flags = spin_lock_irqsave(&phys_lock);
+  for (;;) {
+    page = phys_alloc_order_locked(order);
+    if (page == 0)
+      break;
+    if (page + size <= max_phys)
+      break;
+    if (rejected_count < (sizeof(rejected) / sizeof(rejected[0]))) {
+      rejected[rejected_count++] = page;
+    } else {
+      /*
+       * Too many high allocations to remember; restore and fail cleanly.
+       * This is a boot-time safety bound, not a general allocator.
+       */
+      struct free_block *block = phys_to_virt(page);
+
+      push_block(block, order);
+      page = 0;
+      break;
+    }
+  }
+
+  for (i = 0; i < rejected_count; i++) {
+    struct free_block *block = phys_to_virt(rejected[i]);
+
+    push_block(block, order);
+  }
+  spin_unlock_irqrestore(&phys_lock, flags);
   return page;
 }
 
