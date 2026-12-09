@@ -42,6 +42,13 @@
 
 #define IWL8265_TIMEOUT_SPINS 1000000U
 #define IWL8265_FW_CHUNK_TIMEOUT 2000000U
+/*
+ * CPU/MMIO-bound backstop for the ALIVE wait. Firmware start runs with
+ * interrupts disabled, so LAPIC timer ticks (IRQ-driven) may not advance;
+ * this bound makes the wait provably terminating. No monotonic IRQ-off
+ * time source exists in the tree (no TSC/HPET calibration).
+ */
+#define IWL8265_ALIVE_WAIT_ITERS 4000000U
 #define IWL8265_MAX_FW_SECTIONS 64
 
 struct iwl8265_dma_ring {
@@ -1032,11 +1039,18 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
       (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG));
 
   {
+    /*
+     * Bounded spin backstop: firmware start runs with interrupts disabled,
+     * so LAPIC timer ticks (IRQ-driven) may not advance. No monotonic source
+     * readable with IRQs off exists in the tree (no TSC/HPET calibration),
+     * so use a hard iteration bound; do not invent TSC calibration here.
+     */
     uint64_t start_ticks = lapic_timer_ticks();
-    uint64_t timeout_ticks = LAPIC_TIMER_HZ;
-    bool logged_elapsed = false;
+    uint32_t iters = 0;
+    uint32_t progress_iters = IWL8265_ALIVE_WAIT_ITERS / 2U;
+    bool logged_progress = false;
 
-    while ((lapic_timer_ticks() - start_ticks) < timeout_ticks) {
+    while (iters < IWL8265_ALIVE_WAIT_ITERS) {
       uint32_t inta = iwl_read32(dev, IWM_CSR_INT);
 
       if ((inta & IWM_CSR_INT_BIT_FH_RX) != 0) {
@@ -1044,11 +1058,20 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
         iwl8265_rx_drain(dev);
       }
       if (dev->alive_seen) {
-        uint64_t elapsed_ms =
-            ((lapic_timer_ticks() - start_ticks) * 1000U) / LAPIC_TIMER_HZ;
-        printk("atto: iwl8265 fw alive int=0x%x status=0x%x elapsed_ms=%u\n",
-               (unsigned int)inta, (unsigned int)dev->alive_status,
-               (unsigned int)elapsed_ms);
+        uint64_t tick_delta = lapic_timer_ticks() - start_ticks;
+
+        if (tick_delta != 0) {
+          printk("atto: iwl8265 fw alive int=0x%x status=0x%x iters=%u "
+                 "tick_delta=%u elapsed_ms=%u\n",
+                 (unsigned int)inta, (unsigned int)dev->alive_status,
+                 (unsigned int)iters, (unsigned int)tick_delta,
+                 (unsigned int)((tick_delta * 1000U) / LAPIC_TIMER_HZ));
+        } else {
+          printk("atto: iwl8265 fw alive int=0x%x status=0x%x iters=%u "
+                 "tick_delta=0 elapsed_ms=unknown (ticks frozen, irqs off)\n",
+                 (unsigned int)inta, (unsigned int)dev->alive_status,
+                 (unsigned int)iters);
+        }
         return 0;
       }
       if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0) {
@@ -1063,15 +1086,25 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
         iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_ALIVE);
         iwl8265_rx_drain(dev);
         if (dev->alive_seen) {
-          uint64_t elapsed_ms =
-              ((lapic_timer_ticks() - start_ticks) * 1000U) / LAPIC_TIMER_HZ;
-          printk("atto: iwl8265 fw alive int=0x%x status=0x%x elapsed_ms=%u\n",
-                 (unsigned int)inta, (unsigned int)dev->alive_status,
-                 (unsigned int)elapsed_ms);
+          uint64_t tick_delta = lapic_timer_ticks() - start_ticks;
+
+          if (tick_delta != 0) {
+            printk("atto: iwl8265 fw alive int=0x%x status=0x%x iters=%u "
+                   "tick_delta=%u elapsed_ms=%u\n",
+                   (unsigned int)inta, (unsigned int)dev->alive_status,
+                   (unsigned int)iters, (unsigned int)tick_delta,
+                   (unsigned int)((tick_delta * 1000U) / LAPIC_TIMER_HZ));
+          } else {
+            printk("atto: iwl8265 fw alive int=0x%x status=0x%x iters=%u "
+                   "tick_delta=0 elapsed_ms=unknown (ticks frozen, irqs off)\n",
+                   (unsigned int)inta, (unsigned int)dev->alive_status,
+                   (unsigned int)iters);
+          }
           return 0;
         }
         if (!alive_bit_logged) {
           uint32_t closed = 0;
+
           if (dev->rx_rb_status != NULL)
             closed = (uint32_t)dev->rx_rb_status->closed_rb_num;
           printk("atto: iwl8265 alive bit set but no valid packet int=0x%x "
@@ -1085,18 +1118,39 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
         return -EIO;
       }
-      if (!logged_elapsed &&
-          (lapic_timer_ticks() - start_ticks) >= (LAPIC_TIMER_HZ / 2U)) {
-        printk("atto: iwl8265 alive wait elapsed_ms=%u\n",
-               (unsigned int)(((lapic_timer_ticks() - start_ticks) * 1000U) /
-                              LAPIC_TIMER_HZ));
-        logged_elapsed = true;
+      if (!logged_progress && iters >= progress_iters) {
+        uint64_t tick_delta = lapic_timer_ticks() - start_ticks;
+
+        if (tick_delta != 0) {
+          printk("atto: iwl8265 alive wait progress iters=%u tick_delta=%u "
+                 "elapsed_ms=%u\n",
+                 (unsigned int)iters, (unsigned int)tick_delta,
+                 (unsigned int)((tick_delta * 1000U) / LAPIC_TIMER_HZ));
+        } else {
+          printk("atto: iwl8265 alive wait progress iters=%u tick_delta=0 "
+                 "elapsed_ms=unknown (ticks frozen, irqs off)\n",
+                 (unsigned int)iters);
+        }
+        logged_progress = true;
       }
+      iters++;
       cpu_relax();
     }
-    printk("atto: iwl8265 alive wait elapsed_ms=%u\n",
-           (unsigned int)(((lapic_timer_ticks() - start_ticks) * 1000U) /
-                          LAPIC_TIMER_HZ));
+
+    {
+      uint64_t tick_delta = lapic_timer_ticks() - start_ticks;
+
+      if (tick_delta != 0) {
+        printk("atto: iwl8265 alive wait elapsed iters=%u tick_delta=%u "
+               "elapsed_ms=%u\n",
+               (unsigned int)iters, (unsigned int)tick_delta,
+               (unsigned int)((tick_delta * 1000U) / LAPIC_TIMER_HZ));
+      } else {
+        printk("atto: iwl8265 alive wait elapsed iters=%u tick_delta=0 "
+               "elapsed_ms=unknown (ticks frozen, irqs off)\n",
+               (unsigned int)iters);
+      }
+    }
   }
 
   printk(
