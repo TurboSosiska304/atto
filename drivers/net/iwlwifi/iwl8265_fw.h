@@ -119,6 +119,14 @@ int iwl_fw_collect_sections(const void *image, size_t size,
                             struct iwl_fw_section_info *out, uint32_t max,
                             uint32_t *count);
 
+/*
+ * Return true when a collected firmware section belongs to the image type
+ * being loaded. Reference (OpenBSD iwm.c v1.419): INIT alive uses
+ * IWM_UCODE_TLV_SEC_INIT / IWM_UCODE_TYPE_INIT; REGULAR is loaded after
+ * alive/post_alive and after a device stop/restart (next stage).
+ */
+bool iwl_fw_section_matches(uint32_t section_type, uint32_t want_type);
+
 /* Return number of DMA chunks needed for a byte count (pure/testable). */
 uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
 

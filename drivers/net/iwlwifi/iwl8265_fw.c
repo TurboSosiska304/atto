@@ -242,6 +242,10 @@ uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max) {
   return (byte_count + chunk_max - 1U) / chunk_max;
 }
 
+bool iwl_fw_section_matches(uint32_t section_type, uint32_t want_type) {
+  return section_type == want_type;
+}
+
 uint16_t iwl_rx_release_wptr(uint16_t read_idx, uint16_t ring_size) {
   uint16_t w;
 
