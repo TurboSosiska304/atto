@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/acpi.h>
+#include <atto/acpi_aml.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -11,6 +12,19 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#define ACPI_MAX_AML_TABLES 8
+
+struct acpi_aml_table_info {
+  char signature[5];
+  uint64_t phys;
+  const uint8_t *aml;
+  uint32_t aml_len;
+};
+
+static struct acpi_aml_table_info g_aml_tables[ACPI_MAX_AML_TABLES];
+static size_t g_aml_table_count;
+static bool g_aml_walked;
 
 struct rsdp {
   char signature[8];
@@ -100,16 +114,136 @@ static bool validate_sdt(const struct acpi_sdt_header *header,
   return true;
 }
 
-static void *phys_to_ptr(uint64_t phys) {
-  uint8_t *virt = phys_to_virt(phys);
-  uint64_t virt_page = (uint64_t)(uintptr_t)virt & ~(ATTO_PAGE_SIZE - 1ULL);
+static void acpi_map_range(uint64_t phys, size_t length) {
+  uint64_t start;
+  uint64_t end;
 
-  if (paging_virt_to_phys(virt_page) == 0) {
-    (void)paging_map_page(virt_page, phys & ~(ATTO_PAGE_SIZE - 1ULL),
-                          PAGING_WRITABLE | PAGING_NO_EXECUTE);
+  if (length == 0 || length > (1U << 20))
+    return;
+
+  start = phys & ~(ATTO_PAGE_SIZE - 1ULL);
+  end = phys + (uint64_t)length - 1ULL;
+  end &= ~(ATTO_PAGE_SIZE - 1ULL);
+  for (; start <= end; start += ATTO_PAGE_SIZE) {
+    uint8_t *virt = phys_to_virt(start);
+    uint64_t virt_addr = (uint64_t)(uintptr_t)virt;
+
+    if (paging_virt_to_phys(virt_addr) == 0) {
+      (void)paging_map_page(virt_addr, start,
+                            PAGING_WRITABLE | PAGING_NO_EXECUTE);
+    }
+  }
+}
+
+static void *phys_to_ptr(uint64_t phys, size_t length) {
+  acpi_map_range(phys, length);
+  return phys_to_virt(phys);
+}
+
+static const struct acpi_sdt_header *acpi_map_sdt(uint64_t phys) {
+  const struct acpi_sdt_header *header;
+
+  if (phys == 0)
+    return NULL;
+  acpi_map_range(phys, sizeof(struct acpi_sdt_header));
+  header = (const struct acpi_sdt_header *)phys_to_virt(phys);
+  if (header == NULL || header->length < sizeof(*header) ||
+      header->length > (1U << 20))
+    return NULL;
+  acpi_map_range(phys, header->length);
+  return (const struct acpi_sdt_header *)phys_to_virt(phys);
+}
+
+static void acpi_log_table(const struct acpi_sdt_header *header,
+                           uint64_t phys) {
+  char sig[5];
+
+  if (header == NULL)
+    return;
+  sig[0] = header->signature[0];
+  sig[1] = header->signature[1];
+  sig[2] = header->signature[2];
+  sig[3] = header->signature[3];
+  sig[4] = '\0';
+  printk("atto: acpi table %s phys=%p len=%u rev=%u\n", sig,
+         (void *)(uintptr_t)phys, (unsigned int)header->length,
+         (unsigned int)header->revision);
+}
+
+static void acpi_record_aml_table(const struct acpi_sdt_header *header,
+                                  uint64_t phys) {
+  struct acpi_aml_table_info *slot;
+  size_t i;
+
+  if (header == NULL || header->length < sizeof(*header))
+    return;
+  if (g_aml_table_count >= ACPI_MAX_AML_TABLES) {
+    printk("atto: acpi aml table limit reached\n");
+    return;
+  }
+  for (i = 0; i < g_aml_table_count; i++) {
+    if (g_aml_tables[i].phys == phys)
+      return;
   }
 
-  return virt;
+  slot = &g_aml_tables[g_aml_table_count++];
+  slot->signature[0] = header->signature[0];
+  slot->signature[1] = header->signature[1];
+  slot->signature[2] = header->signature[2];
+  slot->signature[3] = header->signature[3];
+  slot->signature[4] = '\0';
+  slot->phys = phys;
+  slot->aml = (const uint8_t *)(header + 1);
+  slot->aml_len = header->length - (uint32_t)sizeof(*header);
+  printk("atto: acpi aml %s len=%u\n", slot->signature,
+         (unsigned int)slot->aml_len);
+}
+
+static bool acpi_sig_eq(const struct acpi_sdt_header *header, const char *sig) {
+  if (header == NULL || sig == NULL)
+    return false;
+  return memcmp(header->signature, sig, 4) == 0;
+}
+
+static void acpi_print_aml_dev(void *ctx,
+                               const struct acpi_aml_device_info *info) {
+  (void)ctx;
+  if (info == NULL)
+    return;
+  if (info->has_adr) {
+    printk("atto: acpi dev path=%s HID=%s CID=%s ADR=0x%lx CRS=%s\n",
+           info->path, info->hid[0] != '\0' ? info->hid : "-",
+           info->cid[0] != '\0' ? info->cid : "-", (unsigned long)info->adr,
+           info->crs);
+  } else {
+    printk("atto: acpi dev path=%s HID=%s CID=%s ADR=- CRS=%s\n", info->path,
+           info->hid[0] != '\0' ? info->hid : "-",
+           info->cid[0] != '\0' ? info->cid : "-", info->crs);
+  }
+}
+
+static void acpi_walk_aml_tables(void) {
+  size_t i;
+
+  if (g_aml_walked)
+    return;
+  g_aml_walked = true;
+
+  for (i = 0; i < g_aml_table_count; i++) {
+    struct acpi_aml_walk_stats stats;
+    size_t err_off = 0;
+    bool ok;
+
+    ok = acpi_aml_walk(g_aml_tables[i].aml, g_aml_tables[i].aml_len,
+                       acpi_print_aml_dev, NULL, &stats, &err_off);
+    printk("atto: acpi aml blob=%s objects=%u skipped=%u devices=%u\n",
+           g_aml_tables[i].signature, (unsigned int)stats.objects,
+           (unsigned int)stats.skipped, (unsigned int)stats.devices);
+    if (!ok) {
+      printk("atto: acpi aml blob=%s parse-stopped off=0x%lx\n",
+             g_aml_tables[i].signature, (unsigned long)err_off);
+    }
+  }
 }
 
 static bool parse_madt(const struct madt *madt, struct acpi_info *out) {
@@ -183,6 +317,9 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
     return false;
 
   memset(out, 0, sizeof(*out));
+  memset(g_aml_tables, 0, sizeof(g_aml_tables));
+  g_aml_table_count = 0;
+  g_aml_walked = false;
 
   if (boot == NULL || boot->rsdp_address == 0 || !boot->hhdm_available) {
     printk("atto: acpi rsdp unavailable\n");
@@ -191,7 +328,8 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
 
   printk("atto: acpi rsdp=%p\n", (void *)(uintptr_t)boot->rsdp_address);
   if (boot->rsdp_address < 0x100000000ULL)
-    rsdp = (const struct rsdp *)phys_to_ptr(boot->rsdp_address);
+    rsdp = (const struct rsdp *)phys_to_ptr(boot->rsdp_address,
+                                            sizeof(struct rsdp));
   else
     rsdp = (const struct rsdp *)(uintptr_t)boot->rsdp_address;
   if (memcmp(rsdp->signature, "RSD PTR ", 8) != 0) {
@@ -210,7 +348,7 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
       printk("atto: acpi bad rsdp extended checksum\n");
       return false;
     }
-    sdt = phys_to_ptr(rsdp->xsdt_address);
+    sdt = acpi_map_sdt(rsdp->xsdt_address);
     if (!validate_sdt(sdt, "XSDT")) {
       printk("atto: acpi invalid xsdt\n");
       return false;
@@ -218,7 +356,7 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
     entries = (sdt->length - sizeof(*sdt)) / sizeof(uint64_t);
     table_bytes = (const uint8_t *)(sdt + 1);
   } else if (rsdp->rsdt_address != 0) {
-    sdt = phys_to_ptr(rsdp->rsdt_address);
+    sdt = acpi_map_sdt(rsdp->rsdt_address);
     if (!validate_sdt(sdt, "RSDT")) {
       printk("atto: acpi invalid rsdt\n");
       return false;
@@ -246,20 +384,70 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
       phys_addr = value32;
     }
 
-    header = phys_to_ptr(phys_addr);
-    if (!validate_sdt(header, "APIC"))
+    header = acpi_map_sdt(phys_addr);
+    if (header == NULL || header->length < sizeof(*header) ||
+        checksum_sum(header, header->length) != 0) {
+      printk("atto: acpi skip bad table phys=%p\n",
+             (void *)(uintptr_t)phys_addr);
       continue;
-
-    madt = (const struct madt *)header;
-    if (!parse_madt(madt, out)) {
-      printk("atto: acpi malformed madt\n");
-      return false;
     }
 
-    out->valid = out->cpu_count > 0;
-    return out->valid;
+    acpi_log_table(header, phys_addr);
+
+    if (acpi_sig_eq(header, "APIC")) {
+      madt = (const struct madt *)header;
+      if (!parse_madt(madt, out)) {
+        printk("atto: acpi malformed madt\n");
+        continue;
+      }
+      out->valid = out->cpu_count > 0;
+      continue;
+    }
+
+    if (acpi_sig_eq(header, "FACP")) {
+      uint64_t dsdt_addr = 0;
+      const struct acpi_sdt_header *dsdt;
+
+      if (header->length >= 44U) {
+        uint32_t dsdt32;
+
+        memcpy(&dsdt32, (const uint8_t *)header + 40, sizeof(dsdt32));
+        dsdt_addr = dsdt32;
+      }
+      if (header->length >= 148U) {
+        uint64_t x_dsdt;
+
+        memcpy(&x_dsdt, (const uint8_t *)header + 140, sizeof(x_dsdt));
+        if (x_dsdt != 0)
+          dsdt_addr = x_dsdt;
+      }
+      if (dsdt_addr == 0) {
+        printk("atto: acpi fadt has no dsdt\n");
+        continue;
+      }
+      dsdt = acpi_map_sdt(dsdt_addr);
+      if (dsdt == NULL || !validate_sdt(dsdt, "DSDT")) {
+        printk("atto: acpi invalid dsdt phys=%p\n",
+               (void *)(uintptr_t)dsdt_addr);
+        continue;
+      }
+      acpi_log_table(dsdt, dsdt_addr);
+      acpi_record_aml_table(dsdt, dsdt_addr);
+      continue;
+    }
+
+    if (acpi_sig_eq(header, "SSDT")) {
+      acpi_record_aml_table(header, phys_addr);
+      continue;
+    }
   }
 
-  printk("atto: acpi madt not found\n");
-  return false;
+  acpi_walk_aml_tables();
+
+  if (!out->valid)
+    printk("atto: acpi madt not found\n");
+  else
+    printk("atto: acpi madt cpus=%u ioapics=%u\n", (unsigned int)out->cpu_count,
+           (unsigned int)out->ioapic_count);
+  return out->valid;
 }

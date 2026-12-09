@@ -50,6 +50,7 @@ add_executable(atto.elf
   arch/x86_64/boot/entry.S
   arch/x86_64/boot/limine.c
   arch/x86_64/kernel/acpi.c
+  arch/x86_64/kernel/acpi_aml.c
   arch/x86_64/kernel/context_switch.S
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
@@ -78,6 +79,9 @@ add_executable(atto.elf
   block/partition.c
   drivers/ata/ahci.c
   drivers/audio/hda.c
+  drivers/i2c/i2c_dw.c
+  drivers/i2c/i2c_hid.c
+  drivers/i2c/hid_report.c
   drivers/input/ps2.c
   drivers/input/ps2_mouse.c
   drivers/net/e1000.c
