@@ -59,18 +59,24 @@
 #define IWM_CSR_GP_CNTRL_REG_FLAG_INIT_DONE (0x00000004)
 #define IWM_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ (0x00000008)
 
+/*
+ * CSR_INT bits (OpenBSD if_iwmreg.h v1.70, 8000 family).
+ */
 #define IWM_CSR_INT_BIT_FH_RX (1U << 31)
 #define IWM_CSR_INT_BIT_HW_ERR (1U << 29)
+#define IWM_CSR_INT_BIT_RX_PERIODIC (1U << 28)
 #define IWM_CSR_INT_BIT_FH_TX (1U << 27)
 #define IWM_CSR_INT_BIT_SW_ERR (1U << 25)
 #define IWM_CSR_INT_BIT_RF_KILL (1U << 7)
+#define IWM_CSR_INT_BIT_SW_RX (1U << 3)
 #define IWM_CSR_INT_BIT_WAKEUP (1U << 1)
 #define IWM_CSR_INT_BIT_ALIVE (1U << 0)
 
 #define IWM_CSR_INI_SET_MASK                                                   \
-  (IWM_CSR_INT_BIT_FH_RX | IWM_CSR_INT_BIT_HW_ERR | IWM_CSR_INT_BIT_FH_TX |    \
-   IWM_CSR_INT_BIT_SW_ERR | IWM_CSR_INT_BIT_RF_KILL | IWM_CSR_INT_BIT_WAKEUP | \
-   IWM_CSR_INT_BIT_ALIVE)
+  (IWM_CSR_INT_BIT_FH_RX | IWM_CSR_INT_BIT_HW_ERR |                            \
+   IWM_CSR_INT_BIT_RX_PERIODIC | IWM_CSR_INT_BIT_FH_TX |                       \
+   IWM_CSR_INT_BIT_SW_ERR | IWM_CSR_INT_BIT_RF_KILL | IWM_CSR_INT_BIT_SW_RX |  \
+   IWM_CSR_INT_BIT_WAKEUP | IWM_CSR_INT_BIT_ALIVE)
 
 #define IWM_CSR_INT_COALESCING 0x004
 #define IWM_HOST_INT_TIMEOUT_DEF 0x40
@@ -222,6 +228,16 @@ struct iwm_tfd {
 #define IWM_RX_QUEUE_SIZE 256
 #define IWM_RX_QUEUE_SIZE_LOG 8
 #define IWM_RB_SIZE_4K 4096
+
+/*
+ * FH INT status bits (OpenBSD if_iwmreg.h v1.70).
+ * RX_CHNL0 is bit 16, TX_CHNL0 is bit 0.
+ */
+#define IWM_CSR_FH_INT_RX_CHNL0 (1U << 16)
+#define IWM_CSR_FH_INT_TX_CHNL0 (1U << 0)
+#define IWM_CSR_FH_INT_RX_MASK IWM_CSR_FH_INT_RX_CHNL0
+#define IWM_CSR_FH_INT_TX_MASK IWM_CSR_FH_INT_TX_CHNL0
+#define IWM_CSR_FH_INT_ERR_MASK 0x40000000U
 
 #define IWM_ALIVE 0x1
 #define IWM_ALIVE_STATUS_OK 0xCAFE

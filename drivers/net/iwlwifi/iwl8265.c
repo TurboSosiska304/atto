@@ -36,7 +36,7 @@
 #define IWL8265_DEVICE 0x24fdU
 
 #define IWL8265_CMD_RING_SIZE 32U
-#define IWL8265_RX_RING_SIZE 32U
+#define IWL8265_RX_RING_SIZE 256U
 #define IWL8265_CMD_BUF_SIZE 256U
 #define IWL8265_RX_BUF_SIZE 4096U
 
@@ -69,8 +69,12 @@ struct iwl_fw_section {
   uint32_t offset;
 };
 
-#define IWL8265_RX_BUFS 32
-#define IWL8265_RX_QUEUE_LOG 5
+/*
+ * Legacy RX ring layout (OpenBSD iwm_nic_rx_legacy_init / if_iwmreg.h):
+ * 256 receive buffers, queue size log 8, 4 KiB RBs.
+ */
+#define IWL8265_RX_BUFS 256
+#define IWL8265_RX_QUEUE_LOG 8
 
 struct iwl8265 {
   const struct pci_device *pci;
@@ -146,6 +150,41 @@ static void iwl_write8(struct iwl8265 *dev, uint32_t offset, uint8_t value) {
 
 static void iwl8265_rx_drain(struct iwl8265 *dev);
 
+static void iwl8265_format_fh_int(char *buf, size_t size, uint32_t fh) {
+  size_t n = 0;
+
+  if (buf == NULL || size == 0)
+    return;
+  buf[0] = '\0';
+  if ((fh & IWM_CSR_FH_INT_RX_MASK) != 0 && n + 5 < size) {
+    buf[n++] = 'r';
+    buf[n++] = 'x';
+    buf[n++] = '0';
+    buf[n++] = ' ';
+    buf[n] = '\0';
+  }
+  if ((fh & IWM_CSR_FH_INT_TX_MASK) != 0 && n + 5 < size) {
+    buf[n++] = 't';
+    buf[n++] = 'x';
+    buf[n++] = '0';
+    buf[n++] = ' ';
+    buf[n] = '\0';
+  }
+  if ((fh & IWM_CSR_FH_INT_ERR_MASK) != 0 && n + 4 < size) {
+    buf[n++] = 'e';
+    buf[n++] = 'r';
+    buf[n++] = 'r';
+    buf[n] = '\0';
+  }
+  if (n == 0) {
+    buf[0] = '-';
+    if (size > 1)
+      buf[1] = '\0';
+  } else if (n > 0 && buf[n - 1] == ' ') {
+    buf[n - 1] = '\0';
+  }
+}
+
 static void iwl8265_irq(void *context) {
   struct iwl8265 *dev = (struct iwl8265 *)context;
   uint32_t inta;
@@ -180,10 +219,12 @@ static void iwl8265_irq(void *context) {
       closed = (uint32_t)dev->rx_rb_status->closed_rb_num;
     if (!rx_log_have || inta != last_rx_log_inta || fh != last_rx_log_fh ||
         closed != last_rx_log_closed || rbdcb_wptr != last_rx_log_wptr) {
-      printk("atto: iwl8265 fh_rx csr_int=0x%x fh_int=0x%x closed=%u "
+      char fh_name[24];
+      iwl8265_format_fh_int(fh_name, sizeof(fh_name), fh);
+      printk("atto: iwl8265 fh_rx csr_int=0x%x fh_int=0x%x(%s) closed=%u "
              "rbdcb_wptr=0x%x\n",
-             (unsigned int)inta, (unsigned int)fh, (unsigned int)closed,
-             (unsigned int)rbdcb_wptr);
+             (unsigned int)inta, (unsigned int)fh, fh_name,
+             (unsigned int)closed, (unsigned int)rbdcb_wptr);
       last_rx_log_inta = inta;
       last_rx_log_fh = fh;
       last_rx_log_closed = closed;
@@ -734,7 +775,7 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
    */
   while (consumed < IWL8265_RX_BUFS) {
     uint16_t closed = (uint16_t)(dev->rx_rb_status->closed_rb_num & 0x0FFFU);
-    uint16_t have = (uint16_t)(closed & (IWL8265_RX_BUFS - 1));
+    uint16_t have = (uint16_t)(closed & (IWL8265_RX_BUFS - 1U));
     uint8_t *buf;
     uint32_t len_n_flags;
     uint32_t frame_len;
@@ -755,24 +796,25 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
       }
     }
 
-    dev->rx_read = (uint16_t)((dev->rx_read + 1U) & (IWL8265_RX_BUFS - 1));
+    dev->rx_read = (uint16_t)((dev->rx_read + 1U) & (IWL8265_RX_BUFS - 1U));
     consumed++;
   }
 
   /*
-   * Release processed buffers only when we consumed descriptors.
-   * Rewriting WPTR on an empty drain can move the hardware pointer over
-   * unopened descriptors and wedge the ring (matches OpenBSD behaviour:
-   * no WPTR update when no frames were closed/consumed).
+   * Release processed buffers (OpenBSD iwm_notif_intr, 8000 legacy RX):
+   * hw = (hw == 0) ? count - 1 : hw - 1; write hw & ~7.
+   * Always update WPTR, including the zero-consumed case.
    */
-  if (consumed != 0) {
+  {
     uint32_t old_wptr = iwl_read32(dev, IWM_FH_RSCSR_CHNL0_WPTR);
     uint16_t new_wptr = iwl_rx_release_wptr(dev->rx_read, IWL8265_RX_BUFS);
 
     iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, (uint32_t)new_wptr);
-    printk("atto: iwl8265 rx drain consumed=%u read=%u wptr=%u->%u\n",
-           (unsigned int)consumed, (unsigned int)dev->rx_read,
-           (unsigned int)old_wptr, (unsigned int)new_wptr);
+    if (consumed != 0 || old_wptr != (uint32_t)new_wptr) {
+      printk("atto: iwl8265 rx drain consumed=%u read=%u wptr=%u->%u\n",
+             (unsigned int)consumed, (unsigned int)dev->rx_read,
+             (unsigned int)old_wptr, (unsigned int)new_wptr);
+    }
   }
 }
 
@@ -789,12 +831,19 @@ static void iwl8265_rx_dump(struct iwl8265 *dev, const char *tag) {
          (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_WPTR),
          (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RDPTR),
          (unsigned int)iwl_read32(dev, IWM_FH_MEM_RCSR_CHNL0_RBDCB_WPTR));
-  printk(
-      "atto: iwl8265 rx %s csr_int=0x%x fh_int=0x%x closed=%u read=%u\n", tag,
-      (unsigned int)iwl_read32(dev, IWM_CSR_INT),
-      (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS),
-      (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
-      (unsigned int)dev->rx_read);
+  {
+    uint32_t fh = iwl_read32(dev, IWM_CSR_FH_INT_STATUS);
+    char fh_name[24];
+
+    iwl8265_format_fh_int(fh_name, sizeof(fh_name), fh);
+    printk(
+        "atto: iwl8265 rx %s csr_int=0x%x fh_int=0x%x(%s) closed=%u read=%u\n",
+        tag, (unsigned int)iwl_read32(dev, IWM_CSR_INT), (unsigned int)fh,
+        fh_name,
+        (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num
+                                         : 0),
+        (unsigned int)dev->rx_read);
+  }
   if (st != NULL) {
     printk("atto: iwl8265 rx %s rb_stts=%02x%02x%02x%02x %02x%02x%02x%02x "
            "%02x%02x%02x%02x %02x%02x%02x%02x\n",
@@ -1153,14 +1202,20 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     }
   }
 
-  printk(
-      "atto: iwl8265 alive timeout int=0x%x gp=0x%x rx_closed=%u rx_read=%u "
-      "fh=0x%x\n",
-      (unsigned int)iwl_read32(dev, IWM_CSR_INT),
-      (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL),
-      (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num : 0),
-      (unsigned int)dev->rx_read,
-      (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
+  {
+    uint32_t fh = iwl_read32(dev, IWM_CSR_FH_INT_STATUS);
+    char fh_name[24];
+
+    iwl8265_format_fh_int(fh_name, sizeof(fh_name), fh);
+    printk(
+        "atto: iwl8265 alive timeout int=0x%x gp=0x%x rx_closed=%u rx_read=%u "
+        "fh=0x%x(%s)\n",
+        (unsigned int)iwl_read32(dev, IWM_CSR_INT),
+        (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL),
+        (unsigned int)(dev->rx_rb_status ? dev->rx_rb_status->closed_rb_num
+                                         : 0),
+        (unsigned int)dev->rx_read, (unsigned int)fh, fh_name);
+  }
   iwl8265_rx_dump(dev, "timeout");
   return -ETIMEDOUT;
 }

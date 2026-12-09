@@ -224,7 +224,11 @@ void test_iwl_fw_chunk_count(void) {
 }
 
 void test_iwl_rx_release_wptr(void) {
-  /* Zero-consumed is handled by caller; helper gives aligned hw-1. */
+  /*
+   * Reference (OpenBSD iwm_notif_intr, 8000 legacy RX):
+   * hw = (hw == 0) ? count - 1 : hw - 1; wptr = hw & ~7.
+   * Used unconditionally, including zero-consumed drain passes.
+   */
   TEST_ASSERT_EQ_UINT(24, iwl_rx_release_wptr(0, 32));
   TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(1, 32));
   TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(8, 32));
@@ -232,6 +236,10 @@ void test_iwl_rx_release_wptr(void) {
   TEST_ASSERT_EQ_UINT(24, iwl_rx_release_wptr(31, 32));
   TEST_ASSERT_EQ_UINT(248, iwl_rx_release_wptr(0, 256));
   TEST_ASSERT_EQ_UINT(248, iwl_rx_release_wptr(255, 256));
+  TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(1, 256));
+  TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(8, 256));
+  TEST_ASSERT_EQ_UINT(8, iwl_rx_release_wptr(16, 256));
+  TEST_ASSERT_EQ_UINT(240, iwl_rx_release_wptr(248, 256));
   TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(5, 0));
 }
 
