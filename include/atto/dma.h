@@ -21,6 +21,13 @@
  */
 void *dma_alloc(size_t size, uint64_t *physical);
 
+/*
+ * Allocate DMA memory whose physical address + size is <= max_phys.
+ * Used for device descriptors/buffers that must stay below 4 GiB when a
+ * 64-bit DMA mapping is not proven. Returns NULL on failure.
+ */
+void *dma_alloc_below(size_t size, uint64_t max_phys, uint64_t *physical);
+
 /**
  * Free a buffer returned by dma_alloc().
  *
