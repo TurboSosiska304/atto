@@ -123,6 +123,15 @@ int iwl_fw_collect_sections(const void *image, size_t size,
 uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
 
 /*
+ * Compute FH_RSCSR_CHNL0_WPTR value after consuming RX descriptors.
+ *
+ * Reference semantics (OpenBSD iwm_notif_intr / 8000 RX):
+ * write (hw-1) & ~7, where hw is the next descriptor index to be read by
+ * software (descriptor units, 8-aligned). Returns 0 when ring_size is 0.
+ */
+uint16_t iwl_rx_release_wptr(uint16_t read_idx, uint16_t ring_size);
+
+/*
  * Compute CSR_HW_IF_CONFIG_REG value for 8000-family nic_config.
  * Reference: OpenBSD iwm_nic_config() (if_iwm.c v1.419).
  */

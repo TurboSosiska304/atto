@@ -18,6 +18,7 @@
 #include <atto/errno.h>
 #include <atto/irq.h>
 #include <atto/iwl8265.h>
+#include <atto/lapic.h>
 #include <atto/mmio.h>
 #include <atto/pci.h>
 #include <atto/printk.h>
@@ -41,7 +42,6 @@
 
 #define IWL8265_TIMEOUT_SPINS 1000000U
 #define IWL8265_FW_CHUNK_TIMEOUT 2000000U
-#define IWL8265_ALIVE_TIMEOUT 4000000U
 #define IWL8265_MAX_FW_SECTIONS 64
 
 struct iwl8265_dma_ring {
@@ -143,6 +143,11 @@ static void iwl8265_irq(void *context) {
   struct iwl8265 *dev = (struct iwl8265 *)context;
   uint32_t inta;
   uint32_t fh;
+  static uint32_t last_rx_log_inta;
+  static uint32_t last_rx_log_fh;
+  static uint32_t last_rx_log_closed;
+  static uint32_t last_rx_log_wptr;
+  static bool rx_log_have;
 
   if (dev == NULL || dev->regs == NULL)
     return;
@@ -159,8 +164,26 @@ static void iwl8265_irq(void *context) {
 
   if ((inta & IWM_CSR_INT_BIT_FH_TX) != 0)
     dev->fw_chunk_done = true;
-  if ((inta & IWM_CSR_INT_BIT_FH_RX) != 0)
+  if ((inta & IWM_CSR_INT_BIT_FH_RX) != 0) {
+    uint32_t closed = 0;
+    uint32_t rbdcb_wptr = iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG);
+
+    if (dev->rx_rb_status != NULL)
+      closed = (uint32_t)dev->rx_rb_status->closed_rb_num;
+    if (!rx_log_have || inta != last_rx_log_inta || fh != last_rx_log_fh ||
+        closed != last_rx_log_closed || rbdcb_wptr != last_rx_log_wptr) {
+      printk("atto: iwl8265 fh_rx csr_int=0x%x fh_int=0x%x closed=%u "
+             "rbdcb_wptr=0x%x\n",
+             (unsigned int)inta, (unsigned int)fh, (unsigned int)closed,
+             (unsigned int)rbdcb_wptr);
+      last_rx_log_inta = inta;
+      last_rx_log_fh = fh;
+      last_rx_log_closed = closed;
+      last_rx_log_wptr = rbdcb_wptr;
+      rx_log_have = true;
+    }
     iwl8265_rx_drain(dev);
+  }
   if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0)
     dev->alive_seen = true;
 
@@ -676,7 +699,7 @@ static void iwl8265_rx_handle_alive(struct iwl8265 *dev, const uint8_t *pkt,
 }
 
 static void iwl8265_rx_drain(struct iwl8265 *dev) {
-  uint32_t count = 0;
+  uint32_t consumed = 0;
 
   if (dev == NULL || !dev->rx_ready || dev->rx_rb_status == NULL)
     return;
@@ -686,7 +709,7 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
    * Process entries from rx_read while different from closed index.
    * Bounded to ring size.
    */
-  while (count < IWL8265_RX_BUFS) {
+  while (consumed < IWL8265_RX_BUFS) {
     uint16_t closed = (uint16_t)(dev->rx_rb_status->closed_rb_num & 0x0FFFU);
     uint16_t have = (uint16_t)(closed & (IWL8265_RX_BUFS - 1));
     uint8_t *buf;
@@ -710,17 +733,23 @@ static void iwl8265_rx_drain(struct iwl8265 *dev) {
     }
 
     dev->rx_read = (uint16_t)((dev->rx_read + 1U) & (IWL8265_RX_BUFS - 1));
-    count++;
+    consumed++;
   }
 
   /*
-   * Release processed buffers. OpenBSD iwm_notif_intr() writes
-   * (hw-1) & ~7 to FH_RSCSR_CHNL0_WPTR (8-aligned, descriptor index units).
+   * Release processed buffers only when we consumed descriptors.
+   * Rewriting WPTR on an empty drain can move the hardware pointer over
+   * unopened descriptors and wedge the ring (matches OpenBSD behaviour:
+   * no WPTR update when no frames were closed/consumed).
    */
-  {
-    uint16_t w = (dev->rx_read == 0) ? (uint16_t)(IWL8265_RX_BUFS - 1U)
-                                     : (uint16_t)(dev->rx_read - 1U);
-    iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, (uint32_t)(w & ~7U));
+  if (consumed != 0) {
+    uint32_t old_wptr = iwl_read32(dev, IWM_FH_RSCSR_CHNL0_WPTR);
+    uint16_t new_wptr = iwl_rx_release_wptr(dev->rx_read, IWL8265_RX_BUFS);
+
+    iwl_write32(dev, IWM_FH_RSCSR_CHNL0_WPTR, (uint32_t)new_wptr);
+    printk("atto: iwl8265 rx drain consumed=%u read=%u wptr=%u->%u\n",
+           (unsigned int)consumed, (unsigned int)dev->rx_read,
+           (unsigned int)old_wptr, (unsigned int)new_wptr);
   }
 }
 
@@ -933,8 +962,15 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
    * we changed two regs at once; restore a7 behaviour first.
    */
 
-  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
+  /*
+   * Two-phase interrupt mask (reference: iwm_start_fw /
+   * iwm_load_ucode_wait_alive): enable FH_TX only while loading sections, then
+   * enable the full mask after both CPU1/CPU2 loads succeed.
+   */
+  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INT_BIT_FH_TX);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
+  printk("atto: iwl8265 int_mask fw_load=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
 
   if (!iwl8265_nic_lock(dev)) {
     printk("atto: iwl8265 prph access failed\n");
@@ -962,6 +998,11 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   if (rc < 0)
     return rc;
 
+  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
+  (void)iwl_read32(dev, IWM_CSR_INT_MASK);
+  printk("atto: iwl8265 int_mask alive=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
   dev->fw_load_ok = true;
   printk("atto: iwl8265 ucode loaded, waiting for alive\n");
   printk(
@@ -975,16 +1016,23 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
       (unsigned int)iwl_read32(dev, IWM_FH_RSCSR_CHNL0_RBDCB_WPTR_REG));
 
   {
-    uint32_t i;
-    for (i = 0; i < IWL8265_ALIVE_TIMEOUT; i++) {
+    uint64_t start_ticks = lapic_timer_ticks();
+    uint64_t timeout_ticks = LAPIC_TIMER_HZ;
+    bool logged_elapsed = false;
+
+    while ((lapic_timer_ticks() - start_ticks) < timeout_ticks) {
       uint32_t inta = iwl_read32(dev, IWM_CSR_INT);
+
       if ((inta & IWM_CSR_INT_BIT_FH_RX) != 0) {
         iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_FH_RX);
         iwl8265_rx_drain(dev);
       }
       if (dev->alive_seen) {
-        printk("atto: iwl8265 fw alive int=0x%x status=0x%x\n",
-               (unsigned int)inta, (unsigned int)dev->alive_status);
+        uint64_t elapsed_ms =
+            ((lapic_timer_ticks() - start_ticks) * 1000U) / LAPIC_TIMER_HZ;
+        printk("atto: iwl8265 fw alive int=0x%x status=0x%x elapsed_ms=%u\n",
+               (unsigned int)inta, (unsigned int)dev->alive_status,
+               (unsigned int)elapsed_ms);
         return 0;
       }
       if ((inta & IWM_CSR_INT_BIT_ALIVE) != 0) {
@@ -992,8 +1040,11 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
         iwl_write32(dev, IWM_CSR_INT, IWM_CSR_INT_BIT_ALIVE);
         iwl8265_rx_drain(dev);
         if (dev->alive_seen) {
-          printk("atto: iwl8265 fw alive int=0x%x status=0x%x\n",
-                 (unsigned int)inta, (unsigned int)dev->alive_status);
+          uint64_t elapsed_ms =
+              ((lapic_timer_ticks() - start_ticks) * 1000U) / LAPIC_TIMER_HZ;
+          printk("atto: iwl8265 fw alive int=0x%x status=0x%x elapsed_ms=%u\n",
+                 (unsigned int)inta, (unsigned int)dev->alive_status,
+                 (unsigned int)elapsed_ms);
           return 0;
         }
       }
@@ -1002,8 +1053,18 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                (unsigned int)iwl_read32(dev, IWM_CSR_FH_INT_STATUS));
         return -EIO;
       }
+      if (!logged_elapsed &&
+          (lapic_timer_ticks() - start_ticks) >= (LAPIC_TIMER_HZ / 2U)) {
+        printk("atto: iwl8265 alive wait elapsed_ms=%u\n",
+               (unsigned int)(((lapic_timer_ticks() - start_ticks) * 1000U) /
+                              LAPIC_TIMER_HZ));
+        logged_elapsed = true;
+      }
       cpu_relax();
     }
+    printk("atto: iwl8265 alive wait elapsed_ms=%u\n",
+           (unsigned int)(((lapic_timer_ticks() - start_ticks) * 1000U) /
+                          LAPIC_TIMER_HZ));
   }
 
   printk(

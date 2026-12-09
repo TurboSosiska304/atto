@@ -223,6 +223,18 @@ void test_iwl_fw_chunk_count(void) {
   TEST_ASSERT_EQ_UINT(0, iwl_fw_chunk_count(10, 0));
 }
 
+void test_iwl_rx_release_wptr(void) {
+  /* Zero-consumed is handled by caller; helper gives aligned hw-1. */
+  TEST_ASSERT_EQ_UINT(24, iwl_rx_release_wptr(0, 32));
+  TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(1, 32));
+  TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(8, 32));
+  TEST_ASSERT_EQ_UINT(8, iwl_rx_release_wptr(9, 32));
+  TEST_ASSERT_EQ_UINT(24, iwl_rx_release_wptr(31, 32));
+  TEST_ASSERT_EQ_UINT(248, iwl_rx_release_wptr(0, 256));
+  TEST_ASSERT_EQ_UINT(248, iwl_rx_release_wptr(255, 256));
+  TEST_ASSERT_EQ_UINT(0, iwl_rx_release_wptr(5, 0));
+}
+
 static void wr16(uint8_t *p, uint16_t v) {
   p[0] = (uint8_t)v;
   p[1] = (uint8_t)(v >> 8);

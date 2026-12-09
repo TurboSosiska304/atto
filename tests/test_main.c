@@ -39,6 +39,7 @@ void test_iwl_fw_path_default(void);
 void test_iwl_fw_version_and_sections(void);
 void test_iwl_fw_collect_sections(void);
 void test_iwl_fw_chunk_count(void);
+void test_iwl_rx_release_wptr(void);
 void test_iwl_rx_parse_packet_alive(void);
 void test_iwl_rx_parse_packet_truncated(void);
 void test_iwl_rx_parse_alive_bad_status(void);
@@ -76,6 +77,7 @@ int main(void) {
   RUN_TEST(test_iwl_fw_version_and_sections);
   RUN_TEST(test_iwl_fw_collect_sections);
   RUN_TEST(test_iwl_fw_chunk_count);
+  RUN_TEST(test_iwl_rx_release_wptr);
   RUN_TEST(test_iwl_rx_parse_packet_alive);
   RUN_TEST(test_iwl_rx_parse_packet_truncated);
   RUN_TEST(test_iwl_rx_parse_alive_bad_status);
