@@ -30,6 +30,7 @@ void test_checksum_parts_match_contiguous(void);
 void test_hid_report_touchpad_descriptor(void);
 void test_hid_report_rejects_empty(void);
 void test_acpi_aml(void);
+void test_acpi_power(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -52,6 +53,7 @@ int main(void) {
   RUN_TEST(test_hid_report_touchpad_descriptor);
   RUN_TEST(test_hid_report_rejects_empty);
   RUN_TEST(test_acpi_aml);
+  RUN_TEST(test_acpi_power);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

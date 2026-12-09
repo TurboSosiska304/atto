@@ -7,6 +7,7 @@
 #include <atto/boot.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define ACPI_MAX_CPUS 16
@@ -44,4 +45,98 @@ struct acpi_info {
   struct acpi_iso_info isos[ACPI_MAX_ISO];
 };
 
+#define ACPI_POWER_MAX_DEVICES 24
+
+struct acpi_gas {
+  uint8_t address_space_id;
+  uint8_t bit_width;
+  uint8_t bit_offset;
+  uint8_t access_size;
+  uint64_t address;
+};
+
+struct acpi_fadt_info {
+  bool valid;
+  uint32_t sci_int;
+  uint32_t smi_cmd_port;
+  uint8_t acpi_enable;
+  uint8_t acpi_disable;
+  uint32_t pm1a_evt_blk;
+  uint32_t pm1b_evt_blk;
+  uint32_t pm1a_cnt_blk;
+  uint32_t pm1b_cnt_blk;
+  uint32_t pm2_cnt_blk;
+  uint32_t pm_tmr_blk;
+  uint32_t gpe0_blk;
+  uint32_t gpe1_blk;
+  uint8_t pm1_evt_len;
+  uint8_t pm1_cnt_len;
+  uint8_t pm2_cnt_len;
+  uint8_t pm_tmr_len;
+  uint8_t gpe0_blk_len;
+  uint8_t gpe1_blk_len;
+  uint8_t gpe1_base;
+  uint16_t cst_cnt;
+  uint16_t iapc_boot_arch;
+  uint32_t flags;
+  struct acpi_gas reset_reg;
+  uint8_t reset_value;
+  uint64_t x_pm1a_evt_blk;
+  uint64_t x_pm1b_evt_blk;
+  uint64_t x_pm1a_cnt_blk;
+  uint64_t x_pm1b_cnt_blk;
+  uint64_t x_pm2_cnt_blk;
+  uint64_t x_pm_tmr_blk;
+  uint64_t x_gpe0_blk;
+  uint64_t x_gpe1_blk;
+  bool has_x_pm1a_evt;
+  bool has_x_pm1b_evt;
+  bool has_x_pm1a_cnt;
+  bool has_x_pm1b_cnt;
+  bool has_x_pm2_cnt;
+  bool has_x_pm_tmr;
+  bool has_x_gpe0;
+  bool has_x_gpe1;
+  bool has_reset_reg;
+  uint8_t s4bios_req;
+  uint8_t pstate_cnt;
+};
+
+struct acpi_power_device {
+  char path[96];
+  char hid[16];
+  char cid[16];
+  char uid[16];
+  uint64_t adr;
+  uint64_t sta;
+  bool has_adr;
+  bool has_sta;
+  bool hid_method;
+  bool cid_method;
+  bool uid_method;
+  bool adr_method;
+  bool sta_method;
+  bool crs_method;
+  bool crs_static;
+  const char *crs;
+  const char *kind;
+};
+
+struct acpi_power_info {
+  bool valid;
+  struct acpi_fadt_info fadt;
+  struct acpi_power_device devices[ACPI_POWER_MAX_DEVICES];
+  size_t device_count;
+  size_t ec_count;
+  size_t battery_count;
+  size_t ac_adapter_count;
+  size_t lid_count;
+  size_t thermal_count;
+  size_t power_button_count;
+  size_t sleep_button_count;
+  bool s3_hint;
+};
+
 bool acpi_parse(const struct boot_info *boot, struct acpi_info *out);
+const struct acpi_power_info *acpi_power_get(void);
+void acpi_power_diag(void);

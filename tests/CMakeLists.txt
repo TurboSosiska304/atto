@@ -20,6 +20,7 @@ add_executable(atto-unit-tests
   test_checksum.c
   test_hid_report.c
   test_acpi_aml.c
+  test_acpi_power.c
   ${ATTO_ROOT}/lib/string.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
