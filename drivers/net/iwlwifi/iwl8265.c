@@ -454,7 +454,7 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
         dev->sections[i].offset = infos[i].offset;
         dev->sections[i].type = infos[i].type;
       }
-      printk("atto: iwl8265 firmware sections collected=%u\n",
+      printk("atto: iwl8265 firmware sections collected=%u (rt/init kept)\n",
              (unsigned int)count);
     } else {
       printk("atto: iwl8265 firmware section collect failed rc=%d\n", src);
@@ -670,7 +670,7 @@ static int iwl8265_load_section(struct iwl8265 *dev, uint32_t dst_addr,
 }
 
 static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
-                                          uint32_t *first) {
+                                          uint32_t *first, uint32_t want_type) {
   /*
    * OpenBSD iwm_load_cpu_sections_8000() (if_iwm.c v1.419):
    * - CPU1 uses shift_param=0, CPU2 uses shift_param=16.
@@ -679,14 +679,10 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
    * - dst_addr is section offset (devoff) as stored in TLV payload.
    *   No shift/mask is applied to dst_addr; the same offset is passed to
    *   iwm_firmware_load_sect()/FH SRAM addr programming.
-   * - Sections are loaded from the selected ucode type list only
-   *   (regular boot => SEC_RT). INIT/WOWLAN/USNIFFER are different ucode
-   *   images and must not be mixed into the regular CPU1/CPU2 load.
-   *
-   * Previous atto bug: we collected SEC_RT+SEC_INIT+SEC_WOWLAN+SEC_RT_USNIFFER
-   * into one list and loaded them as one regular image. That mixed image types
-   * and shifted CPU2 section boundaries, so logged "offsets" were real TLV
-   * devoffs from wrong sections, not reference-mapped regular-section addrs.
+   * - Sections are loaded from the selected ucode type list only.
+   *   OpenBSD first alive is INIT (SEC_INIT / IWM_UCODE_TYPE_INIT) via
+   *   iwm_run_init_mvm_ucode(); REGULAR (SEC_RT) is loaded later, after
+   *   alive/post_alive and after device stop/restart.
    */
   uint32_t shift = (cpu == 1) ? 0U : 16U;
   uint32_t sec_num = 1;
@@ -703,7 +699,7 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
     uint32_t type = dev->sections[i].type;
     int rc;
 
-    if (type != IWL_UCODE_TLV_SEC_RT)
+    if (!iwl_fw_section_matches(type, want_type))
       continue;
 
     last = i;
@@ -1089,10 +1085,16 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   printk("atto: iwl8265 before ucode load hw_if_cfg=0x%x int_mask=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_HW_IF_CONFIG_REG),
          (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
-  rc = iwl8265_load_cpu_sections_8000(dev, 1, &first);
+  /*
+   * First alive comes from INIT image (OpenBSD iwm_run_init_mvm_ucode() loads
+   * IWM_UCODE_TYPE_INIT / SEC_INIT). REGULAR (SEC_RT) is kept but not loaded
+   * here; upstream loads it after alive/post_alive and after device
+   * stop/restart.
+   */
+  rc = iwl8265_load_cpu_sections_8000(dev, 1, &first, IWL_UCODE_TLV_SEC_INIT);
   if (rc < 0)
     return rc;
-  rc = iwl8265_load_cpu_sections_8000(dev, 2, &first);
+  rc = iwl8265_load_cpu_sections_8000(dev, 2, &first, IWL_UCODE_TLV_SEC_INIT);
   if (rc < 0)
     return rc;
 

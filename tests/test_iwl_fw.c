@@ -213,6 +213,17 @@ void test_iwl_fw_collect_sections(void) {
   TEST_ASSERT_EQ_UINT(20, secs[1].type);
 }
 
+void test_iwl_fw_section_matches_init_only(void) {
+  TEST_ASSERT(
+      iwl_fw_section_matches(IWL_UCODE_TLV_SEC_INIT, IWL_UCODE_TLV_SEC_INIT));
+  TEST_ASSERT(
+      !iwl_fw_section_matches(IWL_UCODE_TLV_SEC_RT, IWL_UCODE_TLV_SEC_INIT));
+  TEST_ASSERT(!iwl_fw_section_matches(IWL_UCODE_TLV_SEC_WOWLAN,
+                                      IWL_UCODE_TLV_SEC_INIT));
+  TEST_ASSERT(!iwl_fw_section_matches(IWL_UCODE_TLV_SEC_RT_USNIFFER,
+                                      IWL_UCODE_TLV_SEC_INIT));
+}
+
 void test_iwl_fw_chunk_count(void) {
   TEST_ASSERT_EQ_UINT(1, iwl_fw_chunk_count(696, 131072));
   TEST_ASSERT_EQ_UINT(1, iwl_fw_chunk_count(38304, 131072));
