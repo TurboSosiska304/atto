@@ -346,9 +346,16 @@ struct aml_device_state {
   char cid[16];
   char uid[16];
   uint64_t adr;
+  uint64_t sta;
   bool has_adr;
+  bool has_sta;
   bool crs_static;
   bool crs_method;
+  bool hid_method;
+  bool cid_method;
+  bool uid_method;
+  bool adr_method;
+  bool sta_method;
 };
 
 static void aml_device_init(struct aml_device_state *dev, const char *path) {
@@ -370,7 +377,16 @@ static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
   aml_copy(info.cid, sizeof(info.cid), dev->cid);
   aml_copy(info.uid, sizeof(info.uid), dev->uid);
   info.adr = dev->adr;
+  info.sta = dev->sta;
   info.has_adr = dev->has_adr;
+  info.has_sta = dev->has_sta;
+  info.hid_method = dev->hid_method;
+  info.cid_method = dev->cid_method;
+  info.uid_method = dev->uid_method;
+  info.adr_method = dev->adr_method;
+  info.sta_method = dev->sta_method;
+  info.crs_method = dev->crs_method;
+  info.crs_static = dev->crs_static;
   if (dev->crs_method)
     info.crs = "method";
   else if (dev->crs_static)
@@ -483,6 +499,11 @@ static void aml_apply_name(struct aml_device_state *dev, const char *seg,
       dev->adr = int_value;
       dev->has_adr = true;
     }
+  } else if (aml_streq(seg, "_STA")) {
+    if (is_int) {
+      dev->sta = int_value;
+      dev->has_sta = true;
+    }
   } else if (aml_streq(seg, "_CRS")) {
     if (is_buffer)
       dev->crs_static = true;
@@ -540,7 +561,7 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       if (dev_state != NULL &&
           (aml_streq(seg, "_HID") || aml_streq(seg, "_CID") ||
            aml_streq(seg, "_UID") || aml_streq(seg, "_ADR") ||
-           aml_streq(seg, "_CRS"))) {
+           aml_streq(seg, "_STA") || aml_streq(seg, "_CRS"))) {
         aml_memset(str_value, 0, sizeof(str_value));
         if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
                                 &is_int, str_value, sizeof(str_value))) {
@@ -697,10 +718,18 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       if (name_len != 0 && dev_state != NULL) {
         aml_join_path(full, sizeof(full), scope_path, name);
         if (aml_last_seg(full, seg)) {
-          if (aml_streq(seg, "_CRS")) {
+          if (aml_streq(seg, "_CRS"))
             dev_state->crs_method = true;
-          }
-          /* Method-backed _HID/_CID/_UID/_ADR: recorded by absence. */
+          else if (aml_streq(seg, "_HID"))
+            dev_state->hid_method = true;
+          else if (aml_streq(seg, "_CID"))
+            dev_state->cid_method = true;
+          else if (aml_streq(seg, "_UID"))
+            dev_state->uid_method = true;
+          else if (aml_streq(seg, "_ADR"))
+            dev_state->adr_method = true;
+          else if (aml_streq(seg, "_STA"))
+            dev_state->sta_method = true;
         }
       }
       stats->skipped++;

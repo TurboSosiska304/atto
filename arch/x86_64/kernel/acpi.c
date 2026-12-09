@@ -4,6 +4,7 @@
 
 #include <atto/acpi.h>
 #include <atto/acpi_aml.h>
+#include <atto/acpi_power.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
@@ -25,6 +26,7 @@ struct acpi_aml_table_info {
 static struct acpi_aml_table_info g_aml_tables[ACPI_MAX_AML_TABLES];
 static size_t g_aml_table_count;
 static bool g_aml_walked;
+static struct acpi_power_info g_power;
 
 struct rsdp {
   char signature[8];
@@ -170,6 +172,136 @@ static void acpi_log_table(const struct acpi_sdt_header *header,
          (unsigned int)header->revision);
 }
 
+static void gas_copy(struct acpi_gas *out, const uint8_t *p) {
+  if (out == NULL || p == NULL)
+    return;
+  out->address_space_id = p[0];
+  out->bit_width = p[1];
+  out->bit_offset = p[2];
+  out->access_size = p[3];
+  memcpy(&out->address, p + 4, sizeof(out->address));
+}
+
+static uint64_t fadt_field_u64(uint32_t lo, uint64_t x64, bool has_x64) {
+  return acpi_power_pick_u64(lo, x64, has_x64);
+}
+
+static uint16_t read_u16(const uint8_t *p) {
+  uint16_t v;
+
+  memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+static uint32_t read_u32(const uint8_t *p) {
+  uint32_t v;
+
+  memcpy(&v, p, sizeof(v));
+  return v;
+}
+
+static void acpi_parse_fadt(const struct acpi_sdt_header *header) {
+  const uint8_t *p = (const uint8_t *)header;
+  struct acpi_fadt_info *f = &g_power.fadt;
+
+  if (header == NULL || header->length < 116U)
+    return;
+  memset(f, 0, sizeof(*f));
+  f->valid = true;
+
+  f->sci_int = read_u16(p + 46);
+  f->smi_cmd_port = read_u32(p + 48);
+  f->acpi_enable = p[52];
+  f->acpi_disable = p[53];
+  f->s4bios_req = p[54];
+  f->pstate_cnt = p[55];
+  f->pm1a_evt_blk = read_u32(p + 56);
+  f->pm1b_evt_blk = read_u32(p + 60);
+  f->pm1a_cnt_blk = read_u32(p + 64);
+  f->pm1b_cnt_blk = read_u32(p + 68);
+  f->pm2_cnt_blk = read_u32(p + 72);
+  f->pm_tmr_blk = read_u32(p + 76);
+  f->gpe0_blk = read_u32(p + 80);
+  f->gpe1_blk = read_u32(p + 84);
+  f->pm1_evt_len = p[88];
+  f->pm1_cnt_len = p[89];
+  f->pm2_cnt_len = p[90];
+  f->pm_tmr_len = p[91];
+  f->gpe0_blk_len = p[92];
+  f->gpe1_blk_len = p[93];
+  f->gpe1_base = p[94];
+  f->cst_cnt = p[95];
+  f->iapc_boot_arch = read_u16(p + 109);
+  f->flags = read_u32(p + 112);
+
+  if (header->length >= 129U) {
+    gas_copy(&f->reset_reg, p + 116);
+    f->reset_value = p[128];
+    f->has_reset_reg =
+        (f->reset_reg.address != 0 || f->reset_reg.bit_width != 0);
+  }
+
+  if (header->revision >= 2 && header->length >= 244U) {
+    struct acpi_gas x;
+
+    gas_copy(&x, p + 148);
+    f->x_pm1a_evt_blk = x.address;
+    f->has_x_pm1a_evt = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 160);
+    f->x_pm1b_evt_blk = x.address;
+    f->has_x_pm1b_evt = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 172);
+    f->x_pm1a_cnt_blk = x.address;
+    f->has_x_pm1a_cnt = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 184);
+    f->x_pm1b_cnt_blk = x.address;
+    f->has_x_pm1b_cnt = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 196);
+    f->x_pm2_cnt_blk = x.address;
+    f->has_x_pm2_cnt = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 208);
+    f->x_pm_tmr_blk = x.address;
+    f->has_x_pm_tmr = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 220);
+    f->x_gpe0_blk = x.address;
+    f->has_x_gpe0 = (x.address != 0 || x.bit_width != 0);
+    gas_copy(&x, p + 232);
+    f->x_gpe1_blk = x.address;
+    f->has_x_gpe1 = (x.address != 0 || x.bit_width != 0);
+  }
+
+  printk("atto: acpi fadt sci_int=%u smi_cmd=0x%x acpi_en=0x%x/0x%x\n",
+         (unsigned int)f->sci_int, (unsigned int)f->smi_cmd_port,
+         (unsigned int)f->acpi_enable, (unsigned int)f->acpi_disable);
+  printk("atto: acpi fadt pm1a evt=0x%lx(%u) cnt=0x%lx(%u)\n",
+         (unsigned long)fadt_field_u64(f->pm1a_evt_blk, f->x_pm1a_evt_blk,
+                                       f->has_x_pm1a_evt),
+         (unsigned int)f->pm1_evt_len,
+         (unsigned long)fadt_field_u64(f->pm1a_cnt_blk, f->x_pm1a_cnt_blk,
+                                       f->has_x_pm1a_cnt),
+         (unsigned int)f->pm1_cnt_len);
+  printk("atto: acpi fadt pm1b evt=0x%lx cnt=0x%lx pm_tmr=0x%lx(%u)\n",
+         (unsigned long)fadt_field_u64(f->pm1b_evt_blk, f->x_pm1b_evt_blk,
+                                       f->has_x_pm1b_evt),
+         (unsigned long)fadt_field_u64(f->pm1b_cnt_blk, f->x_pm1b_cnt_blk,
+                                       f->has_x_pm1b_cnt),
+         (unsigned long)fadt_field_u64(f->pm_tmr_blk, f->x_pm_tmr_blk,
+                                       f->has_x_pm_tmr),
+         (unsigned int)f->pm_tmr_len);
+  printk(
+      "atto: acpi fadt gpe0=0x%lx(%u,base=%u) gpe1=0x%lx(%u,base=%u)\n",
+      (unsigned long)fadt_field_u64(f->gpe0_blk, f->x_gpe0_blk, f->has_x_gpe0),
+      (unsigned int)f->gpe0_blk_len, 0U,
+      (unsigned long)fadt_field_u64(f->gpe1_blk, f->x_gpe1_blk, f->has_x_gpe1),
+      (unsigned int)f->gpe1_blk_len, (unsigned int)f->gpe1_base);
+  printk("atto: acpi fadt flags=0x%x boot_arch=0x%x reset=%s\n",
+         (unsigned int)f->flags, (unsigned int)f->iapc_boot_arch,
+         f->has_reset_reg ? "yes" : "no");
+  printk("atto: acpi fadt s3=unknown (\\_S3 SLP_TYP needs aml exec) "
+         "s4bios=%u\n",
+         (unsigned int)f->s4bios_req);
+}
+
 static void acpi_record_aml_table(const struct acpi_sdt_header *header,
                                   uint64_t phys) {
   struct acpi_aml_table_info *slot;
@@ -205,8 +337,71 @@ static bool acpi_sig_eq(const struct acpi_sdt_header *header, const char *sig) {
   return memcmp(header->signature, sig, 4) == 0;
 }
 
+static const char *power_kind_for(const struct acpi_aml_device_info *info) {
+  const char *hid;
+  const char *cid;
+
+  if (info == NULL)
+    return NULL;
+  hid = info->hid[0] != '\0' ? info->hid : NULL;
+  cid = info->cid[0] != '\0' ? info->cid : NULL;
+  return acpi_power_classify(hid, cid);
+}
+
+static void acpi_power_record(const struct acpi_aml_device_info *info,
+                              const char *kind) {
+  struct acpi_power_device *d;
+
+  if (info == NULL || kind == NULL)
+    return;
+  if (g_power.device_count >= ACPI_POWER_MAX_DEVICES) {
+    printk("atto: power dev table full path=%s\n", info->path);
+    return;
+  }
+  d = &g_power.devices[g_power.device_count++];
+  memset(d, 0, sizeof(*d));
+  memcpy(d->path, info->path, sizeof(d->path));
+  d->path[sizeof(d->path) - 1] = '\0';
+  memcpy(d->hid, info->hid, sizeof(d->hid));
+  d->hid[sizeof(d->hid) - 1] = '\0';
+  memcpy(d->cid, info->cid, sizeof(d->cid));
+  d->cid[sizeof(d->cid) - 1] = '\0';
+  memcpy(d->uid, info->uid, sizeof(d->uid));
+  d->uid[sizeof(d->uid) - 1] = '\0';
+  d->adr = info->adr;
+  d->sta = info->sta;
+  d->has_adr = info->has_adr;
+  d->has_sta = info->has_sta;
+  d->hid_method = info->hid_method;
+  d->cid_method = info->cid_method;
+  d->uid_method = info->uid_method;
+  d->adr_method = info->adr_method;
+  d->sta_method = info->sta_method;
+  d->crs_method = info->crs_method;
+  d->crs_static = info->crs_static;
+  d->crs = info->crs;
+  d->kind = kind;
+
+  if (acpi_power_hid_eq(kind, "ec"))
+    g_power.ec_count++;
+  else if (acpi_power_hid_eq(kind, "battery"))
+    g_power.battery_count++;
+  else if (acpi_power_hid_eq(kind, "ac-adapter"))
+    g_power.ac_adapter_count++;
+  else if (acpi_power_hid_eq(kind, "lid"))
+    g_power.lid_count++;
+  else if (acpi_power_hid_eq(kind, "thermal") || acpi_power_hid_eq(kind, "fan"))
+    g_power.thermal_count++;
+  else if (acpi_power_hid_eq(kind, "power-button"))
+    g_power.power_button_count++;
+  else if (acpi_power_hid_eq(kind, "sleep-button"))
+    g_power.sleep_button_count++;
+}
+
 static void acpi_print_aml_dev(void *ctx,
                                const struct acpi_aml_device_info *info) {
+  const char *kind;
+
   (void)ctx;
   if (info == NULL)
     return;
@@ -219,6 +414,23 @@ static void acpi_print_aml_dev(void *ctx,
     printk("atto: acpi dev path=%s HID=%s CID=%s ADR=- CRS=%s\n", info->path,
            info->hid[0] != '\0' ? info->hid : "-",
            info->cid[0] != '\0' ? info->cid : "-", info->crs);
+  }
+
+  kind = power_kind_for(info);
+  if (kind == NULL)
+    return;
+
+  acpi_power_record(info, kind);
+  printk("atto: power dev path=%s hid=%s kind=%s sta=%s crs=%s\n", info->path,
+         info->hid[0] != '\0' ? info->hid : "-", kind,
+         info->has_sta
+             ? (info->sta != 0 ? "present-static" : "absent-static")
+             : (info->sta_method ? "method-backed, not executed" : "unknown"),
+         info->crs);
+  if (info->hid_method || info->cid_method || info->uid_method ||
+      info->adr_method || info->sta_method) {
+    printk("atto: power dev path=%s fields method-backed, not executed\n",
+           info->path);
   }
 }
 
@@ -320,6 +532,7 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
   memset(g_aml_tables, 0, sizeof(g_aml_tables));
   g_aml_table_count = 0;
   g_aml_walked = false;
+  memset(&g_power, 0, sizeof(g_power));
 
   if (boot == NULL || boot->rsdp_address == 0 || !boot->hhdm_available) {
     printk("atto: acpi rsdp unavailable\n");
@@ -408,6 +621,8 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
       uint64_t dsdt_addr = 0;
       const struct acpi_sdt_header *dsdt;
 
+      acpi_parse_fadt(header);
+
       if (header->length >= 44U) {
         uint32_t dsdt32;
 
@@ -443,6 +658,7 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
   }
 
   acpi_walk_aml_tables();
+  g_power.valid = g_power.fadt.valid || g_power.device_count > 0;
 
   if (!out->valid)
     printk("atto: acpi madt not found\n");
@@ -450,4 +666,69 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
     printk("atto: acpi madt cpus=%u ioapics=%u\n", (unsigned int)out->cpu_count,
            (unsigned int)out->ioapic_count);
   return out->valid;
+}
+
+const struct acpi_power_info *acpi_power_get(void) {
+  return &g_power;
+}
+
+void acpi_power_diag(void) {
+  const struct acpi_fadt_info *f = &g_power.fadt;
+  size_t i;
+
+  if (!f->valid) {
+    printk("atto: power fadt unavailable\n");
+  } else {
+    printk("atto: power fadt sci_int=%u smi=0x%x enable=0x%x disable=0x%x\n",
+           (unsigned int)f->sci_int, (unsigned int)f->smi_cmd_port,
+           (unsigned int)f->acpi_enable, (unsigned int)f->acpi_disable);
+    printk("atto: power pm1a evt=0x%lx(%u) cnt=0x%lx(%u)\n",
+           (unsigned long)fadt_field_u64(f->pm1a_evt_blk, f->x_pm1a_evt_blk,
+                                         f->has_x_pm1a_evt),
+           (unsigned int)f->pm1_evt_len,
+           (unsigned long)fadt_field_u64(f->pm1a_cnt_blk, f->x_pm1a_cnt_blk,
+                                         f->has_x_pm1a_cnt),
+           (unsigned int)f->pm1_cnt_len);
+    printk("atto: power pm1b evt=0x%lx cnt=0x%lx pm_tmr=0x%lx(%u)\n",
+           (unsigned long)fadt_field_u64(f->pm1b_evt_blk, f->x_pm1b_evt_blk,
+                                         f->has_x_pm1b_evt),
+           (unsigned long)fadt_field_u64(f->pm1b_cnt_blk, f->x_pm1b_cnt_blk,
+                                         f->has_x_pm1b_cnt),
+           (unsigned long)fadt_field_u64(f->pm_tmr_blk, f->x_pm_tmr_blk,
+                                         f->has_x_pm_tmr),
+           (unsigned int)f->pm_tmr_len);
+    printk("atto: power gpe0=0x%lx(%u) gpe1=0x%lx(%u,base=%u) flags=0x%x\n",
+           (unsigned long)fadt_field_u64(f->gpe0_blk, f->x_gpe0_blk,
+                                         f->has_x_gpe0),
+           (unsigned int)f->gpe0_blk_len,
+           (unsigned long)fadt_field_u64(f->gpe1_blk, f->x_gpe1_blk,
+                                         f->has_x_gpe1),
+           (unsigned int)f->gpe1_blk_len, (unsigned int)f->gpe1_base,
+           (unsigned int)f->flags);
+    printk("atto: power s3=unknown (\\_S3 SLP_TYP needs aml exec) s4bios=%u\n",
+           (unsigned int)f->s4bios_req);
+  }
+
+  printk("atto: power devices=%u ec=%u battery=%u ac=%u lid=%u thermal=%u\n",
+         (unsigned int)g_power.device_count, (unsigned int)g_power.ec_count,
+         (unsigned int)g_power.battery_count,
+         (unsigned int)g_power.ac_adapter_count,
+         (unsigned int)g_power.lid_count, (unsigned int)g_power.thermal_count);
+  printk("atto: power buttons power=%u sleep=%u\n",
+         (unsigned int)g_power.power_button_count,
+         (unsigned int)g_power.sleep_button_count);
+  if (g_power.device_count == 0) {
+    printk("atto: power no power-class devices found in static AML\n");
+    printk("atto: power note: method-backed objects were not executed\n");
+  }
+  for (i = 0; i < g_power.device_count; i++) {
+    const struct acpi_power_device *d = &g_power.devices[i];
+
+    printk("atto: power dev[%u] kind=%s path=%s hid=%s sta=%s crs=%s\n",
+           (unsigned int)i, d->kind, d->path, d->hid[0] != '\0' ? d->hid : "-",
+           d->has_sta
+               ? (d->sta != 0 ? "present-static" : "absent-static")
+               : (d->sta_method ? "method-backed, not executed" : "unknown"),
+           d->crs != NULL ? d->crs : "none");
+  }
 }
