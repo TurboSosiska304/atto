@@ -231,17 +231,23 @@ static void acpi_walk_aml_tables(void) {
 
   for (i = 0; i < g_aml_table_count; i++) {
     struct acpi_aml_walk_stats stats;
-    size_t err_off = 0;
     bool ok;
+    size_t b;
 
     ok = acpi_aml_walk(g_aml_tables[i].aml, g_aml_tables[i].aml_len,
-                       acpi_print_aml_dev, NULL, &stats, &err_off);
-    printk("atto: acpi aml blob=%s objects=%u skipped=%u devices=%u\n",
+                       acpi_print_aml_dev, NULL, &stats);
+    printk("atto: acpi aml blob=%s objects=%u devices=%u scopes=%u methods=%u "
+           "skipped=%u\n",
            g_aml_tables[i].signature, (unsigned int)stats.objects,
-           (unsigned int)stats.skipped, (unsigned int)stats.devices);
+           (unsigned int)stats.devices, (unsigned int)stats.scopes,
+           (unsigned int)stats.methods, (unsigned int)stats.skipped);
     if (!ok) {
-      printk("atto: acpi aml blob=%s parse-stopped off=0x%lx\n",
-             g_aml_tables[i].signature, (unsigned long)err_off);
+      printk("atto: acpi aml blob=%s unknown-op off=0x%lx bytes=",
+             g_aml_tables[i].signature, (unsigned long)stats.error_offset);
+      for (b = 0; b < stats.error_bytes_len; b++)
+        printk("%x%s", (unsigned int)stats.error_bytes[b],
+               (b + 1 < stats.error_bytes_len) ? " " : "");
+      printk("\n");
     }
   }
 }

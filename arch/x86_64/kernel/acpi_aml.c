@@ -489,18 +489,32 @@ static void aml_apply_name(struct aml_device_state *dev, const char *seg,
   }
 }
 
+static void aml_set_error(const uint8_t *buf, size_t len, size_t off,
+                          struct acpi_aml_walk_stats *stats) {
+  size_t i;
+
+  if (stats == NULL)
+    return;
+  stats->error_offset = off;
+  stats->error_bytes_len = 0;
+  if (buf == NULL)
+    return;
+  for (i = 0; i < 8 && (off + i) < len; i++) {
+    stats->error_bytes[i] = buf[off + i];
+    stats->error_bytes_len++;
+  }
+}
+
 static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
                            const char *scope_path, acpi_aml_device_cb cb,
                            void *ctx, struct acpi_aml_walk_stats *stats,
-                           size_t *error_offset, int depth,
-                           struct aml_device_state *dev_state) {
+                           int depth, struct aml_device_state *dev_state) {
   size_t i = start;
 
   if (buf == NULL || stats == NULL || scope_path == NULL)
     return false;
   if (depth > 32) {
-    if (error_offset)
-      *error_offset = start;
+    aml_set_error(buf, end, start, stats);
     return false;
   }
 
@@ -550,8 +564,7 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           i = val_off;
           continue;
         }
-        if (error_offset)
-          *error_offset = i;
+        aml_set_error(buf, end, i, stats);
         return false;
       }
 
@@ -562,39 +575,86 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
         i = val_off;
         continue;
       }
-      if (error_offset)
-        *error_offset = i;
+      aml_set_error(buf, end, i, stats);
       return false;
+    }
+
+    if (op == 0x06U) {
+      /* Alias (SourceName, AliasName) */
+      char name[64];
+      size_t n1;
+      size_t n2;
+
+      n1 = aml_parse_name_string(buf, end, i + 1, name, sizeof(name));
+      if (n1 == 0) {
+        aml_set_error(buf, end, i, stats);
+        return false;
+      }
+      n2 = aml_parse_name_string(buf, end, i + 1 + n1, name, sizeof(name));
+      if (n2 == 0) {
+        aml_set_error(buf, end, i, stats);
+        return false;
+      }
+      stats->objects++;
+      i = i + 1 + n1 + n2;
+      continue;
+    }
+
+    if (op == 0x15U) {
+      /* External (NameString, ObjectType, ArgumentCount) */
+      char name[64];
+      size_t n;
+
+      n = aml_parse_name_string(buf, end, i + 1, name, sizeof(name));
+      if (n == 0 || i + 1 + n + 2 > end) {
+        aml_set_error(buf, end, i, stats);
+        return false;
+      }
+      stats->objects++;
+      i = i + 1 + n + 2;
+      continue;
     }
 
     if (op == 0x5bU) {
       uint8_t ext;
-      uint32_t pkg_len = 0;
-      size_t pkg_len_bytes = 0;
       size_t obj_end;
 
       if (i + 1 >= end) {
-        if (error_offset)
-          *error_offset = i;
+        aml_set_error(buf, end, i, stats);
         return false;
       }
       ext = buf[i + 1];
+
+      if (ext == 0x01U) {
+        /* Mutex: NameString SyncFlags */
+        char name[64];
+        size_t n = aml_parse_name_string(buf, end, i + 2, name, sizeof(name));
+
+        if (n == 0 || i + 2 + n + 1 > end) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        stats->objects++;
+        i = i + 2 + n + 1;
+        continue;
+      }
+
       if (ext == 0x82U || ext == 0x80U || ext == 0x81U || ext == 0x83U ||
-          ext == 0x84U || ext == 0x85U || ext == 0x87U) {
+          ext == 0x84U || ext == 0x85U) {
         char name[64];
         char full[128];
         size_t name_off;
         size_t name_len;
+        uint32_t pkg_len = 0;
+        size_t pkg_len_bytes = 0;
 
         if (!aml_parse_pkg_length(buf, end, i + 2, &pkg_len, &pkg_len_bytes)) {
-          if (error_offset)
-            *error_offset = i;
+          aml_set_error(buf, end, i, stats);
           return false;
         }
         obj_end = i + 2 + pkg_len;
         if (obj_end > end) {
-          if (error_offset)
-            *error_offset = i;
+          aml_set_error(buf, end, i, stats);
           return false;
         }
         name_off = i + 2 + pkg_len_bytes;
@@ -613,7 +673,7 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
 
           aml_device_init(&dev, full);
           if (!aml_walk_scope(buf, name_off + name_len, obj_end, full, cb, ctx,
-                              stats, error_offset, depth + 1, &dev))
+                              stats, depth + 1, &dev))
             return false;
           aml_emit_device(cb, ctx, &dev);
           stats->devices++;
@@ -621,16 +681,25 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           continue;
         }
 
-        /* OpRegion/Field/BankField/IndexField/Processor/PowerRes: skip. */
+        if (ext == 0x83U || ext == 0x84U || ext == 0x85U) {
+          /* Processor/PowerRes/ThermalZone: named pkg, skip body. */
+          if (ext == 0x84U)
+            stats->skipped++;
+          else
+            stats->skipped++;
+          i = obj_end;
+          continue;
+        }
+
+        /* OpRegion/Field: record, do not interpret. */
         stats->skipped++;
         i = obj_end;
         continue;
       }
 
-      /* Mutex (0x01) etc: no pkglen; skip opcode pair conservatively. */
-      stats->skipped++;
-      i += 2;
-      continue;
+      /* Unknown ext opcode with no known length. */
+      aml_set_error(buf, end, i, stats);
+      return false;
     }
 
     if (op == 0x10U) {
@@ -643,14 +712,12 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       size_t name_len;
 
       if (!aml_parse_pkg_length(buf, end, i + 1, &pkg_len, &pkg_len_bytes)) {
-        if (error_offset)
-          *error_offset = i;
+        aml_set_error(buf, end, i, stats);
         return false;
       }
       obj_end = i + 1 + pkg_len;
       if (obj_end > end) {
-        if (error_offset)
-          *error_offset = i;
+        aml_set_error(buf, end, i, stats);
         return false;
       }
       name_off = i + 1 + pkg_len_bytes;
@@ -663,8 +730,9 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       }
       aml_join_path(full, sizeof(full), scope_path, name);
       stats->objects++;
+      stats->scopes++;
       if (!aml_walk_scope(buf, name_off + name_len, obj_end, full, cb, ctx,
-                          stats, error_offset, depth + 1, NULL))
+                          stats, depth + 1, NULL))
         return false;
       i = obj_end;
       continue;
@@ -681,14 +749,12 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       char seg[5];
 
       if (!aml_parse_pkg_length(buf, end, i + 1, &pkg_len, &pkg_len_bytes)) {
-        if (error_offset)
-          *error_offset = i;
+        aml_set_error(buf, end, i, stats);
         return false;
       }
       obj_end = i + 1 + pkg_len;
       if (obj_end > end) {
-        if (error_offset)
-          *error_offset = i;
+        aml_set_error(buf, end, i, stats);
         return false;
       }
       name_off = i + 1 + pkg_len_bytes;
@@ -703,15 +769,14 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           /* Method-backed _HID/_CID/_UID/_ADR: recorded by absence. */
         }
       }
-      stats->skipped++;
+      stats->objects++;
+      stats->methods++;
       i = obj_end;
       continue;
     }
 
-    /* Named object with pkglen we don't handle: try skip if known forms? no. */
-    /* Unknown opcode cannot be sized safely. */
-    if (error_offset)
-      *error_offset = i;
+    /* Unknown opcode: cannot determine length safely. */
+    aml_set_error(buf, end, i, stats);
     return false;
   }
 
@@ -719,20 +784,15 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
 }
 
 bool acpi_aml_walk(const uint8_t *aml, size_t len, acpi_aml_device_cb cb,
-                   void *ctx, struct acpi_aml_walk_stats *stats,
-                   size_t *error_offset) {
+                   void *ctx, struct acpi_aml_walk_stats *stats) {
   struct acpi_aml_walk_stats local;
 
-  if (error_offset)
-    *error_offset = 0;
   if (stats == NULL)
     stats = &local;
   aml_memset(stats, 0, sizeof(*stats));
   if (aml == NULL || len == 0) {
-    if (error_offset)
-      *error_offset = 0;
+    aml_set_error(aml, len, 0, stats);
     return false;
   }
-  return aml_walk_scope(aml, 0, len, "\\", cb, ctx, stats, error_offset, 0,
-                        NULL);
+  return aml_walk_scope(aml, 0, len, "\\", cb, ctx, stats, 0, NULL);
 }
