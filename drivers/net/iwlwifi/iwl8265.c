@@ -939,9 +939,8 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   if (dev->rx_ready)
     return true;
 
-  dev->rx_rb_status = (struct iwm_rb_status *)dma_alloc_below(
-      sizeof(struct iwm_rb_status), IWL8265_DMA_MAX_PHYS,
-      &dev->rx_rb_status_phys);
+  dev->rx_rb_status = (struct iwm_rb_status *)dma_alloc(
+      sizeof(struct iwm_rb_status), &dev->rx_rb_status_phys);
   if (dev->rx_rb_status == NULL) {
     printk("atto: iwl8265 rx status alloc failed\n");
     return false;

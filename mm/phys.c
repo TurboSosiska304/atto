@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/boot.h>
+#include <atto/dma.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/spinlock.h>
@@ -104,6 +105,43 @@ uint64_t phys_total_usable(const struct boot_info *info) {
   return total;
 }
 
+static void phys_log_memmap(const struct boot_info *info) {
+  uint64_t index;
+  uint32_t printed = 0;
+
+  if (info == NULL || info->memmap == NULL)
+    return;
+
+  printk("atto: phys memmap entries=%u\n", (unsigned int)info->memmap_entries);
+  for (index = 0; index < info->memmap_entries && printed < 24; index++) {
+    const struct boot_memory_entry *entry = &info->memmap[index];
+
+    if (entry->type != BOOT_MEMORY_USABLE || entry->length == 0)
+      continue;
+    printk("atto: phys usable[%u] base=0x%lx end=0x%lx size=0x%lx\n",
+           (unsigned int)printed, (unsigned long)entry->base,
+           (unsigned long)(entry->base + entry->length),
+           (unsigned long)entry->length);
+    printed++;
+  }
+  if (index < info->memmap_entries && printed >= 24)
+    printk("atto: phys usable ranges truncated after %u entries\n",
+           (unsigned int)printed);
+}
+
+static void phys_probe_low_dma(void) {
+  uint64_t phys = 0;
+  void *p = dma_alloc_below(1024 * 1024, 0x100000000ULL, &phys);
+
+  if (p == NULL) {
+    printk("atto: phys dma32 probe: no memory below 4 GiB\n");
+    return;
+  }
+  printk("atto: phys dma32 probe: ok phys=0x%lx size=0x100000\n",
+         (unsigned long)phys);
+  dma_free(p, 1024 * 1024);
+}
+
 bool phys_alloc_init(const struct boot_info *info) {
   uint64_t best_base = 0;
   uint64_t best_size = 0;
@@ -176,15 +214,17 @@ bool phys_alloc_init(const struct boot_info *info) {
 
   is_initialized = true;
 
-#ifdef CONFIG_ATTO_DEBUG_MM
+  phys_log_memmap(info);
   printk("atto: buddy region=%p..%p\n", (void *)region_start,
          (void *)region_end);
+#ifdef CONFIG_ATTO_DEBUG_MM
   for (index = 0; index < ATTO_MAX_ORDER; index++) {
     if (free_lists[index] != NULL)
       printk("atto: free[%u] first=%p\n", (unsigned int)index,
              (void *)virt_to_phys(free_lists[index]));
   }
 #endif
+  phys_probe_low_dma();
 
   return true;
 }
