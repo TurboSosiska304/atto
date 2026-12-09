@@ -78,6 +78,9 @@ add_executable(atto.elf
   block/partition.c
   drivers/ata/ahci.c
   drivers/audio/hda.c
+  drivers/i2c/i2c_dw.c
+  drivers/i2c/i2c_hid.c
+  drivers/i2c/hid_report.c
   drivers/input/ps2.c
   drivers/input/ps2_mouse.c
   drivers/net/e1000.c
