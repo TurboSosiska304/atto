@@ -67,6 +67,7 @@ struct iwl_fw_section {
   const uint8_t *data;
   uint32_t len;
   uint32_t offset;
+  uint32_t type;
 };
 
 /*
@@ -451,6 +452,7 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
         dev->sections[i].data = infos[i].data;
         dev->sections[i].len = infos[i].len;
         dev->sections[i].offset = infos[i].offset;
+        dev->sections[i].type = infos[i].type;
       }
       printk("atto: iwl8265 firmware sections collected=%u\n",
              (unsigned int)count);
@@ -669,6 +671,23 @@ static int iwl8265_load_section(struct iwl8265 *dev, uint32_t dst_addr,
 
 static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
                                           uint32_t *first) {
+  /*
+   * OpenBSD iwm_load_cpu_sections_8000() (if_iwm.c v1.419):
+   * - CPU1 uses shift_param=0, CPU2 uses shift_param=16.
+   * - CPU2 starts at (*first_ucode_section)+1, skipping the
+   *   CPU1_CPU2_SEPARATOR_SECTION entry.
+   * - dst_addr is section offset (devoff) as stored in TLV payload.
+   *   No shift/mask is applied to dst_addr; the same offset is passed to
+   *   iwm_firmware_load_sect()/FH SRAM addr programming.
+   * - Sections are loaded from the selected ucode type list only
+   *   (regular boot => SEC_RT). INIT/WOWLAN/USNIFFER are different ucode
+   *   images and must not be mixed into the regular CPU1/CPU2 load.
+   *
+   * Previous atto bug: we collected SEC_RT+SEC_INIT+SEC_WOWLAN+SEC_RT_USNIFFER
+   * into one list and loaded them as one regular image. That mixed image types
+   * and shifted CPU2 section boundaries, so logged "offsets" were real TLV
+   * devoffs from wrong sections, not reference-mapped regular-section addrs.
+   */
   uint32_t shift = (cpu == 1) ? 0U : 16U;
   uint32_t sec_num = 1;
   uint32_t i = *first;
@@ -681,15 +700,21 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
     uint32_t offset = dev->sections[i].offset;
     uint32_t dlen = dev->sections[i].len;
     const uint8_t *data = dev->sections[i].data;
+    uint32_t type = dev->sections[i].type;
     int rc;
 
+    if (type != IWL_UCODE_TLV_SEC_RT)
+      continue;
+
     last = i;
-    if (data == NULL || offset == 0xFFFFCCCCU || offset == 0xAAAABBBBU)
+    if (data == NULL || offset == IWM_CPU1_CPU2_SEPARATOR_SECTION ||
+        offset == IWM_PAGING_SEPARATOR_SECTION)
       break;
-    printk(
-        "atto: iwl8265 ucode section cpu=%d idx=%u off=0x%x len=%u chunks=%u\n",
-        cpu, (unsigned int)i, (unsigned int)offset, (unsigned int)dlen,
-        (unsigned int)iwl_fw_chunk_count(dlen, IWM_FH_MEM_TB_MAX_LENGTH));
+    printk("atto: iwl8265 ucode section cpu=%d idx=%u type=0x%x off=0x%x "
+           "dst=0x%x len=%u chunks=%u\n",
+           cpu, (unsigned int)i, (unsigned int)type, (unsigned int)offset,
+           (unsigned int)offset, (unsigned int)dlen,
+           (unsigned int)iwl_fw_chunk_count(dlen, IWM_FH_MEM_TB_MAX_LENGTH));
     rc = iwl8265_load_section(dev, offset, data, dlen);
     if (rc < 0) {
       printk("atto: iwl8265 ucode section load failed cpu=%d idx=%u rc=%d\n",
@@ -701,6 +726,7 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
       return -ETIMEDOUT;
     {
       uint32_t val = iwl_read32(dev, IWM_FH_UCODE_LOAD_STATUS);
+
       val |= (sec_num << shift);
       iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, val);
     }
@@ -1074,6 +1100,48 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
   printk("atto: iwl8265 int_mask alive=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /*
+   * Read-only ucode acceptance diagnostics. OpenBSD 8000 flow reads
+   * FH_UCODE_LOAD_STATUS while loading and finalizes it (0xFFFF/0xFFFFFFFF)
+   * under nic_lock; we log the final status and secure-boot CPU status bits
+   * before waiting for ALIVE.
+   */
+  if (iwl8265_nic_lock(dev)) {
+    uint32_t load_status = iwl_read32(dev, IWM_FH_UCODE_LOAD_STATUS);
+    uint32_t cpu1 =
+        iwl8265_prph_read(dev, IWM_CSR_SECURE_BOOT_CPU1_STATUS_ADDR);
+    uint32_t cpu2 =
+        iwl8265_prph_read(dev, IWM_CSR_SECURE_BOOT_CPU2_STATUS_ADDR);
+
+    iwl8265_nic_unlock(dev);
+    printk(
+        "atto: iwl8265 ucode status load=0x%x cpu1=0x%x%s%s%s%s "
+        "cpu2=0x%x%s%s%s%s\n",
+        (unsigned int)load_status, (unsigned int)cpu1,
+        ((cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
+         IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
+            ? " verf=completed"
+            : " verf!=completed",
+        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success" : "",
+        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
+        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL) ? " sign_fail"
+                                                               : "",
+        (unsigned int)cpu2,
+        ((cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
+         IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
+            ? " verf=completed"
+            : " verf!=completed",
+        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success" : "",
+        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
+        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL) ? " sign_fail"
+                                                               : "");
+  } else {
+    printk("atto: iwl8265 ucode status read nic_lock failed\n");
+  }
+  printk("atto: iwl8265 ucode gp1=0x%x gp2=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_UCODE_DRV_GP1),
+         (unsigned int)iwl_read32(dev, IWM_CSR_UCODE_DRV_GP2));
 
   dev->fw_load_ok = true;
   printk("atto: iwl8265 ucode loaded, waiting for alive\n");
