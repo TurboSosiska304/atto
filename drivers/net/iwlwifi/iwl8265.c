@@ -874,7 +874,8 @@ static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
   uint64_t phys = 0;
   static bool logged_phys;
 
-  if (byte_cnt == 0 || byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
+  if (chunk == NULL || byte_cnt == 0 ||
+      byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
     return -EINVAL;
 
   dma_buf = dma_alloc(byte_cnt, &phys);
@@ -934,6 +935,9 @@ static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
 static int iwl8265_load_section(struct iwl8265 *dev, uint32_t dst_addr,
                                 const uint8_t *section, uint32_t byte_cnt) {
   uint32_t offset = 0;
+
+  if (section == NULL)
+    return -EINVAL;
 
   while (offset < byte_cnt) {
     uint32_t len = byte_cnt - offset;

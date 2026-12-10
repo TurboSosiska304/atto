@@ -868,6 +868,10 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
                                             sizeof(struct rsdp));
   else
     rsdp = (const struct rsdp *)(uintptr_t)boot->rsdp_address;
+  if (rsdp == NULL) {
+    printk("atto: acpi rsdp unavailable\n");
+    return false;
+  }
   if (memcmp(rsdp->signature, "RSD PTR ", 8) != 0) {
     printk("atto: acpi bad rsdp signature\n");
     return false;
