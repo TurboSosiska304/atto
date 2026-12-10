@@ -19,10 +19,14 @@ struct acpi_aml_walk_stats {
   size_t error_bytes_len;
 };
 
+#define ACPI_AML_MAX_CIDS 4
+
 struct acpi_aml_device_info {
   char path[96];
   char hid[16];
   char cid[16];
+  char cids[ACPI_AML_MAX_CIDS][16];
+  uint8_t cid_count;
   char uid[16];
   uint64_t adr;
   bool has_adr;

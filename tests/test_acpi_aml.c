@@ -245,6 +245,105 @@ static void test_unknown_opcode_after_valid_device(void) {
   TEST_ASSERT(stats.error_bytes[0] == 0xccU);
 }
 
+static void test_name_cid_package_strings(void) {
+  static const uint8_t aml[] = {
+      0x5b, 0x82, 0x2f,             /* DeviceOp, pkglen 47 */
+      0x44, 0x45, 0x56, 0x30,       /* DEV0 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'T',  'E',  'S',  'T',  '0', '0', '0', '1', 0x00,
+      0x08, 0x5f, 0x43, 0x49, 0x44, /* Name(_CID) */
+      0x12, 0x15, 0x02,             /* Package, pkglen 21, 2 elements */
+      0x0d, 'A',  'C',  'P',  'I',  '0', '0', '0', '1', 0x00,
+      0x0d, 'P',  'N',  'P',  '0',  '0', '0', '1', 0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "TEST0001") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].cid, "ACPI0001") == 0);
+  TEST_ASSERT(cap.devs[0].cid_count == 2);
+  TEST_ASSERT(strcmp(cap.devs[0].cids[0], "ACPI0001") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].cids[1], "PNP0001") == 0);
+}
+
+static void test_name_prt_nested_package_and_following_device(void) {
+  static const uint8_t aml[] = {
+      0x10, 0x34,                   /* ScopeOp, pkglen 52 */
+      0x5c, 0x5f, 0x53, 0x42, 0x5f, /* \_SB_ */
+      0x08, 0x5f, 0x50, 0x52, 0x54, /* Name(_PRT) */
+      0x12, 0x12, 0x02,             /* Package, pkglen 18, 2 elements */
+      0x12, 0x0a, 0x02,             /* nested Package, pkglen 10, 2 elems */
+      0x0d, 'A',  'B',  'C',  'D',  0x00, 0x0a, 0x01, /* ByteConst 1 */
+      0x12, 0x04, 0x01,             /* nested Package, pkglen 4, 1 elem */
+      0x0a, 0x02,                   /* ByteConst 2 */
+      0x5b, 0x82, 0x14,             /* DeviceOp */
+      0x44, 0x45, 0x56, 0x31,       /* DEV1 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'A',  'C',  'P',  'I',  '0',  '0',  '0',  '4', 0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].path, "\\_SB_.DEV1") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0004") == 0);
+}
+
+static void test_truncated_package_fails_safely(void) {
+  static const uint8_t aml[] = {
+      0x08, 0x5f, 0x43, 0x49, 0x44, /* Name(_CID) */
+      0x12, 0x10, 0x02,             /* Package, pkglen 16 but truncated */
+      0x0d, 'A',  'C',  'P',  'I',  0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(!ok);
+}
+
+static void test_package_length_past_blob_fails_safely(void) {
+  static const uint8_t aml[] = {
+      0x08, 0x5f, 0x50, 0x52, 0x54, /* Name(_PRT) */
+      0x12, 0x20, 0x01,             /* Package, pkglen 32 (past blob) */
+      0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(!ok);
+}
+
+static void test_varpackage_skipped_and_device_found(void) {
+  static const uint8_t aml[] = {
+      0x08, 0x5f, 0x50, 0x52, 0x54, /* Name(_PRT) */
+      0x13, 0x04, 0x01,             /* VarPackage, pkglen 4, count 1 */
+      0x0a, 0x05,                   /* ByteConst 5 */
+      0x5b, 0x82, 0x14,             /* DeviceOp */
+      0x44, 0x45, 0x56, 0x32,       /* DEV2 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'A',  'C',  'P',  'I',  '0', '0', '0', '5', 0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0005") == 0);
+}
+
 void test_acpi_aml(void) {
   test_nested_scope_device_static_hid();
   test_method_backed_crs_reported();
@@ -255,4 +354,9 @@ void test_acpi_aml(void) {
   test_nested_scope_device_after_opregion();
   test_create_dword_field_skipped();
   test_unknown_opcode_after_valid_device();
+  test_name_cid_package_strings();
+  test_name_prt_nested_package_and_following_device();
+  test_truncated_package_fails_safely();
+  test_package_length_past_blob_fails_safely();
+  test_varpackage_skipped_and_device_found();
 }

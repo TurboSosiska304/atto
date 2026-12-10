@@ -344,6 +344,8 @@ struct aml_device_state {
   char path[96];
   char hid[16];
   char cid[16];
+  char cids[ACPI_AML_MAX_CIDS][16];
+  uint8_t cid_count;
   char uid[16];
   uint64_t adr;
   bool has_adr;
@@ -361,6 +363,7 @@ static void aml_device_init(struct aml_device_state *dev, const char *path) {
 static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
                             const struct aml_device_state *dev) {
   struct acpi_aml_device_info info;
+  uint8_t i;
 
   if (cb == NULL || dev == NULL)
     return;
@@ -368,6 +371,9 @@ static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
   aml_copy(info.path, sizeof(info.path), dev->path);
   aml_copy(info.hid, sizeof(info.hid), dev->hid);
   aml_copy(info.cid, sizeof(info.cid), dev->cid);
+  info.cid_count = dev->cid_count;
+  for (i = 0; i < dev->cid_count && i < ACPI_AML_MAX_CIDS; i++)
+    aml_copy(info.cids[i], sizeof(info.cids[i]), dev->cids[i]);
   aml_copy(info.uid, sizeof(info.uid), dev->uid);
   info.adr = dev->adr;
   info.has_adr = dev->has_adr;
@@ -378,6 +384,100 @@ static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
   else
     info.crs = "none";
   cb(ctx, &info);
+}
+
+static bool aml_parse_package_ids(const uint8_t *buf, size_t len, size_t op_off,
+                                  char ids[][16], size_t ids_cap,
+                                  uint8_t *id_count) {
+  uint32_t pkg_len = 0;
+  size_t pkg_len_bytes = 0;
+  size_t obj_end;
+  size_t i;
+  uint8_t op;
+
+  if (id_count != NULL)
+    *id_count = 0;
+  if (buf == NULL || ids == NULL || op_off >= len)
+    return false;
+  op = buf[op_off];
+  if (op != 0x12U && op != 0x13U)
+    return false;
+  if (!aml_parse_pkg_length(buf, len, op_off + 1, &pkg_len, &pkg_len_bytes))
+    return false;
+  obj_end = op_off + 1 + pkg_len;
+  if (obj_end > len)
+    return false;
+  i = op_off + 1 + pkg_len_bytes;
+  if (op == 0x12U) {
+    if (i >= obj_end)
+      return false;
+    i++; /* NumElements */
+  } else {
+    uint64_t count = 0;
+    if (!aml_parse_integer(buf, obj_end, &i, &count))
+      return true; /* unknown var-count encoding; caller skips by PkgLength */
+  }
+
+  while (i < obj_end) {
+    uint64_t v = 0;
+    size_t next = i;
+
+    if (buf[i] == 0x0dU) {
+      size_t j = i + 1;
+      size_t n = 0;
+      char tmp[16];
+
+      while (j < obj_end && buf[j] != '\0')
+        j++;
+      if (j >= obj_end)
+        break;
+      while ((i + 1 + n) < j && n + 1 < sizeof(tmp)) {
+        tmp[n] = (char)buf[i + 1 + n];
+        n++;
+      }
+      tmp[n] = '\0';
+      if (id_count != NULL && *id_count < ids_cap) {
+        aml_copy(ids[*id_count], 16, tmp);
+        (*id_count)++;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (aml_parse_integer(buf, obj_end, &next, &v)) {
+      if (id_count != NULL && *id_count < ids_cap) {
+        aml_eisaid_to_string((uint32_t)v, ids[*id_count]);
+        (*id_count)++;
+      }
+      i = next;
+      continue;
+    }
+    if (buf[i] == 0x12U || buf[i] == 0x13U || buf[i] == 0x11U) {
+      uint32_t elen = 0;
+      size_t elb = 0;
+
+      if (!aml_parse_pkg_length(buf, obj_end, i + 1, &elen, &elb))
+        break;
+      if (i + 1 + elen > obj_end || i + 1 + elen <= i)
+        break;
+      /* Nested package/buffer element: skip by its own length. */
+      i = i + 1 + elen;
+      continue;
+    }
+    if (buf[i] == '\\' || buf[i] == '^' || buf[i] == 0x2eU || buf[i] == 0x2fU ||
+        aml_is_name_char(buf[i])) {
+      char name[64];
+      size_t n = aml_parse_name_string(buf, obj_end, i, name, sizeof(name));
+
+      if (n == 0)
+        break;
+      i += n;
+      continue;
+    }
+    /* Unknown element type: caller skips to package end via PkgLength. */
+    break;
+  }
+
+  return true;
 }
 
 static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
@@ -417,7 +517,7 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
     return true;
   }
 
-  if (op == 0x11U) {
+  if (op == 0x11U || op == 0x12U || op == 0x13U) {
     uint32_t pkg_len = 0;
     size_t pkg_len_bytes = 0;
     size_t start = *off;
@@ -428,20 +528,22 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
       return false;
     if (start + 1 + pkg_len > len)
       return false;
-    inner = start + 1 + pkg_len_bytes;
-    if (inner > start + 1 + pkg_len)
-      return false;
-    if (!aml_parse_integer(buf, start + 1 + pkg_len, &inner, &buf_size)) {
-      /* Unknown buffer-size term; skip object by package length. */
+    if (op == 0x11U) {
+      inner = start + 1 + pkg_len_bytes;
+      if (inner > start + 1 + pkg_len)
+        return false;
+      if (!aml_parse_integer(buf, start + 1 + pkg_len, &inner, &buf_size)) {
+        if (is_buffer)
+          *is_buffer = true;
+        *off = start + 1 + pkg_len;
+        return true;
+      }
+      if (inner + (size_t)buf_size > start + 1 + pkg_len)
+        return false;
       if (is_buffer)
         *is_buffer = true;
-      *off = start + 1 + pkg_len;
-      return true;
     }
-    if (inner + (size_t)buf_size > start + 1 + pkg_len)
-      return false;
-    if (is_buffer)
-      *is_buffer = true;
+    /* Package/VarPackage/Buffer: skip whole object by PkgLength. */
     *off = start + 1 + pkg_len;
     return true;
   }
@@ -621,6 +723,28 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
            aml_streq(seg, "_UID") || aml_streq(seg, "_ADR") ||
            aml_streq(seg, "_CRS"))) {
         aml_memset(str_value, 0, sizeof(str_value));
+        if (val_off < end && (buf[val_off] == 0x12U || buf[val_off] == 0x13U) &&
+            (aml_streq(seg, "_CID") || aml_streq(seg, "_HID") ||
+             aml_streq(seg, "_UID"))) {
+          char ids[ACPI_AML_MAX_CIDS][16];
+          uint8_t id_count = 0;
+          uint8_t k;
+
+          aml_memset(ids, 0, sizeof(ids));
+          aml_parse_package_ids(buf, end, val_off, ids, ACPI_AML_MAX_CIDS,
+                                &id_count);
+          if (aml_streq(seg, "_CID")) {
+            dev_state->cid_count = 0;
+            for (k = 0; k < id_count && k < ACPI_AML_MAX_CIDS; k++) {
+              aml_copy(dev_state->cids[k], sizeof(dev_state->cids[k]), ids[k]);
+              dev_state->cid_count++;
+            }
+            if (id_count > 0)
+              aml_copy(dev_state->cid, sizeof(dev_state->cid), ids[0]);
+          } else if (id_count > 0) {
+            aml_copy(str_value, sizeof(str_value), ids[0]);
+          }
+        }
         if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
                                 &is_int, str_value, sizeof(str_value))) {
           aml_apply_name(dev_state, seg, is_buffer, int_value, is_int,
