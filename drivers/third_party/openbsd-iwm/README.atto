@@ -1,55 +1,56 @@
-OpenBSD iwm (8265/8000 legacy path) - vendored reference/port
-============================================================
+OpenBSD iwm (8265/8000 path) - vendored reference/port for atto
+===============================================================
 
 Upstream
 - Project: OpenBSD src
-- Files: sys/dev/pci/if_iwm.c (rev 1.419), sys/dev/pci/if_iwmreg.h (rev 1.70 context)
+- Files (vendored verbatim in this directory):
+  - sys/dev/pci/if_iwm.c       rev 1.419 (2025/12/01 16:30:46 stsp)
+  - sys/dev/pci/if_iwmreg.h    rev 1.70  (2024/09/01 03:08:59 jsg)
+  - sys/dev/pci/if_iwmvar.h    rev 1.79  (2025/12/01 16:30:46 stsp)
 - Source: https://cvsweb.openbsd.org/src/sys/dev/pci/
-- Retrieved: 2026-12-09 (raw.githubusercontent.com/openbsd/src/master)
+  (retrieved via raw.githubusercontent.com/openbsd/src/master, 2026-12-10)
+- Target device: Intel Wireless 8265 / 8265 NGW (PCI 8086:24fd, IWM_DEVICE_FAMILY_8000)
 
 License
-- if_iwm.c contains ISC/BSD-licensed portions and Intel dual BSD/GPLv2-derived
-  material; the BSD/ISC permissions are used for this vendored port.
-- See LICENSES/ISC.txt and LICENSES/BSD-2-Clause.txt. Original license headers
-  are preserved in ported source files.
+- if_iwm.c / if_iwmreg.h / if_iwmvar.h contain ISC/BSD-licensed portions and
+  Intel dual BSD/GPLv2-derived material; the BSD/ISC permissions are used for
+  this vendored port. Original license headers are preserved verbatim.
+- See LICENSES/ISC.txt and LICENSES/BSD-2-Clause.txt.
 
-Scope (intentionally narrow)
-- 8000-family / Intel 8265 legacy RX init + first-ALIVE bring-up only.
-- No TX queues/command queue, scan, assoc, net80211, mbufs, ifnet, power
-  management, firmware paging, DQA/MQ RX, 9000+ specifics beyond constants.
+Vendored files status
+- if_iwm.c, if_iwmreg.h, if_iwmvar.h: VERBATIM copies of upstream revisions
+  listed above (no functional edits at import).
+- iwm_8265_port.{c,h}: earlier narrow atto adaptation (partial, kept for
+  reference during integration; superseded by full-port integration work).
 
-Ported into third_party (near-verbatim structure, atto adapter)
-- iwm_nic_rx_legacy_init() register-programming sequence
-  (upstream if_iwm.c ~2258-2315): reset/flush pointers, BD/status base,
-  RCSR_CHNL0_CONFIG enable, INT_COALESCING, WPTR=8.
-  atto: iwl8265_port_rx_legacy_init() in iwm_8265_port.c.
-- iwm_notif_intr() RX WPTR release formula
-  (upstream if_iwm.c ~11395-11410): hw=(hw==0?count-1:hw-1); write hw&~7.
-  atto: iwl8265_port_rx_release_wptr() in iwm_8265_port.c.
+Modifications (to be applied/documented as integration commits land)
+- if_iwm.c: will be compiled with -DIWM_ATTO_HW_ONLY. Functions that require
+  OpenBSD net80211/ifnet/mbuf/taskqueue/ioctl/firmware-loading frameworks
+  (scan/assoc/802.11 state machine, if_input, ioctl, if_attach/ifmedia,
+  async firmware load callbacks, watchdog/taskqueue scheduling, etc.) will be
+  wrapped in #ifndef IWM_ATTO_HW_ONLY. Every wrapped function will be listed
+  here with reason before integration is claimed complete.
+- if_iwmreg.h: no functional changes expected; may gain a small include guard
+  shim if required by atto build (documented if done).
+- if_iwmvar.h: may be trimmed/guarded only where OpenBSD-only struct members
+  require unavailable types under IWM_ATTO_HW_ONLY; all changes documented.
+- New atto-owned files (not vendored): iwm_atto_compat.h/.c provide
+  bus_space/bus_dma/PCI/memory/printf/delay/lock stubs mapping to atto.
 
-Not ported (kept as atto-original implementations; reason)
-- iwm_notif_intr()/iwm_rx_pkt() RX packet walk + ALIVE dispatch:
-  OpenBSD version depends on mbufs/if_input/taskq and full RX dispatch;
-  porting verbatim would require inventing atto mbuf/net80211 semantics.
-  atto keeps iwl8265_rx_drain()/iwl8265_rx_handle_alive() in iwl8265.c,
-  which performs the same legacy ring walk (closed_rb_num index), len_n_flags
-  bounds check, ALIVE cmd/status(0xCAFE) acceptance, and WPTR release via the
-  ported formula.
-- iwm_load_firmware_8000()/iwm_load_cpu_sections_8000():
-  OpenBSD version depends on iwm_fw_sects/firmware loader/task state and
-  async load bookkeeping; atto has pre-parsed sections and bounded waits.
-  atto keeps iwl8265_load_cpu_sections_8000()/start path in iwl8265.c,
-  aligned to reference semantics: INIT image (SEC_INIT, type 0x14) for first
-  alive, CPU1/CPU2 split with separator skip, dst==devoff (no shift/mask),
-  FH_UCODE_LOAD_STATUS finalize 0xFFFF/0xFFFFFFFF.
-- Alive response parsing structs: atto uses iwl8265_fw.c parser/tests
-  (IWM_ALIVE + status 0xCAFE) rather than copying OpenBSD mbuf-coupled structs.
+Hardware-path functions intended to remain unmodified (compiled)
+- probe/attach hardware init, iwm_start_hw/iwm_prepare_card_hw/iwm_apm_init,
+  iwm_nic_init/iwm_nic_config/iwm_nic_rx_legacy_init/iwm_nic_tx_init,
+  iwm_start_fw/iwm_load_firmware/load_cpu_sections/load_section,
+  iwm_send_tx_ant_cfg, iwm_send_phy_cfg_cmd, alive/ucode load handling,
+  iwm_notif_intr/iwm_intr/msix, rfkill, stop_device where hardware-only.
 
-atto adaptations
-- Adapter maps IWM_WRITE/READ/WRITE_1 to iwl8265 MMIO accessors; no
-  bus_dma/tsleep/mbuf/task APIs. Ported functions do not allocate or sleep.
-- RX buffers/ring/status are pre-allocated by atto and passed as physical
-  addresses.
-- 7260/3160 interrupt-coalescing workaround omitted (8265-only port).
-- Diagnostics retained: rx alloc/armed, fh_rx decoded, ucode src/status,
-  secure-boot cpu1/cpu2, gp1/gp2, alive wait iters/tick_delta.
+Not ported / intentionally stubbed under IWM_ATTO_HW_ONLY
+- net80211 (ieee80211_*) scan/assoc/state machine, ifnet/ifmedia/ioctl,
+  mbuf TX/RX data-path to network stack, firmware framework (loadfirmware),
+  taskqueue/timeout scheduling, kstats/sensors, power management hooks.
+- Reason: atto has no OpenBSD net80211/ifnet stack; hardware bring-up target
+  is first firmware alive/RX evidence only.
+
+atto build integration status
+- This vendored import commit: files added verbatim, not yet wired into build.
+- Compat/integration commits follow; do not claim fw alive/scan/assoc/WPA2/DHCP.
