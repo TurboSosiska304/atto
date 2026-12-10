@@ -358,3 +358,129 @@ int loadfirmware(const char *name, u_char **bufp, size_t *buflen) {
   *buflen = (size_t)node->size;
   return 0;
 }
+
+#include <atto/irq.h>
+#include <atto/pci.h>
+
+int iwm_pci_matchbyid(struct pci_attach_args *pa, const struct pci_matchid *ids,
+                      int nent) {
+  int i;
+  uint16_t vid;
+  uint16_t pid;
+
+  if (pa == NULL || ids == NULL)
+    return 0;
+  vid = (uint16_t)(pa->pa_id & 0xffffu);
+  pid = (uint16_t)((pa->pa_id >> 16) & 0xffffu);
+  for (i = 0; i < nent; i++) {
+    if ((uint16_t)ids[i].pm_vid == vid && (uint16_t)ids[i].pm_pid == pid)
+      return 1;
+  }
+  return 0;
+}
+
+int iwm_pci_mapreg_map(struct pci_attach_args *pa, int reg, int type, int flags,
+                       bus_space_tag_t *tagp, bus_space_handle_t *handlep,
+                       bus_addr_t *basep, bus_size_t *sizep,
+                       bus_size_t maxsize) {
+  const struct pci_device *pdev;
+  uint8_t bar;
+  size_t sz = 0;
+  void *v;
+
+  (void)type;
+  (void)flags;
+  (void)maxsize;
+  if (pa == NULL || pa->pa_atto_dev == NULL)
+    return EINVAL;
+  pdev = pa->pa_atto_dev;
+  bar = (uint8_t)((reg - 0x10) / 4);
+  v = pci_map_bar(pdev, bar, &sz);
+  if (v == NULL)
+    return ENODEV;
+  if (tagp != NULL)
+    *tagp = 0;
+  if (handlep != NULL)
+    *handlep = (bus_space_handle_t)(uintptr_t)v;
+  if (basep != NULL)
+    *basep = (bus_addr_t)pdev->bar[bar];
+  if (sizep != NULL)
+    *sizep = (bus_size_t)sz;
+  return 0;
+}
+
+static void iwm_intr_trampoline(void *ctx) {
+  struct iwm_intr_handle *ih = (struct iwm_intr_handle *)ctx;
+
+  if (ih != NULL && ih->func != NULL)
+    (void)ih->func(ih->arg);
+}
+
+int iwm_pci_intr_map_msix(struct pci_attach_args *pa, int vec,
+                          pci_intr_handle_t *ihp) {
+  (void)pa;
+  (void)vec;
+  (void)ihp;
+  /* Prefer MSI path through atto's existing pci_msi_enable. */
+  return -1;
+}
+
+int iwm_pci_intr_map_msi(struct pci_attach_args *pa, pci_intr_handle_t *ihp) {
+  struct iwm_intr_handle *ih;
+
+  if (pa == NULL || pa->pa_atto_dev == NULL || ihp == NULL)
+    return EINVAL;
+  ih = (struct iwm_intr_handle *)kmalloc(sizeof(*ih));
+  if (ih == NULL)
+    return ENOMEM;
+  memset(ih, 0, sizeof(*ih));
+  ih->pdev = pa->pa_atto_dev;
+  ih->vector = -1;
+  *ihp = ih;
+  return 0;
+}
+
+int iwm_pci_intr_map(struct pci_attach_args *pa, pci_intr_handle_t *ihp) {
+  /* No INTx fallback in atto bring-up path; use MSI. */
+  return iwm_pci_intr_map_msi(pa, ihp);
+}
+
+void *iwm_pci_intr_establish(void *pc, pci_intr_handle_t ih, int level,
+                             int (*func)(void *), void *arg, const char *name) {
+  struct iwm_intr_handle *h = (struct iwm_intr_handle *)ih;
+  int vector;
+
+  (void)pc;
+  (void)level;
+  (void)name;
+  if (h == NULL || h->pdev == NULL || func == NULL)
+    return NULL;
+  h->func = func;
+  h->arg = arg;
+  vector = irq_alloc(iwm_intr_trampoline, h);
+  if (vector < 0)
+    return NULL;
+  if (!pci_msi_enable(h->pdev, (uint8_t)vector)) {
+    irq_free(vector);
+    return NULL;
+  }
+  h->vector = vector;
+  return h;
+}
+
+void iwm_pci_intr_disestablish(void *pc, void *ih) {
+  struct iwm_intr_handle *h = (struct iwm_intr_handle *)ih;
+  (void)pc;
+  if (h == NULL)
+    return;
+  if (h->vector >= 0) {
+    irq_free(h->vector);
+    h->vector = -1;
+  }
+}
+
+const char *iwm_pci_intr_string(void *pc, pci_intr_handle_t ih) {
+  (void)pc;
+  (void)ih;
+  return "msi";
+}

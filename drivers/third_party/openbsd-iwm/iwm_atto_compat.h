@@ -63,6 +63,7 @@ typedef uint64_t bus_size_t;
 typedef uintptr_t bus_space_handle_t;
 typedef uintptr_t bus_space_tag_t;
 typedef void *bus_dma_tag_t;
+/* pci_intr_handle_t defined below */
 
 struct bus_dma_segment {
   bus_addr_t ds_addr;
@@ -89,6 +90,7 @@ struct pci_attach_args {
   pcireg_t pa_id;
   pcireg_t pa_class;
   int pa_function;
+  const struct pci_device *pa_atto_dev;
 };
 
 #define BUS_SPACE_MAP_LINEAR 0
@@ -167,6 +169,40 @@ static inline void bus_space_barrier(bus_space_tag_t t, bus_space_handle_t h,
 void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t map);
 void iwm_atto_dma_free(void *ptr, size_t size, bus_dmamap_t *map);
 void iwm_atto_delay_us(uint32_t us);
+
+struct iwm_intr_handle {
+  int vector;
+  int (*func)(void *);
+  void *arg;
+  const struct pci_device *pdev;
+};
+typedef struct iwm_intr_handle *iwm_intr_handle_t;
+
+int iwm_pci_matchbyid(struct pci_attach_args *pa, const struct pci_matchid *ids,
+                      int nent);
+int iwm_pci_mapreg_map(struct pci_attach_args *pa, int reg, int type, int flags,
+                       bus_space_tag_t *tagp, bus_space_handle_t *handlep,
+                       bus_addr_t *basep, bus_size_t *sizep,
+                       bus_size_t maxsize);
+int iwm_pci_intr_map_msix(struct pci_attach_args *pa, int vec,
+                          pci_intr_handle_t *ihp);
+int iwm_pci_intr_map_msi(struct pci_attach_args *pa, pci_intr_handle_t *ihp);
+int iwm_pci_intr_map(struct pci_attach_args *pa, pci_intr_handle_t *ihp);
+void *iwm_pci_intr_establish(void *pc, pci_intr_handle_t ih, int level,
+                             int (*func)(void *), void *arg, const char *name);
+void iwm_pci_intr_disestablish(void *pc, void *ih);
+const char *iwm_pci_intr_string(void *pc, pci_intr_handle_t ih);
+
+#define pci_matchbyid iwm_pci_matchbyid
+#define pci_mapreg_map iwm_pci_mapreg_map
+#define pci_intr_map_msix iwm_pci_intr_map_msix
+#define pci_intr_map_msi iwm_pci_intr_map_msi
+#define pci_intr_map iwm_pci_intr_map
+#define pci_intr_establish iwm_pci_intr_establish
+#define pci_intr_disestablish iwm_pci_intr_disestablish
+#define pci_intr_string iwm_pci_intr_string
+typedef struct iwm_intr_handle *pci_intr_handle_t;
+
 int snprintf(char *buf, size_t size, const char *fmt, ...);
 int loadfirmware(const char *name, unsigned char **bufp, size_t *buflen);
 
