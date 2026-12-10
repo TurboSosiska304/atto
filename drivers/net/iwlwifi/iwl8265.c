@@ -109,6 +109,8 @@ struct iwl8265 {
   bool tx_ready;
   bool fw_load_ok;
   bool alive_seen;
+  bool ltr_enabled;
+  uint32_t int_mask;
   char fw_name[64];
   uint8_t *fw_image;
   size_t fw_image_size;
@@ -611,62 +613,222 @@ static void iwl8265_log_gp_cntrl(struct iwl8265 *dev, const char *tag) {
 
 /*
  * Reference: OpenBSD if_iwm.c v1.419 iwm_check_rfkill().
- * HW_RF_KILL_SW bit set means hardware RF-kill switch is asserted.
+ * "documentation" says HW_RF_KILL_SW indicates platform RF-Kill switch, but
+ * apparently when it's off, it's on: bit clear => rfkill asserted.
  */
 static bool iwl8265_check_rfkill(struct iwl8265 *dev) {
-  uint32_t v = iwl_read32(dev, IWM_CSR_GP_CNTRL);
-  /* Reference: "apparently when it's off, it's on" - bit clear means
-   * RF-kill is asserted; bit set means the radio is enabled. */
-  bool rfkill = (v & IWM_CSR_GP_CNTRL_REG_FLAG_HW_RF_KILL_SW) == 0U;
+  uint32_t v;
+  bool rv;
 
-  dev->rfkill_hw = rfkill;
-  printk("atto: iwl8265 rfkill hw=%s gp_cntrl=0x%x\n", rfkill ? "yes" : "no",
+  v = iwl_read32(dev, IWM_CSR_GP_CNTRL);
+  rv = (v & IWM_CSR_GP_CNTRL_REG_FLAG_HW_RF_KILL_SW) == 0U;
+  dev->rfkill_hw = rv;
+  printk("atto: iwl8265 rfkill hw=%s gp_cntrl=0x%x\n", rv ? "yes" : "no",
          (unsigned int)v);
-  return rfkill;
+  return rv;
 }
 
 /*
  * Reference: OpenBSD if_iwm.c v1.419 iwm_enable_rfkill_int() (non-MSIX path).
  */
 static void iwl8265_enable_rfkill_int(struct iwl8265 *dev) {
-  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INT_BIT_RF_KILL);
-  (void)iwl_read32(dev, IWM_CSR_INT_MASK);
+  dev->int_mask = IWM_CSR_INT_BIT_RF_KILL;
+  iwl_write32(dev, IWM_CSR_INT_MASK, dev->int_mask);
 }
 
-static bool iwl8265_apm_init(struct iwl8265 *dev) {
-  /* Reference: OpenBSD iwm_apm_init (8000 family). */
+static uint8_t iwl8265_find_pcie_cap(struct iwl8265 *dev) {
+  uint32_t reg;
+  uint8_t off;
+
+  reg = pci_config_read32(dev->pci->bus, dev->pci->slot, dev->pci->function,
+                          0x34);
+  off = (uint8_t)(reg & 0xfcU);
+  while (off != 0U) {
+    uint32_t cap = pci_config_read32(dev->pci->bus, dev->pci->slot,
+                                     dev->pci->function, off);
+    if ((cap & 0xffU) == 0x10U)
+      return off;
+    off = (uint8_t)((cap >> 8) & 0xfcU);
+  }
+  return 0;
+}
+
+static int iwl8265_prph_set_bits(struct iwl8265 *dev, uint32_t reg,
+                                 uint32_t bits) {
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl8265_prph_write(dev, reg, iwl8265_prph_read(dev, reg) | bits);
+  iwl8265_nic_unlock(dev);
+  return 0;
+}
+
+/*
+ * Verbatim logic from OpenBSD if_iwm.c v1.419 iwm_apm_config(), adapted only
+ * for atto register/PCI accessors and printk.
+ */
+static void iwl8265_apm_config(struct iwl8265 *dev) {
+  uint32_t lctl;
+  uint32_t cap;
+  uint8_t pcie_cap;
+
+  /*
+   * HW bug W/A for instability in PCIe bus L0S->L1 transition.
+   * Check if BIOS (or OS) enabled L1-ASPM on this device.
+   * If so (likely), disable L0S, so device moves directly L0->L1;
+   *    costs negligible amount of power savings.
+   * If not (unlikely), enable L0S, so there is at least some
+   *    power savings, even without L1.
+   */
+  pcie_cap = iwl8265_find_pcie_cap(dev);
+  if (pcie_cap == 0)
+    return;
+
+  lctl = pci_config_read32(dev->pci->bus, dev->pci->slot, dev->pci->function,
+                           (uint8_t)(pcie_cap + IWM_PCI_PCIE_LCSR));
+  if ((lctl & IWM_PCI_PCIE_LCSR_ASPM_L1) != 0U) {
+    iwl8265_set_bits(dev, IWM_CSR_GIO_REG, IWM_CSR_GIO_REG_VAL_L0S_ENABLED);
+  } else {
+    iwl8265_clear_bits(dev, IWM_CSR_GIO_REG, IWM_CSR_GIO_REG_VAL_L0S_ENABLED);
+  }
+
+  cap = pci_config_read32(dev->pci->bus, dev->pci->slot, dev->pci->function,
+                          (uint8_t)(pcie_cap + IWM_PCI_PCIE_DCSR2));
+  dev->ltr_enabled = ((cap & IWM_PCI_PCIE_DCSR2_LTREN) != 0U);
+  printk("atto: iwl8265 L1 %sabled - LTR %sabled\n",
+         (lctl & IWM_PCI_PCIE_LCSR_ASPM_L1) ? "En" : "Dis",
+         dev->ltr_enabled ? "En" : "Dis");
+}
+
+/*
+ * Verbatim logic from OpenBSD if_iwm.c v1.419 iwm_apm_init(), adapted only
+ * for atto register/PCI accessors and printk. 8265 is device family 8000.
+ */
+static int iwl8265_apm_init(struct iwl8265 *dev) {
+  int err = 0;
+
+  /* Disable L0S exit timer (platform NMI workaround) */
+  if (0) { /* 8265 is 8000 family, not < 8000 */
+    iwl8265_set_bits(dev, IWM_CSR_GIO_CHICKEN_BITS,
+                     IWM_CSR_GIO_CHICKEN_BITS_REG_BIT_DIS_L0S_EXIT_TIMER);
+  }
+
+  /*
+   * Disable L0s without affecting L1;
+   *  don't wait for ICH L0s (ICH bug W/A)
+   */
   iwl8265_set_bits(dev, IWM_CSR_GIO_CHICKEN_BITS,
                    IWM_CSR_GIO_CHICKEN_BITS_REG_BIT_L1A_NO_L0S_RX);
+
+  /* Set FH wait threshold to maximum (HW error during stress W/A) */
   iwl8265_set_bits(dev, IWM_CSR_DBG_HPET_MEM_REG, IWM_CSR_DBG_HPET_MEM_REG_VAL);
+
+  /*
+   * Enable HAP INTA (interrupt from management bus) to
+   * wake device's PCI Express link L1a -> L0s
+   */
   iwl8265_set_bits(dev, IWM_CSR_HW_IF_CONFIG_REG,
                    IWM_CSR_HW_IF_CONFIG_REG_BIT_HAP_WAKE_L1A);
 
-  /* Take device out of reset / request clocks. */
+  iwl8265_apm_config(dev);
+
+#if 0 /* not for 7k/8k */
+  /* Configure analog phase-lock-loop before activating to D0A */
+  if (trans->cfg->base_params->pll_cfg_val)
+    IWM_SETBITS(trans, IWM_CSR_ANA_PLL_CFG,
+                trans->cfg->base_params->pll_cfg_val);
+#endif
+
+  /*
+   * Set "initialization complete" bit to move adapter from
+   * D0U* --> D0A* (powered-up active) state.
+   */
   iwl8265_set_bits(dev, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_INIT_DONE);
 
-  if (!iwl8265_poll(
-          dev, IWM_CSR_GP_CNTRL, IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY,
-          IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY, IWL8265_TIMEOUT_SPINS)) {
-    printk("atto: iwl8265 apm init timeout gp=0x%x\n",
-           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
-    return false;
+  /*
+   * Wait for clock stabilization; once stabilized, access to
+   * device-internal resources is supported, e.g. iwm_write_prph()
+   * and accesses to uCode SRAM.
+   */
+  if (!iwl8265_poll(dev, IWM_CSR_GP_CNTRL,
+                    IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY,
+                    IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY, 25000)) {
+    printk("atto: iwl8265 apm init: timeout waiting for clock stabilization\n");
+    err = -ETIMEDOUT;
+    goto out;
   }
 
-  /* 8000 family: force L1 active disable (reference: iwm_apm_config). */
-  if (iwl8265_nic_lock(dev)) {
-    iwl8265_prph_write(dev, IWM_APMG_CLK_EN_REG, IWM_APMG_CLK_VAL_DMA_CLK_RQT);
-    iwl8265_prph_write(dev, IWM_APMG_PCIDEV_STT_REG,
-                       IWM_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
-    iwl8265_nic_unlock(dev);
-  } else {
-    printk("atto: iwl8265 apm init: nic_lock failed\n");
-    return false;
+  if (0) { /* host_interrupt_operation_mode: not used on 8265 bring-up */
+    /*
+     * This is a bit of an abuse - This is needed for 7260 / 3160
+     * only check host_interrupt_operation_mode even if this is
+     * not related to host_interrupt_operation_mode.
+     *
+     * Enable the oscillator to count wake up time for L1 exit. This
+     * consumes slightly more power (100uA) - but allows to be sure
+     * that we wake up from L1 on time.
+     *
+     * This looks weird: read twice the same register, discard the
+     * value, set a bit, and yet again, read that same register
+     * just to discard the value. But that's the way the hardware
+     * seems to like it.
+     */
+    if (iwl8265_nic_lock(dev)) {
+      (void)iwl8265_prph_read(dev, IWM_OSC_CLK);
+      (void)iwl8265_prph_read(dev, IWM_OSC_CLK);
+      iwl8265_nic_unlock(dev);
+    }
+    err = iwl8265_prph_set_bits(dev, IWM_OSC_CLK, IWM_OSC_CLK_FORCE_CONTROL);
+    if (err != 0)
+      goto out;
+    if (iwl8265_nic_lock(dev)) {
+      (void)iwl8265_prph_read(dev, IWM_OSC_CLK);
+      (void)iwl8265_prph_read(dev, IWM_OSC_CLK);
+      iwl8265_nic_unlock(dev);
+    }
   }
 
+  /*
+   * Enable DMA clock and wait for it to stabilize.
+   *
+   * Write to "CLK_EN_REG"; "1" bits enable clocks, while "0" bits
+   * do not disable clocks.  This preserves any hardware bits already
+   * set by default in "CLK_CTRL_REG" after reset.
+   */
+  if (0) { /* IWM_DEVICE_FAMILY_7000 only */
+    if (iwl8265_nic_lock(dev)) {
+      iwl8265_prph_write(dev, IWM_APMG_CLK_EN_REG,
+                         IWM_APMG_CLK_VAL_DMA_CLK_RQT);
+      iwl8265_nic_unlock(dev);
+    }
+    /* DELAY(20) */
+    {
+      volatile uint32_t d;
+      for (d = 0; d < 20000U; d++)
+        cpu_relax();
+    }
+
+    /* Disable L1-Active */
+    err = iwl8265_prph_set_bits(dev, IWM_APMG_PCIDEV_STT_REG,
+                                IWM_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
+    if (err != 0)
+      goto out;
+
+    /* Clear the interrupt in APMG if the NIC is in RFKILL */
+    if (iwl8265_nic_lock(dev)) {
+      iwl8265_prph_write(dev, IWM_APMG_RTC_INT_STT_REG,
+                         IWM_APMG_RTC_INT_STT_RFKILL);
+      iwl8265_nic_unlock(dev);
+    }
+  }
+out:
+  if (err != 0) {
+    printk("atto: iwl8265 apm init error %d\n", err);
+    return err;
+  }
   dev->apm_ready = true;
   printk("atto: iwl8265 apm init ok gp=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
-  return true;
+  return 0;
 }
 
 static bool iwl8265_wait_fw_chunk(struct iwl8265 *dev) {
@@ -1277,9 +1439,12 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
            (unsigned int)iwl_read32(dev, IWM_CSR_RESET));
   }
 
-  if (!iwl8265_apm_init(dev)) {
-    printk("atto: iwl8265 start_fw: apm init failed\n");
-    return -ETIMEDOUT;
+  {
+    int apm_rc = iwl8265_apm_init(dev);
+    if (apm_rc != 0) {
+      printk("atto: iwl8265 start_fw: apm init failed rc=%d\n", apm_rc);
+      return apm_rc;
+    }
   }
 
   /*
