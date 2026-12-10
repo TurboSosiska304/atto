@@ -1,14 +1,14 @@
-# Rust net80211 leaf (stage 1)
+# Rust net80211 leaf (stage 2)
 
 This is an experimental leaf module. It does not own scheduling, memory
-management, or syscall policy. The C kernel remains the authority.
+management, syscall policy, or Wi-Fi policy. The C kernel remains the authority.
 
 ## Build
 
 Default kernel builds do not require Rust:
 
 ```sh
-cmake -S . -B build -G Ninja
+cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang
 cmake --build build
 ```
 
@@ -18,16 +18,13 @@ To build and link the Rust leaf:
 rustup default 1.98.1   # or pass ATTO_CARGO_TOOLCHAIN=+1.98.1
 rustup target add x86_64-unknown-none --toolchain 1.98.1-x86_64-unknown-linux-gnu
 
-cmake -S . -B build-rust -G Ninja -DATTO_RUST_NET80211=ON
+cmake -S . -B build-rust -G Ninja -DCMAKE_C_COMPILER=clang -DATTO_RUST_NET80211=ON
 cmake --build build-rust
 ```
 
-Exact CMake options:
-
-- `ATTO_RUST_NET80211=ON` enables the leaf.
-- `ATTO_CARGO_EXECUTABLE` (default `cargo`).
-- `ATTO_CARGO_TOOLCHAIN` (default `+1.98.1`; set empty to use cargo default).
-- `ATTO_RUST_NET80211_TARGET` (default `x86_64-unknown-none`).
+CMake options: `ATTO_RUST_NET80211` (OFF), `ATTO_CARGO_EXECUTABLE` (`cargo`),
+`ATTO_CARGO_TOOLCHAIN` (`+1.98.1`), `ATTO_RUST_NET80211_TARGET`
+(`x86_64-unknown-none`).
 
 The build runs:
 
@@ -39,7 +36,7 @@ cargo +1.98.1 build --release \
 ```
 
 and links `libatto_net80211.a` into `atto.elf`. The C glue
-(`net/net80211_rust.c`) logs the Rust module version at boot when
+(`net/net80211_rust.c`) logs the Rust leaf version during `net_init()` when
 `CONFIG_ATTO_RUST_NET80211` is enabled.
 
 ## Environment / fallback
@@ -63,24 +60,54 @@ All functions are `extern "C"`, `#[no_mangle]`, no allocator.
 - `int net80211_parse_beacon(const uint8_t *frame, size_t len, struct net80211_beacon_info *out);`
 - `int net80211_build_probe_request(...);`
 - `int net80211_build_auth_request(...);`
-- `int net80211_build_assoc_request(...);`
-- `int net80211_scan_init(struct net80211_scan_state *state);`
-- `int net80211_scan_start(struct net80211_scan_state *state);`
-- `uint32_t net80211_scan_state(const struct net80211_scan_state *state);`
-- `int net80211_scan_feed(struct net80211_scan_state *state, const uint8_t *frame, size_t len);`
+- `int net80211_build_assoc_request(...);` (RSN placeholder IE when `rsn_len>0`)
+- `int net80211_scan_init/start/state/feed(...)` (stage 1 skeleton, kept)
 
 Error codes: `NET80211_OK=0`, `NET80211_ERR_INVAL=-1`,
 `NET80211_ERR_TRUNC=-2`, `NET80211_ERR_RANGE=-3`, `NET80211_ERR_STATE=-4`.
 
-## Stage 2 plan (honest)
+## Stage 2 ABI additions
 
-- Integrate scan/assoc state machine with the existing net stack and a future
-  Wi-Fi MAC/driver (not present today); keep policy in C.
-- WPA2/RSN: add a small supplicant leaf for 4-way handshake state and CCMP
-  nonce/header handling behind a C ABI; do not embed crypto policy in Rust.
-- CCMP/AES: reuse a vetted crypto primitive (or kernel C implementation) behind
-  an explicit ABI; do not pull third-party crates into the kernel build.
-- Real frame RX/TX path, authentication/association control flow, and key
-  install hooks need a Wi-Fi device model and cfg80211-like C interfaces first.
-- Fuzz/property tests for parser/builders and host integration tests against
-  captured 802.11 frames.
+### STA management state machine
+
+States: `IDLE -> SCANNING -> FOUND(list) -> AUTHENTICATING -> AUTHENTICATED ->
+ASSOCIATING -> ASSOCIATED / FAILED`.
+
+- C drives all transitions by feeding frames and calling explicit actions.
+- Timeouts are supplied by the caller (`net80211_sta_tick(delta_ms)`); Rust has
+  no clock.
+- Scan results are fixed-size (`NET80211_SCAN_MAX_RESULTS=4`), deduped by BSSID;
+  overflow keeps existing slots (no allocation).
+- Entry points: `net80211_sta_init/scan_start/scan_feed/scan_count/scan_result/
+  select/begin_auth/begin_assoc/feed_auth/feed_assoc/tick/state/reason`.
+- Parse helpers: `net80211_parse_auth_resp`, `net80211_parse_assoc_resp`.
+
+### WPA2 4-way handshake leaf
+
+- EAPOL-Key parse/build: `net80211_eapol_parse`, `net80211_eapol_build`.
+- Handshake state machine: `net80211_wpa_init/start/state/rx_msg1/set_snonce/rx_msg3`.
+- Replay counter checked (`msg3 replay_counter` must be strictly greater than
+  msg1 replay counter). Replayed/duplicate msg3 is rejected.
+- MIC verification is delegated to a C callback (`net80211_mic_verify_fn`);
+  Rust zeroes the MIC field in a caller-provided scratch buffer before calling.
+- Key install is delegated to a C callback (`net80211_key_install_fn`) with the
+  msg3 key-data pointer/length; Rust does not derive PTK/GTK.
+- Policy (network selection, retries, PTK derivation, key storage) stays in C.
+
+### CCMP helpers
+
+- Header parse/build: `net80211_ccmp_parse_header`, `net80211_ccmp_build_header`.
+- Nonce construction (13-byte 802.11 CCMP nonce: priority|A2|PN5..PN0):
+  `net80211_ccmp_build_nonce`.
+- AAD layout construction (caller provides masked FC/SC): `net80211_ccmp_build_aad`.
+- AES-CCM delegation hook: `net80211_ccmp_crypt` calls a caller-supplied
+  `net80211_ccm_crypt_fn` (no crypto in Rust).
+
+## Remaining before a real radio
+
+- Real Wi-Fi MAC/driver and C-side device/cfg80211-like interface; no driver yet.
+- WPA2 PTK derivation, EAPOL MIC/CCMP AES-CCM crypto primitive in C behind the
+  ABI (callbacks are defined but no in-kernel crypto provider is wired).
+- MSG2/MSG4 frame construction helpers and full GTK/RSN IE validation.
+- Association/authentication TX/RX wiring into net stack, timers/retry policy in C.
+- Captured-frame fuzzing/property tests and interoperability vectors for CCMP.
