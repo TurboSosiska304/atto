@@ -7,6 +7,7 @@
 #include <atto/cpu.h>
 #include <atto/errno.h>
 #include <atto/fb.h>
+#include <atto/i2c_hid.h>
 #include <atto/ps2.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
