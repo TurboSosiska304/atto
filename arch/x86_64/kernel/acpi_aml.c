@@ -313,6 +313,142 @@ static void aml_eisaid_to_string(uint32_t id, char out[8]) {
   out[7] = '\0';
 }
 
+static uint16_t aml_rd_le16(const uint8_t *p) {
+  return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8U));
+}
+
+static uint32_t aml_rd_le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8U) | ((uint32_t)p[2] << 16U) |
+         ((uint32_t)p[3] << 24U);
+}
+
+bool acpi_aml_decode_crs(const uint8_t *buf, size_t len,
+                         struct acpi_aml_crs *out) {
+  size_t i = 0;
+
+  if (out == NULL)
+    return false;
+  aml_memset(out, 0, sizeof(*out));
+  if (buf == NULL || len == 0)
+    return false;
+
+  while (i < len) {
+    uint8_t tag = buf[i];
+
+    if (tag == 0x79U) {
+      /* End tag: 0x79 + checksum byte. */
+      if (i + 2 > len)
+        return false;
+      return true;
+    }
+
+    if ((tag & 0x80U) == 0U) {
+      /* Small resource: type in bits 6:3, length in bits 2:0. */
+      size_t dlen = (size_t)(tag & 0x7U);
+
+      if (i + 1 + dlen > len)
+        return false;
+      /* Small IRQ descriptor type 0x4 (tag 0x22/0x23). */
+      if ((((uint32_t)tag >> 3) & 0xfU) == 0x4U && dlen >= 2U &&
+          !out->has_irq) {
+        uint16_t mask = aml_rd_le16(buf + i + 1);
+
+        for (uint32_t bit = 0; bit < 16U; bit++) {
+          if ((mask & (uint16_t)(1U << bit)) != 0U) {
+            out->irq = bit;
+            out->has_irq = true;
+            break;
+          }
+        }
+      }
+      i += 1 + dlen;
+      continue;
+    }
+
+    /* Large resource: tag + 2-byte length. */
+    {
+      size_t dlen;
+      size_t hdr;
+
+      if (i + 3 > len)
+        return false;
+      dlen = (size_t)aml_rd_le16(buf + i + 1);
+      hdr = i + 3;
+      if (hdr + dlen > len)
+        return false;
+
+      if (tag == 0x86U && dlen >= 9U) {
+        /* Memory32Fixed: ReadWrite(1) + base(4) + length(4). */
+        out->mem32_base = aml_rd_le32(buf + hdr + 1);
+        out->mem32_len = aml_rd_le32(buf + hdr + 5);
+        out->has_mem32 = true;
+      } else if (tag == 0x89U && dlen >= 6U) {
+        /*
+         * Extended Interrupt Descriptor:
+         * flags(1), count(1), ints[count](4 each), optional vendor data.
+         */
+        uint8_t count = buf[hdr + 1];
+
+        if (count > 0U && 2U + (size_t)count * 4U <= dlen) {
+          out->irq = aml_rd_le32(buf + hdr + 2);
+          out->has_irq = true;
+        }
+      } else if ((tag == 0x8cU || tag == 0x8dU) && dlen >= 22U) {
+        /*
+         * GpioInt/GpioIo (ACPI 5+), rev 2 layout:
+         * rev(1), type(1), general_flags(2), int/io_flags(2),
+         * pin_config(1), drive(2), debounce(2), pin_table_offset(2),
+         * res_source_index(1), res_source_name_offset(2),
+         * vendor_data_offset(2), vendor_data_length(2), then pin table.
+         * Offsets are from descriptor data start (hdr).
+         */
+        uint16_t pin_off = aml_rd_le16(buf + hdr + 11);
+        uint16_t src_name_off = aml_rd_le16(buf + hdr + 14);
+        uint16_t vendor_off = aml_rd_le16(buf + hdr + 16);
+        uint16_t pin_end = src_name_off;
+
+        if (pin_end == 0U || pin_end > dlen)
+          pin_end = vendor_off;
+        if (pin_end == 0U || pin_end > dlen)
+          pin_end = (uint16_t)dlen;
+        if ((size_t)pin_off + 2U <= pin_end && (size_t)pin_off + 2U <= dlen) {
+          uint16_t pin = aml_rd_le16(buf + hdr + (size_t)pin_off);
+
+          if (tag == 0x8cU) {
+            out->gpio_int_pin = pin;
+            out->gpio_int_flags = buf[hdr + 4];
+            out->has_gpio_int = true;
+          } else {
+            out->gpio_io_pin = pin;
+            out->has_gpio_io = true;
+          }
+        }
+      } else if (tag == 0x8eU && dlen >= 12U) {
+        /*
+         * I2C Serial Bus (ACPI 5+), common layout:
+         * rev(1), rs_index(1), type(1), flags(1),
+         * type_flags(2), type_rev(1), type_data_len(2),
+         * slave_address(2), connection_speed(4), ...
+         * Offsets below are from descriptor data start (hdr).
+         */
+        size_t addr_off = 9U;
+        size_t speed_off = 11U;
+
+        if (speed_off + 4U <= dlen) {
+          out->i2c_address = aml_rd_le16(buf + hdr + addr_off);
+          out->i2c_speed = aml_rd_le32(buf + hdr + speed_off);
+          out->i2c_addr_mode = (uint8_t)(buf[hdr + 3] & 0x1U);
+          out->has_i2c = true;
+        }
+      }
+
+      i = hdr + dlen;
+    }
+  }
+
+  /* No end tag seen, but buffer ended cleanly. */
+  return true;
+}
 static void aml_u64_to_hex(char *out, size_t out_len, uint64_t value) {
   static const char hex[] = "0123456789ABCDEF";
   char tmp[19];
@@ -360,6 +496,8 @@ struct aml_device_state {
   bool sta_method;
   uint8_t crs_data[ACPI_AML_CRS_MAX];
   uint8_t crs_len;
+  struct acpi_aml_crs crs_res;
+  bool has_crs_res;
 };
 
 static void aml_device_init(struct aml_device_state *dev, const char *path) {
@@ -404,6 +542,7 @@ static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
     info.crs = "static";
   else
     info.crs = "none";
+  info.crs_res = dev->crs_res;
   cb(ctx, &info);
 }
 
@@ -504,8 +643,8 @@ static bool aml_parse_package_ids(const uint8_t *buf, size_t len, size_t op_off,
 static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
                                 bool *is_buffer, uint64_t *int_value,
                                 bool *is_int, char *str_value, size_t str_len,
-                                uint8_t *buf_out, size_t buf_out_cap,
-                                uint8_t *buf_out_len) {
+                                const uint8_t **buf_data,
+                                size_t *buf_data_len) {
   uint8_t op;
   uint64_t v;
 
@@ -517,8 +656,10 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
     *int_value = 0;
   if (str_value != NULL && str_len > 0)
     str_value[0] = '\0';
-  if (buf_out_len != NULL)
-    *buf_out_len = 0;
+  if (buf_data)
+    *buf_data = NULL;
+  if (buf_data_len)
+    *buf_data_len = 0;
   if (buf == NULL || off == NULL || *off >= len)
     return false;
   op = buf[*off];
@@ -567,15 +708,10 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
         return false;
       if (is_buffer)
         *is_buffer = true;
-      if (buf_out != NULL && buf_out_len != NULL && buf_out_cap > 0) {
-        size_t copy = (size_t)buf_size;
-
-        if (copy > buf_out_cap)
-          copy = buf_out_cap;
-        for (size_t bi = 0; bi < copy; bi++)
-          buf_out[bi] = buf[inner + bi];
-        *buf_out_len = (uint8_t)copy;
-      }
+      if (buf_data)
+        *buf_data = buf + inner;
+      if (buf_data_len)
+        *buf_data_len = (size_t)buf_size;
     }
     /* Package/VarPackage/Buffer: skip whole object by PkgLength. */
     *off = start + 1 + pkg_len;
@@ -595,7 +731,8 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
 
 static void aml_apply_name(struct aml_device_state *dev, const char *seg,
                            bool is_buffer, uint64_t int_value, bool is_int,
-                           const char *str_value) {
+                           const char *str_value, const uint8_t *buf_data,
+                           size_t buf_data_len) {
   if (dev == NULL || seg == NULL)
     return;
 
@@ -625,8 +762,11 @@ static void aml_apply_name(struct aml_device_state *dev, const char *seg,
       dev->has_sta = true;
     }
   } else if (aml_streq(seg, "_CRS")) {
-    if (is_buffer)
+    if (is_buffer) {
       dev->crs_static = true;
+      dev->has_crs_res =
+          acpi_aml_decode_crs(buf_data, buf_data_len, &dev->crs_res);
+    }
   }
 }
 
@@ -761,11 +901,7 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           (aml_streq(seg, "_HID") || aml_streq(seg, "_CID") ||
            aml_streq(seg, "_UID") || aml_streq(seg, "_ADR") ||
            aml_streq(seg, "_STA") || aml_streq(seg, "_CRS"))) {
-        uint8_t crs_buf[ACPI_AML_CRS_MAX];
-        uint8_t crs_len = 0;
-
         aml_memset(str_value, 0, sizeof(str_value));
-        aml_memset(crs_buf, 0, sizeof(crs_buf));
         if (val_off < end && (buf[val_off] == 0x12U || buf[val_off] == 0x13U) &&
             (aml_streq(seg, "_CID") || aml_streq(seg, "_HID") ||
              aml_streq(seg, "_UID"))) {
@@ -788,33 +924,46 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
             aml_copy(str_value, sizeof(str_value), ids[0]);
           }
         }
-        if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
-                                &is_int, str_value, sizeof(str_value), crs_buf,
-                                sizeof(crs_buf), &crs_len)) {
-          aml_apply_name(dev_state, seg, is_buffer, int_value, is_int,
-                         str_value);
-          if (aml_streq(seg, "_CRS") && is_buffer && crs_len > 0) {
-            uint8_t k;
+        {
+          const uint8_t *bdata = NULL;
+          size_t bdata_len = 0;
 
-            dev_state->crs_len = crs_len;
-            for (k = 0; k < crs_len; k++)
-              dev_state->crs_data[k] = crs_buf[k];
+          if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
+                                  &is_int, str_value, sizeof(str_value), &bdata,
+                                  &bdata_len)) {
+            aml_apply_name(dev_state, seg, is_buffer, int_value, is_int,
+                           str_value, bdata, bdata_len);
+            if (aml_streq(seg, "_CRS") && is_buffer && bdata_len > 0) {
+              uint8_t k;
+              size_t copy = bdata_len;
+
+              if (copy > ACPI_AML_CRS_MAX)
+                copy = ACPI_AML_CRS_MAX;
+              dev_state->crs_len = (uint8_t)copy;
+              for (k = 0; k < copy; k++)
+                dev_state->crs_data[k] = bdata[k];
+            }
+            stats->objects++;
+            i = val_off;
+            continue;
           }
-          stats->objects++;
-          i = val_off;
-          continue;
         }
         aml_set_error(buf, end, i, stats);
         return false;
       }
 
       aml_memset(str_value, 0, sizeof(str_value));
-      if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
-                              &is_int, str_value, sizeof(str_value), NULL, 0,
-                              NULL)) {
-        stats->objects++;
-        i = val_off;
-        continue;
+      {
+        const uint8_t *bdata = NULL;
+        size_t bdata_len = 0;
+
+        if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
+                                &is_int, str_value, sizeof(str_value), &bdata,
+                                &bdata_len)) {
+          stats->objects++;
+          i = val_off;
+          continue;
+        }
       }
       aml_set_error(buf, end, i, stats);
       return false;

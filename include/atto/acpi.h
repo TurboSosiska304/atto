@@ -142,3 +142,26 @@ struct acpi_power_info {
 bool acpi_parse(const struct boot_info *boot, struct acpi_info *out);
 const struct acpi_power_info *acpi_power_get(void);
 void acpi_power_diag(void);
+
+struct acpi_i2c_hid_info {
+  bool found;
+  bool method_backed;
+  char acpi_path[96];
+  char controller_path[96];
+  char hid[16];
+  uint16_t i2c_address;
+  uint32_t i2c_speed;
+  uint16_t hid_desc_reg;
+  uint64_t controller_mmio;
+  uint32_t controller_mmio_len;
+  uint32_t controller_irq;
+  bool controller_has_irq;
+};
+
+/*
+ * Return the resolved I2C HID touchpad discovered during ACPI AML walk.
+ * Returns true when a PNP0C50 device with a usable static _CRS and a
+ * controller with static MMIO _CRS was found.  If a candidate was found
+ * but its _CRS is method-backed, returns false and sets method_backed.
+ */
+bool acpi_get_i2c_hid_touchpad(struct acpi_i2c_hid_info *out);
