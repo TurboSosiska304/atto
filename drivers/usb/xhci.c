@@ -1364,10 +1364,12 @@ static bool parse_hid_keyboard_config(const uint8_t *buf, uint16_t len,
 static void free_hid_keyboard(struct xhci_hid_keyboard *kbd) {
   if (kbd == NULL)
     return;
-  if (kbd->input_ctx != NULL)
-    dma_free(kbd->input_ctx, kbd->ctrl->context_size * 33);
-  if (kbd->device_ctx != NULL)
-    dma_free(kbd->device_ctx, kbd->ctrl->context_size * 32);
+  if (kbd->ctrl != NULL) {
+    if (kbd->input_ctx != NULL)
+      dma_free(kbd->input_ctx, kbd->ctrl->context_size * 33);
+    if (kbd->device_ctx != NULL)
+      dma_free(kbd->device_ctx, kbd->ctrl->context_size * 32);
+  }
   if (kbd->ep0.trbs != NULL)
     dma_free(kbd->ep0.trbs, kbd->ep0.size * sizeof(struct xhci_trb));
   if (kbd->intr_in.trbs != NULL)
@@ -1910,10 +1912,12 @@ static bool cdc_cmd_configure_endpoints(struct xhci_cdc_net *net) {
 static void cdc_net_free(struct xhci_cdc_net *net) {
   if (net == NULL)
     return;
-  if (net->input_ctx != NULL)
-    dma_free(net->input_ctx, net->ctrl->context_size * 33);
-  if (net->device_ctx != NULL)
-    dma_free(net->device_ctx, net->ctrl->context_size * 32);
+  if (net->ctrl != NULL) {
+    if (net->input_ctx != NULL)
+      dma_free(net->input_ctx, net->ctrl->context_size * 33);
+    if (net->device_ctx != NULL)
+      dma_free(net->device_ctx, net->ctrl->context_size * 32);
+  }
   if (net->ep0.trbs != NULL)
     dma_free(net->ep0.trbs, net->ep0.size * sizeof(struct xhci_trb));
   if (net->bulk_in.trbs != NULL)
@@ -2294,10 +2298,12 @@ static bool usb_nic_ctrl_cb(struct usb_nic *nic, uint8_t request_type,
 static void usb_nic_free(struct xhci_usb_nic *net) {
   if (net == NULL)
     return;
-  if (net->input_ctx != NULL)
-    dma_free(net->input_ctx, net->ctrl->context_size * 33);
-  if (net->device_ctx != NULL)
-    dma_free(net->device_ctx, net->ctrl->context_size * 32);
+  if (net->ctrl != NULL) {
+    if (net->input_ctx != NULL)
+      dma_free(net->input_ctx, net->ctrl->context_size * 33);
+    if (net->device_ctx != NULL)
+      dma_free(net->device_ctx, net->ctrl->context_size * 32);
+  }
   if (net->ep0.trbs != NULL)
     dma_free(net->ep0.trbs, net->ep0.size * sizeof(struct xhci_trb));
   if (net->bulk_in.trbs != NULL)
@@ -2967,10 +2973,12 @@ static void hub_free(struct xhci_hub *hub) {
     dma_free(hub->dma_buf, 4096);
   if (hub->ep0.trbs != NULL)
     dma_free(hub->ep0.trbs, hub->ep0.size * sizeof(struct xhci_trb));
-  if (hub->input_ctx != NULL)
-    dma_free(hub->input_ctx, hub->ctrl->context_size * 33);
-  if (hub->device_ctx != NULL)
-    dma_free(hub->device_ctx, hub->ctrl->context_size * 32);
+  if (hub->ctrl != NULL) {
+    if (hub->input_ctx != NULL)
+      dma_free(hub->input_ctx, hub->ctrl->context_size * 33);
+    if (hub->device_ctx != NULL)
+      dma_free(hub->device_ctx, hub->ctrl->context_size * 32);
+  }
   kfree(hub);
 }
 
