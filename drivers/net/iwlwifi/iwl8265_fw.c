@@ -136,6 +136,42 @@ int iwl_fw_parse(const void *data, size_t size, struct iwl_fw_summary *out) {
         local.has_phy_sku = 1;
       }
       break;
+    case IWL_UCODE_TLV_INIT_ERRLOG_PTR:
+      if (length == 4) {
+        local.init_errlog_ptr = rd_le32(buf + payload);
+        local.has_init_errlog_ptr = 1;
+      }
+      break;
+    case IWL_UCODE_TLV_RUNT_ERRLOG_PTR:
+      if (length == 4) {
+        local.runt_errlog_ptr = rd_le32(buf + payload);
+        local.has_runt_errlog_ptr = 1;
+      }
+      break;
+    case IWL_UCODE_TLV_INIT_EVTLOG_PTR:
+      if (length == 4) {
+        local.init_evtlog_ptr = rd_le32(buf + payload);
+        local.has_init_evtlog_ptr = 1;
+      }
+      break;
+    case IWL_UCODE_TLV_RUNT_EVTLOG_PTR:
+      if (length == 4) {
+        local.runt_evtlog_ptr = rd_le32(buf + payload);
+        local.has_runt_evtlog_ptr = 1;
+      }
+      break;
+    case IWL_UCODE_TLV_INIT_EVTLOG_SIZE:
+      if (length == 4) {
+        local.init_evtlog_size = rd_le32(buf + payload);
+        local.has_init_evtlog_size = 1;
+      }
+      break;
+    case IWL_UCODE_TLV_RUNT_EVTLOG_SIZE:
+      if (length == 4) {
+        local.runt_evtlog_size = rd_le32(buf + payload);
+        local.has_runt_evtlog_size = 1;
+      }
+      break;
     default:
       break;
     }

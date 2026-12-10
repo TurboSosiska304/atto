@@ -29,6 +29,13 @@
 #define IWL_UCODE_TLV_NUM_OF_CPU 27U
 #define IWL_UCODE_TLV_FW_VERSION 36U
 #define IWL_UCODE_TLV_PHY_SKU 23U
+/* Error/event log pointers (SRAM addresses). */
+#define IWL_UCODE_TLV_RUNT_ERRLOG_PTR 10U
+#define IWL_UCODE_TLV_INIT_ERRLOG_PTR 13U
+#define IWL_UCODE_TLV_RUNT_EVTLOG_PTR 8U
+#define IWL_UCODE_TLV_INIT_EVTLOG_PTR 11U
+#define IWL_UCODE_TLV_RUNT_EVTLOG_SIZE 9U
+#define IWL_UCODE_TLV_INIT_EVTLOG_SIZE 12U
 #define IWL_UCODE_TLV_SEC_RT 19U
 #define IWL_UCODE_TLV_SEC_INIT 20U
 #define IWL_UCODE_TLV_SEC_WOWLAN 21U
@@ -76,6 +83,18 @@ struct iwl_fw_summary {
   uint32_t fw_ver_api;
   uint32_t phy_sku;
   uint8_t has_phy_sku;
+  uint32_t init_errlog_ptr;
+  uint32_t init_evtlog_ptr;
+  uint32_t init_evtlog_size;
+  uint32_t runt_errlog_ptr;
+  uint32_t runt_evtlog_ptr;
+  uint32_t runt_evtlog_size;
+  uint8_t has_init_errlog_ptr;
+  uint8_t has_init_evtlog_ptr;
+  uint8_t has_init_evtlog_size;
+  uint8_t has_runt_errlog_ptr;
+  uint8_t has_runt_evtlog_ptr;
+  uint8_t has_runt_evtlog_size;
   char human_readable[65];
 };
 
