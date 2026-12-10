@@ -70,6 +70,7 @@
 #define SYS_atto_dns_resolve 500
 #define SYS_atto_dns_query 501
 #define SYS_atto_dhcp 502
+#define SYS_atto_wifi 503
 
 static inline long syscall0(long n) {
   long ret;
@@ -418,6 +419,10 @@ int dns_resolve(const char *name, uint32_t *address) {
 int dns_query(const char *name, uint32_t server, uint32_t *address) {
   return (int)syscall3(SYS_atto_dns_query, (long)name, (long)server,
                        (long)address);
+}
+
+int atto_wifi(int cmd) {
+  return (int)syscall1(SYS_atto_wifi, (long)cmd);
 }
 
 int fcntl(int fd, int cmd, long arg) {

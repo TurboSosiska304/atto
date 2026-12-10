@@ -29,6 +29,16 @@ option(ATTO_TEST_SMP "Run SMP stress self-test during boot" OFF)
 option(ATTO_TEST_SMP_LONG "Run the one-hour SMP stress at boot" OFF)
 
 option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
+option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
+set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
+set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
+
+option(ATTO_IWM_OPENBSD_PORT "Build OpenBSD iwm compat layer (WIP, OFF)" OFF)
+option(ATTO_ACPI_AML_WALK "Walk DSDT/SSDT AML for device discovery" ON)
+set(_ATTO_IWLWIFI_FW_DEP)
+if(ATTO_IWLWIFI_FIRMWARE)
+  set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
+endif()
 option(ATTO_RUST_NET80211 "Build and link the experimental Rust net80211 leaf" OFF)
 set(ATTO_CARGO_EXECUTABLE "cargo" CACHE STRING "Cargo executable for Rust leaf modules")
 set(ATTO_CARGO_TOOLCHAIN "+1.98.1" CACHE STRING
@@ -172,6 +182,9 @@ if(ATTO_RUST_NET80211)
   target_sources(atto.elf PRIVATE net/net80211_rust.c)
   target_link_libraries(atto.elf PRIVATE "${ATTO_NET80211_LIB}")
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_RUST_NET80211=1)
+  endif()
+  if(ATTO_ACPI_AML_WALK)
+    target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_AML_WALK=1)
 endif()
 
 target_include_directories(atto.elf PRIVATE
@@ -200,6 +213,36 @@ target_compile_options(atto.elf PRIVATE
   -Wextra
   -Werror
 )
+
+if(ATTO_IWLWIFI)
+  target_sources(atto.elf PRIVATE
+    drivers/net/iwlwifi/iwl8265.c
+    drivers/net/iwlwifi/iwl8265_fw.c
+    drivers/third_party/openbsd-iwm/iwm_8265_port.c)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_IWLWIFI=1)
+  target_compile_definitions(atto.elf PRIVATE
+    CONFIG_ATTO_IWLWIFI_FIRMWARE_NAME=${ATTO_IWLWIFI_FIRMWARE_NAME})
+  if(ATTO_IWLWIFI_FIRMWARE)
+    target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_IWLWIFI_FIRMWARE=1)
+  endif()
+endif()
+
+if(ATTO_IWM_OPENBSD_PORT)
+  # WIP: if_iwm.c wired for opt-in port build; net80211/ifnet paths are
+  # guarded/stubbed under IWM_ATTO_HW_ONLY. See README.atto.
+  target_sources(atto.elf PRIVATE
+    drivers/third_party/openbsd-iwm/iwm_atto_compat.c
+    drivers/third_party/openbsd-iwm/if_iwm.c)
+  target_include_directories(atto.elf PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm/compat)
+  target_compile_definitions(atto.elf PRIVATE IWM_ATTO_HW_ONLY=1)
+  # Vendored OpenBSD source: show all errors in one pass; do not let upstream
+  # warning style mask real port errors. atto-owned compat stays -Werror.
+  set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm/if_iwm.c
+    PROPERTIES COMPILE_OPTIONS "-w;-ferror-limit=0")
+endif()
 
 if(ATTO_TEST_PANIC)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_PANIC=1)
@@ -875,6 +918,7 @@ add_custom_command(
   VERBATIM
 )
 
+
 set(ATTO_INITRAMFS "${CMAKE_BINARY_DIR}/initramfs.cpio")
 set(ATTO_INITRAMFS_ROOT "${CMAKE_BINARY_DIR}/initramfs-root")
 file(GLOB_RECURSE ATTO_INITRAMFS_FILES CONFIGURE_DEPENDS
@@ -986,10 +1030,15 @@ add_custom_command(
           "${ATTO_DASH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dash"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/install-iwlwifi-firmware.sh"
+          "${ATTO_IWLWIFI_FIRMWARE}"
+          "${ATTO_INITRAMFS_ROOT}"
+          "${ATTO_IWLWIFI_FIRMWARE_NAME}"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${ATTO_INITRAMFS_ROOT}"
           "${ATTO_INITRAMFS}"
   DEPENDS ${ATTO_INITRAMFS_FILES}
+          ${_ATTO_IWLWIFI_FW_DEP}
           "${ATTO_INIT_ELF}"
           "${ATTO_SH_ELF}"
           "${ATTO_HELLO_ELF}"
@@ -1189,6 +1238,11 @@ add_custom_target(static-analysis
 add_custom_target(net-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/net-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(wifi-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/wifi-check.sh"
   USES_TERMINAL
 )
 

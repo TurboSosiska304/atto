@@ -44,6 +44,11 @@ boot)
     cat "$log" >&2
     exit 1
   fi
+  if ! grep -q "atto: iwl8265 not found (expected 8086:24fd)" "$log"; then
+    echo "smoke: iwl8265 probe marker missing (driver not built?)" >&2
+    cat "$log" >&2
+    exit 1
+  fi
   ;;
 panic)
   if ! grep -q "PANIC: panic self-test" "$log"; then

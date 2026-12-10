@@ -28,6 +28,10 @@
 #include <atto/vfs.h>
 #include <atto/wait.h>
 
+#ifdef CONFIG_ATTO_IWLWIFI
+#include <atto/iwl8265.h>
+#endif
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -1223,6 +1227,28 @@ static int64_t syscall_accept(uint64_t fd, void *user,
   }
 
   return new_fd;
+}
+
+static int syscall_atto_wifi(uint64_t cmd) {
+#ifdef CONFIG_ATTO_IWLWIFI
+  switch (cmd) {
+  case ATTO_WIFI_CMD_INIT:
+    if (iwl8265_init())
+      return 0;
+    return -ENODEV;
+  case ATTO_WIFI_CMD_DIAG:
+    iwl8265_diag();
+    return 0;
+  case ATTO_WIFI_CMD_PATH:
+    printk("atto: iwl8265 firmware_path=%s\n", iwl8265_firmware_path_name());
+    return 0;
+  default:
+    return -EINVAL;
+  }
+#else
+  (void)cmd;
+  return -ENOSYS;
+#endif
 }
 
 static int64_t syscall_dhcp(void *user_ip, void *user_netmask,
@@ -3056,6 +3082,9 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
                        (void *)frame->arg3, (void *)frame->arg4,
                        (const char *)frame->arg5);
+    break;
+  case SYS_atto_wifi:
+    ret = syscall_atto_wifi(frame->arg1);
     break;
   default:
     ret = -ENOSYS;
