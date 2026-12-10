@@ -1159,6 +1159,24 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
 
   iwl_write32(dev, IWM_CSR_INT, ~0U);
 
+  /*
+   * OpenBSD iwm_start_hw() (if_iwm.c v1.419, ~2055-2061): after
+   * iwm_prepare_card_hw() (and 9000-only persistence clear, N/A for 8265),
+   * reset device then delay 5ms before iwm_apm_init(). No other steps
+   * between reset and apm_init.
+   */
+  {
+    uint32_t reset_before = iwl_read32(dev, IWM_CSR_RESET);
+    volatile uint32_t delay;
+
+    iwl_write32(dev, IWM_CSR_RESET, IWM_CSR_RESET_REG_FLAG_SW_RESET);
+    for (delay = 0; delay < 5000000U; delay++)
+      cpu_relax();
+    printk("atto: iwl8265 sw_reset done reset=0x%x->0x%x\n",
+           (unsigned int)reset_before,
+           (unsigned int)iwl_read32(dev, IWM_CSR_RESET));
+  }
+
   if (!iwl8265_apm_init(dev)) {
     printk("atto: iwl8265 start_fw: apm init failed\n");
     return -ETIMEDOUT;
