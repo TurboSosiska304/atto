@@ -348,9 +348,18 @@ struct aml_device_state {
   uint8_t cid_count;
   char uid[16];
   uint64_t adr;
+  uint64_t sta;
   bool has_adr;
+  bool has_sta;
   bool crs_static;
   bool crs_method;
+  bool hid_method;
+  bool cid_method;
+  bool uid_method;
+  bool adr_method;
+  bool sta_method;
+  uint8_t crs_data[ACPI_AML_CRS_MAX];
+  uint8_t crs_len;
 };
 
 static void aml_device_init(struct aml_device_state *dev, const char *path) {
@@ -376,7 +385,19 @@ static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
     aml_copy(info.cids[i], sizeof(info.cids[i]), dev->cids[i]);
   aml_copy(info.uid, sizeof(info.uid), dev->uid);
   info.adr = dev->adr;
+  info.sta = dev->sta;
   info.has_adr = dev->has_adr;
+  info.has_sta = dev->has_sta;
+  info.hid_method = dev->hid_method;
+  info.cid_method = dev->cid_method;
+  info.uid_method = dev->uid_method;
+  info.adr_method = dev->adr_method;
+  info.sta_method = dev->sta_method;
+  info.crs_method = dev->crs_method;
+  info.crs_static = dev->crs_static;
+  info.crs_len = dev->crs_len;
+  for (i = 0; i < dev->crs_len && i < ACPI_AML_CRS_MAX; i++)
+    info.crs_data[i] = dev->crs_data[i];
   if (dev->crs_method)
     info.crs = "method";
   else if (dev->crs_static)
@@ -482,7 +503,9 @@ static bool aml_parse_package_ids(const uint8_t *buf, size_t len, size_t op_off,
 
 static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
                                 bool *is_buffer, uint64_t *int_value,
-                                bool *is_int, char *str_value, size_t str_len) {
+                                bool *is_int, char *str_value, size_t str_len,
+                                uint8_t *buf_out, size_t buf_out_cap,
+                                uint8_t *buf_out_len) {
   uint8_t op;
   uint64_t v;
 
@@ -494,6 +517,8 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
     *int_value = 0;
   if (str_value != NULL && str_len > 0)
     str_value[0] = '\0';
+  if (buf_out_len != NULL)
+    *buf_out_len = 0;
   if (buf == NULL || off == NULL || *off >= len)
     return false;
   op = buf[*off];
@@ -542,6 +567,15 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
         return false;
       if (is_buffer)
         *is_buffer = true;
+      if (buf_out != NULL && buf_out_len != NULL && buf_out_cap > 0) {
+        size_t copy = (size_t)buf_size;
+
+        if (copy > buf_out_cap)
+          copy = buf_out_cap;
+        for (size_t bi = 0; bi < copy; bi++)
+          buf_out[bi] = buf[inner + bi];
+        *buf_out_len = (uint8_t)copy;
+      }
     }
     /* Package/VarPackage/Buffer: skip whole object by PkgLength. */
     *off = start + 1 + pkg_len;
@@ -584,6 +618,11 @@ static void aml_apply_name(struct aml_device_state *dev, const char *seg,
     if (is_int) {
       dev->adr = int_value;
       dev->has_adr = true;
+    }
+  } else if (aml_streq(seg, "_STA")) {
+    if (is_int) {
+      dev->sta = int_value;
+      dev->has_sta = true;
     }
   } else if (aml_streq(seg, "_CRS")) {
     if (is_buffer)
@@ -721,8 +760,12 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       if (dev_state != NULL &&
           (aml_streq(seg, "_HID") || aml_streq(seg, "_CID") ||
            aml_streq(seg, "_UID") || aml_streq(seg, "_ADR") ||
-           aml_streq(seg, "_CRS"))) {
+           aml_streq(seg, "_STA") || aml_streq(seg, "_CRS"))) {
+        uint8_t crs_buf[ACPI_AML_CRS_MAX];
+        uint8_t crs_len = 0;
+
         aml_memset(str_value, 0, sizeof(str_value));
+        aml_memset(crs_buf, 0, sizeof(crs_buf));
         if (val_off < end && (buf[val_off] == 0x12U || buf[val_off] == 0x13U) &&
             (aml_streq(seg, "_CID") || aml_streq(seg, "_HID") ||
              aml_streq(seg, "_UID"))) {
@@ -746,9 +789,17 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           }
         }
         if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
-                                &is_int, str_value, sizeof(str_value))) {
+                                &is_int, str_value, sizeof(str_value), crs_buf,
+                                sizeof(crs_buf), &crs_len)) {
           aml_apply_name(dev_state, seg, is_buffer, int_value, is_int,
                          str_value);
+          if (aml_streq(seg, "_CRS") && is_buffer && crs_len > 0) {
+            uint8_t k;
+
+            dev_state->crs_len = crs_len;
+            for (k = 0; k < crs_len; k++)
+              dev_state->crs_data[k] = crs_buf[k];
+          }
           stats->objects++;
           i = val_off;
           continue;
@@ -759,7 +810,8 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
 
       aml_memset(str_value, 0, sizeof(str_value));
       if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
-                              &is_int, str_value, sizeof(str_value))) {
+                              &is_int, str_value, sizeof(str_value), NULL, 0,
+                              NULL)) {
         stats->objects++;
         i = val_off;
         continue;
@@ -1015,10 +1067,18 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       if (name_len != 0 && dev_state != NULL) {
         aml_join_path(full, sizeof(full), scope_path, name);
         if (aml_last_seg(full, seg)) {
-          if (aml_streq(seg, "_CRS")) {
+          if (aml_streq(seg, "_CRS"))
             dev_state->crs_method = true;
-          }
-          /* Method-backed _HID/_CID/_UID/_ADR: recorded by absence. */
+          else if (aml_streq(seg, "_HID"))
+            dev_state->hid_method = true;
+          else if (aml_streq(seg, "_CID"))
+            dev_state->cid_method = true;
+          else if (aml_streq(seg, "_UID"))
+            dev_state->uid_method = true;
+          else if (aml_streq(seg, "_ADR"))
+            dev_state->adr_method = true;
+          else if (aml_streq(seg, "_STA"))
+            dev_state->sta_method = true;
         }
       }
       stats->objects++;

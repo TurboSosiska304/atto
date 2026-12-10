@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/acpi.h>
+#include <atto/acpi_ec.h>
+#include <atto/acpi_pm.h>
+#include <atto/acpi_sci.h>
 #include <atto/ahci.h>
 #include <atto/audio.h>
 #include <atto/block.h>
@@ -328,6 +332,12 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: pci devices=%u\n", (unsigned int)pci_device_count());
   else
     printk("atto: no pci devices\n");
+
+  (void)acpi_ec_init();
+  (void)acpi_sci_init();
+  (void)acpi_pm_init();
+  acpi_power_diag();
+  acpi_pm_diag();
 
   (void)i2c_hid_touchpad_init();
 

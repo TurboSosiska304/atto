@@ -20,6 +20,7 @@ struct acpi_aml_walk_stats {
 };
 
 #define ACPI_AML_MAX_CIDS 4
+#define ACPI_AML_CRS_MAX 32
 
 struct acpi_aml_device_info {
   char path[96];
@@ -29,7 +30,18 @@ struct acpi_aml_device_info {
   uint8_t cid_count;
   char uid[16];
   uint64_t adr;
+  uint64_t sta;
   bool has_adr;
+  bool has_sta;
+  bool hid_method;
+  bool cid_method;
+  bool uid_method;
+  bool adr_method;
+  bool sta_method;
+  bool crs_method;
+  bool crs_static;
+  uint8_t crs_data[ACPI_AML_CRS_MAX];
+  uint8_t crs_len;
   const char *crs; /* "static", "method", or "none" */
 };
 
