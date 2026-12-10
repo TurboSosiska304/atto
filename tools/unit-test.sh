@@ -6,20 +6,40 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${1:-$(mktemp -d "${TMPDIR:-/tmp}/atto-unit-tests.XXXXXX")}"
+BUILD_DIR=""
+SANITIZE="${ATTO_HOST_TEST_SANITIZERS:-OFF}"
+KEEP_DIR=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --sanitize)
+      SANITIZE=ON
+      ;;
+    *)
+      if [ -z "$BUILD_DIR" ]; then
+        BUILD_DIR="$arg"
+        KEEP_DIR=1
+      else
+        echo "usage: $0 [build-dir] [--sanitize]" >&2
+        exit 2
+      fi
+      ;;
+  esac
+done
+
+BUILD_DIR="${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/atto-unit-tests.XXXXXX")}"
 
 cleanup() {
-  if [ -z "${1:-}" ] && [ "${BUILD_DIR#${TMPDIR:-/tmp}/atto-unit-tests.}" != "$BUILD_DIR" ]; then
-    rm -rf "$BUILD_DIR"
-  fi
+  rm -rf "$BUILD_DIR"
 }
 
-if [ -z "${1:-}" ]; then
+if [ "$KEEP_DIR" -eq 0 ]; then
   trap cleanup EXIT
 fi
 
 cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DATTO_BUILD_HOST_TESTS=ON \
+  -DATTO_HOST_TEST_SANITIZERS="$SANITIZE" \
   -DCMAKE_BUILD_TYPE=Debug
 cmake --build "$BUILD_DIR"
 ctest --test-dir "$BUILD_DIR" --output-on-failure

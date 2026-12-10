@@ -38,6 +38,9 @@ jobs:
       - name: Unit tests
         run: ./tools/unit-test.sh
 
+      - name: Unit tests (ASan/UBSan)
+        run: ./tools/unit-test.sh build/host-tests-asan --sanitize
+
       - name: Build USB image (x86_64-debug)
         run: cmake --build --preset x86_64-debug --target usb-image
 
