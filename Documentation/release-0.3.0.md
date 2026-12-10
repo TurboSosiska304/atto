@@ -112,17 +112,25 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   initialisation path. ACPI `_CRS` resolution, HIDI2C probing and the input
   mapping (multitouch, click, two-finger scroll) are still in progress; the
   PS/2 mouse remains the working pointer and is never disabled.
-- USB NIC (RTL8153, AX88179) is not shipped in 0.3.0. Only the 0.2.0 RNDIS
-  path exists.
-- Power management is partially landed: FADT parsing and power-device
-  diagnostics (`atto: acpi fadt`, `atto: power dev`) exist, but there is no EC
-  driver, no battery/AC/thermal/lid reporting and no S3 suspend/resume. The
-  kernel refuses to suspend rather than attempting a partial path.
+- USB NIC drivers for RTL8153 and AX88179 are present as code: shared xHCI
+  bulk glue, netdev registration, RX/TX and hotplug teardown, with vendored
+  register headers from OpenBSD (`ure`, `axen`) under `drivers/third_party/`.
+  They are **hardware-unverified**; QEMU models neither chip, so no DHCP/TCP
+  result is claimed.
+- Power management is partially landed: FADT parsing, power-device
+  diagnostics, an ACPI EC driver with bounded transactions, SCI/GPE dispatch
+  with ACPI mode enable, and S3 save/restore hook scaffolding. Battery/AC
+  values are only static `_STA` presence plus raw EC bytes (vendor-specific,
+  not interpreted); lid state remains unknown without `_LID`/GPE/GPIO data.
+  S3 entry is refused until `\_S3` `SLP_TYP` can be evaluated.
 - Per-push CI and nightly run the build matrix, four L2 variants, host unit
   tests, static analysis and a long SMP check. Static analysis found a real
   out-of-bounds write in the signal table (`NSIG` 64 versus 32 handler slots);
   it is fixed by rejecting signal numbers `>= ATTO_NSIG` until the table and
-  its allocator sizing can grow together.
+  its allocator sizing can grow together. CI also exposed a real PT_INTERP
+  portability bug: `interpmain` was built as PIE on default-PIE toolchains and
+  the kernel double-biased ET_DYN images whose PT_LOAD vaddrs were not zero
+  based; both the build flag and the load-bias computation are fixed.
 
 ### Known limitations
 
