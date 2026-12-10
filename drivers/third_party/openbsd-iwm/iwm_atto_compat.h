@@ -139,6 +139,13 @@ void iwm_atto_delay_us(uint32_t us);
 #define nitems(_a) (sizeof((_a)) / sizeof((_a)[0]))
 #endif
 
+#ifndef __packed
+#define __packed __attribute__((__packed__))
+#endif
+#ifndef __aligned
+#define __aligned(x) __attribute__((__aligned__(x)))
+#endif
+
 #define M_DEVBUF 0
 #define M_NOWAIT 0
 #define M_ZERO 1
@@ -167,6 +174,21 @@ static inline void iwm_free(void *p, int type, size_t size) {
 #define letoh16(x) (x)
 #define letoh32(x) (x)
 #define letoh64(x) (x)
+#define le16toh(x) (x)
+#define le32toh(x) (x)
+#define le64toh(x) (x)
+#define htobe32(x) (x)
+#define betoh32(x) (x)
+
+#ifndef ETHER_ADDR_LEN
+#define ETHER_ADDR_LEN 6
+#endif
+#ifndef IEEE80211_NWID_LEN
+#define IEEE80211_NWID_LEN 32
+#endif
+#ifndef IEEE80211_ADDR_LEN
+#define IEEE80211_ADDR_LEN 6
+#endif
 
 #define KASSERT(x)                                                             \
   do {                                                                         \

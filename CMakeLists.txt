@@ -185,11 +185,11 @@ if(ATTO_IWLWIFI)
 endif()
 
 if(ATTO_IWM_OPENBSD_PORT)
-  # WIP intermediate state: compat layer compiles; vendored if_iwm.c is NOT
-  # wired yet because OpenBSD net80211/ifnet/bus_dma/task subsystem shims are
-  # incomplete. See drivers/third_party/openbsd-iwm/README.atto.
+  # WIP: if_iwm.c wired for opt-in port build; net80211/ifnet paths are
+  # guarded/stubbed under IWM_ATTO_HW_ONLY. See README.atto.
   target_sources(atto.elf PRIVATE
-    drivers/third_party/openbsd-iwm/iwm_atto_compat.c)
+    drivers/third_party/openbsd-iwm/iwm_atto_compat.c
+    drivers/third_party/openbsd-iwm/if_iwm.c)
   target_include_directories(atto.elf PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm/compat)
