@@ -24,6 +24,9 @@ add_executable(atto-unit-tests
   test_hid_report.c
   test_acpi_aml.c
   test_usb_nic_parse.c
+  test_acpi_power.c
+  test_acpi_ec.c
+  test_acpi_sci.c
   test_dns_parse.c
   test_dhcp_parse.c
   test_partition_parse.c
