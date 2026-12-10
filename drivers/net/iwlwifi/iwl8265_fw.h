@@ -127,6 +127,28 @@ int iwl_fw_collect_sections(const void *image, size_t size,
  */
 bool iwl_fw_section_matches(uint32_t section_type, uint32_t want_type);
 
+#define IWL_FW_CPU1_CPU2_SEPARATOR 0xFFFFCCCCU
+#define IWL_FW_PAGING_SEPARATOR 0xAAAABBBBU
+
+enum iwl_fw_section_action {
+  IWL_FW_SECTION_LOAD = 0,
+  IWL_FW_SECTION_SKIP = 1,
+  IWL_FW_SECTION_STOP_CPU1_CPU2 = 2,
+  IWL_FW_SECTION_STOP_PAGING = 3,
+  IWL_FW_SECTION_STOP_NULL = 4,
+};
+
+/*
+ * Classify a firmware section for the 8000-family CPU loader.
+ *
+ * Separators are checked before type filtering, matching OpenBSD
+ * iwm_load_cpu_sections_8000() (if_iwm.c v1.419).
+ */
+enum iwl_fw_section_action iwl_fw_classify_cpu_section(uint32_t offset,
+                                                       uint32_t type,
+                                                       uint32_t want_type,
+                                                       bool has_data);
+
 /* Return number of DMA chunks needed for a byte count (pure/testable). */
 uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
 

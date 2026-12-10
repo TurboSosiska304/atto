@@ -40,6 +40,7 @@ void test_iwl_fw_truncated_header(void);
 void test_iwl_fw_truncated_tlv(void);
 void test_iwl_fw_trailing_garbage(void);
 void test_iwl_fw_padding_at_end(void);
+void test_iwl_fw_cpu_loader_stops_at_separators(void);
 void test_iwl_fw_path_default(void);
 void test_iwl_fw_version_and_sections(void);
 void test_iwl_fw_collect_sections(void);
@@ -122,6 +123,7 @@ int main(void) {
   RUN_TEST(test_iwl_fw_truncated_tlv);
   RUN_TEST(test_iwl_fw_trailing_garbage);
   RUN_TEST(test_iwl_fw_padding_at_end);
+  RUN_TEST(test_iwl_fw_cpu_loader_stops_at_separators);
   RUN_TEST(test_iwl_fw_path_default);
   RUN_TEST(test_iwl_fw_version_and_sections);
   RUN_TEST(test_iwl_fw_collect_sections);

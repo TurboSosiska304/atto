@@ -414,3 +414,50 @@ void test_iwl_fw_padding_at_end(void) {
       0, iwl_fw_parse(img, sizeof(struct iwl_ucode_tlv_header) + 12, &s));
   TEST_ASSERT_EQ_UINT(1, s.tlv_count);
 }
+
+void test_iwl_fw_cpu_loader_stops_at_separators(void) {
+  /* CPU1/CPU2 separator stops loading (checked before type filter). */
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_STOP_CPU1_CPU2,
+                     iwl_fw_classify_cpu_section(IWL_FW_CPU1_CPU2_SEPARATOR,
+                                                 IWL_UCODE_TLV_SEC_RT,
+                                                 IWL_UCODE_TLV_SEC_RT, true));
+  /* Paging separator stops loading. */
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_STOP_PAGING,
+                     iwl_fw_classify_cpu_section(IWL_FW_PAGING_SEPARATOR,
+                                                 IWL_UCODE_TLV_SEC_RT,
+                                                 IWL_UCODE_TLV_SEC_RT, true));
+  /* Non-matching type is skipped (not loaded). */
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_SKIP,
+                     iwl_fw_classify_cpu_section(0x1000, IWL_UCODE_TLV_SEC_INIT,
+                                                 IWL_UCODE_TLV_SEC_RT, true));
+  /* Matching CPU section is loaded. */
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_LOAD,
+                     iwl_fw_classify_cpu_section(0x1000, IWL_UCODE_TLV_SEC_RT,
+                                                 IWL_UCODE_TLV_SEC_RT, true));
+
+  /* Sequence model: paging separator must prevent loading paging data. */
+  {
+    struct {
+      uint32_t offset;
+      uint32_t type;
+      bool has_data;
+    } secs[] = {
+        {0x00010000U, IWL_UCODE_TLV_SEC_RT, true},
+        {IWL_FW_PAGING_SEPARATOR, IWL_UCODE_TLV_SEC_RT, true},
+        {0x80458000U, IWL_UCODE_TLV_SEC_RT,
+         true}, /* paging data - must not be CPU-loaded */
+    };
+    enum iwl_fw_section_action a0 = iwl_fw_classify_cpu_section(
+        secs[0].offset, secs[0].type, IWL_UCODE_TLV_SEC_RT, secs[0].has_data);
+    enum iwl_fw_section_action a1 = iwl_fw_classify_cpu_section(
+        secs[1].offset, secs[1].type, IWL_UCODE_TLV_SEC_RT, secs[1].has_data);
+
+    /* a2 would classify as LOAD if evaluated, but loader breaks at a1. */
+    TEST_ASSERT_EQ_INT(IWL_FW_SECTION_LOAD, a0);
+    TEST_ASSERT_EQ_INT(IWL_FW_SECTION_STOP_PAGING, a1);
+    TEST_ASSERT_EQ_INT(IWL_FW_SECTION_LOAD,
+                       iwl_fw_classify_cpu_section(secs[2].offset, secs[2].type,
+                                                   IWL_UCODE_TLV_SEC_RT,
+                                                   secs[2].has_data));
+  }
+}

@@ -766,15 +766,44 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
     uint32_t type = dev->sections[i].type;
     int rc;
 
-    if (!iwl_fw_section_matches(type, want_type))
-      continue;
+    /* Reference: OpenBSD iwm_load_cpu_sections_8000() (if_iwm.c v1.419):
+     * separator entries delimit CPU1/CPU2 and paging; break before loading.
+     * Check separators before type filtering so a separator is never skipped.
+     */
+    {
+      enum iwl_fw_section_action action =
+          iwl_fw_classify_cpu_section(offset, type, want_type, data != NULL);
 
-    last = i;
-    if (data == NULL || offset == IWM_CPU1_CPU2_SEPARATOR_SECTION ||
-        offset == IWM_PAGING_SEPARATOR_SECTION)
-      break;
+      if (action == IWL_FW_SECTION_STOP_CPU1_CPU2) {
+        last = i;
+        printk("atto: iwl8265 ucode section cpu=%d idx=%u type=0x%x off=0x%x "
+               "len=%u kind=cpu1_cpu2_separator\n",
+               cpu, (unsigned int)i, (unsigned int)type, (unsigned int)offset,
+               (unsigned int)dlen);
+        break;
+      }
+      if (action == IWL_FW_SECTION_STOP_PAGING) {
+        last = i;
+        printk("atto: iwl8265 ucode section cpu=%d idx=%u type=0x%x off=0x%x "
+               "len=%u kind=paging_separator\n",
+               cpu, (unsigned int)i, (unsigned int)type, (unsigned int)offset,
+               (unsigned int)dlen);
+        break;
+      }
+      if (action == IWL_FW_SECTION_SKIP)
+        continue;
+      last = i;
+      if (action == IWL_FW_SECTION_STOP_NULL) {
+        printk("atto: iwl8265 ucode section cpu=%d idx=%u type=0x%x off=0x%x "
+               "len=%u kind=null_data\n",
+               cpu, (unsigned int)i, (unsigned int)type, (unsigned int)offset,
+               (unsigned int)dlen);
+        break;
+      }
+    }
+
     printk("atto: iwl8265 ucode section cpu=%d idx=%u type=0x%x off=0x%x "
-           "dst=0x%x len=%u chunks=%u\n",
+           "dst=0x%x len=%u chunks=%u kind=cpu\n",
            cpu, (unsigned int)i, (unsigned int)type, (unsigned int)offset,
            (unsigned int)offset, (unsigned int)dlen,
            (unsigned int)iwl_fw_chunk_count(dlen, IWM_FH_MEM_TB_MAX_LENGTH));
