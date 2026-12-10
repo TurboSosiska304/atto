@@ -4,6 +4,7 @@
 
 #include <atto/acpi.h>
 #include <atto/acpi_ec.h>
+#include <atto/acpi_pm.h>
 #include <atto/acpi_sci.h>
 #include <atto/ahci.h>
 #include <atto/audio.h>
@@ -332,9 +333,11 @@ void kernel_main(const struct boot_info *info) {
   else
     printk("atto: no pci devices\n");
 
-  acpi_power_diag();
   (void)acpi_ec_init();
   (void)acpi_sci_init();
+  (void)acpi_pm_init();
+  acpi_power_diag();
+  acpi_pm_diag();
 
   (void)i2c_hid_touchpad_init();
 
