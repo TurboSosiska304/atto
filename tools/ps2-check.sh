@@ -19,7 +19,14 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 (
-  sleep 4
+  for _ in $(seq 1 120); do
+    if grep -q "atto: ps2 kbd ready" "$log" 2>/dev/null &&
+       grep -q "atto# " "$log" 2>/dev/null; then
+      break
+    fi
+    sleep 0.25
+  done
+  sleep 0.5
   printf 'sendkey p\n'
   printf 'sendkey w\n'
   printf 'sendkey d\n'
@@ -32,7 +39,7 @@ trap cleanup EXIT HUP INT TERM
   printf 'sendkey ret\n'
   sleep 4
   printf 'quit\n'
-) | timeout 30 qemu-system-x86_64 \
+) | timeout 45 qemu-system-x86_64 \
   -M q35 \
   -accel tcg \
   -cpu max \
