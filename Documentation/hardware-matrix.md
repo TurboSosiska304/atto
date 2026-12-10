@@ -66,6 +66,8 @@ Status legend:
 | INIT image load | yes | `FH_UCODE_LOAD_STATUS=0xffffffff`, secure-boot `verf=completed` |
 | Legacy RX ring programming | yes | reference port, `rx armed cfg=0x80501114 wptr=8` |
 | Pre-alive init (apm/config/tx/shadow/host-ready) | yes | `prepare_card_hw nic_ready`, `tx init ok` |
+| Per-type firmware sections | yes | `fw image type=0x14 sections=13`; CPU1/CPU2 + own separators |
+| Ucode error/event log TLV | n/a | image reports `ptr=none`, so no ucode-side log |
 | ALIVE response | no | `alive timeout`, `closed=0`, `fh=0x1(tx0)` |
 | Scan, association, WPA2 | no | not implemented |
 | `wlan0`, DHCP, TCP | no | not implemented |
@@ -85,6 +87,7 @@ is built only when a local `iwlwifi-8265-36.ucode` is supplied.
 | HID report descriptor parser | yes | host unit tests |
 | Multitouch, click, two-finger scroll | untested | implemented via polling, hardware-unverified |
 | PS/2 fallback | yes | PS/2 remains the working pointer |
+| AML device walk on real DSDT | partial | DSDT `first=10 49 ...` is valid AML; SSDT walks stop early |
 
 ## Power
 
@@ -96,6 +99,16 @@ is built only when a local `iwlwifi-8265-36.ucode` is supplied.
 | SCI/GPE dispatch | yes | ACPI mode enabled, handler installed in QEMU |
 | Battery, AC, thermal, lid | no | raw EC bytes logged, not interpreted |
 | S3 suspend/resume | no | entry is refused on purpose (`\_S3` needs AML) |
+
+## Rust net80211 leaf
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Crate builds for `x86_64-unknown-none` | yes | `cargo +1.98.1`, no third-party crates |
+| Frame parse/build, IE, beacon, scan SM | yes | 15 host tests |
+| STA/EAPOL/WPA2/CCMP ABI | yes | 25 host tests, crypto delegated to C callbacks |
+| Links into `atto.elf` (`ATTO_RUST_NET80211=ON`) | yes | `nm` shows `net80211_*` symbols |
+| Drives a real radio | no | no MAC/driver integration yet |
 
 ## How to reproduce
 

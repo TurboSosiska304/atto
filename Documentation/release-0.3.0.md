@@ -97,16 +97,28 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   loader. No loader/signing code ships in 0.3.0. See
   `Documentation/ao-abi.md`.
 
-- Wi-Fi (Intel 8265) hardware bring-up landed but is not complete: PCI probe,
-  BAR0 mapping, MSI, TLV firmware parsing, INIT-image load (verified accepted
-  by the device: `FH_UCODE_LOAD_STATUS=0xffffffff`, secure-boot
-  `verf=completed` on both CPUs), reference-exact legacy RX initialisation
-  (ported from OpenBSD `iwm`, ISC, under `drivers/third_party/openbsd-iwm/`),
-  and the full pre-alive sequence (`apm`, `nic_config`, `rx_init`, `tx_init`,
-  `mac_shadow`, `prepare_card_hw`/`OS_ALIVE`). The ALIVE response has not been
-  observed on the X1 yet, so scan, association, WPA2, DHCP and reconnection
-  are **not** implemented. Intel firmware is not redistributed; the driver
-  only runs when a local firmware file is provided at build time.
+- Wi-Fi (Intel 8265) hardware bring-up landed but is not complete. The whole
+  OpenBSD `iwm` driver (v1.419, ISC), register header (v1.70) and var header
+  are vendored verbatim under `drivers/third_party/openbsd-iwm/`. The
+  pre-alive path is reference-derived: PCI/MSI, TLV parsing, APM
+  (`iwm_apm_init`/`iwm_apm_config` copied verbatim), `nic_config`, legacy RX,
+  TX init, MAC shadow, host-ready (`NIC_READY` + `OS_ALIVE`), INIT image in
+  per-image section lists (CPU1/CPU2 with their own separators), and the
+  bounded alive wait. On the X1 the device accepts and secure-boot verifies
+  the INIT image (`FH_UCODE_LOAD_STATUS=0xffffffff`, `verf=completed`), but
+  the ALIVE notification is never delivered, so scan, association, WPA2,
+  DHCP and reconnection are **not** implemented. The firmware image does not
+  expose error/event-log TLVs, so the ucode cannot be queried that way. Intel
+  firmware is not redistributed; the driver only runs when a local firmware
+  file is provided at build time.
+- A Rust leaf for 802.11 is present: `rust/net80211/` builds for
+  `x86_64-unknown-none` with no third-party crates and links into the kernel
+  behind `ATTO_RUST_NET80211` (off by default). It provides frame parse/build,
+  IE iteration, beacon parsing, a C-driven STA state machine, EAPOL/WPA2
+  handshake state and CCMP header helpers, with crypto and key installation
+  delegated to C callbacks. It does not drive a radio yet.
+- `ATTO_ACPI_AML_WALK` (on by default) allows building fast test images
+  without the DSDT/SSDT walk.
 - I2C touchpad groundwork: LPSS DesignWare I2C controller driver, HID-over-I2C
   helpers, a host-tested HID report-descriptor parser and a non-fatal
   initialisation path. ACPI `_CRS` resolution, HIDI2C probing and the input
