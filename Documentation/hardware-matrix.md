@@ -34,7 +34,7 @@ Status legend:
 | Signals (`rt_sigframe`) | yes | untested | `tools/signal-check.sh` |
 | Job control | yes | untested | `tools/job-control-check.sh` |
 | musl / dash userland | yes | untested | static and dynamic-base tests |
-| File-backed mmap, ET_DYN/PT_INTERP | yes | untested | `tools/interp-check.sh` |
+| File-backed mmap, ET_DYN/PT_INTERP | yes | untested | `tools/interp-check.sh`; ET_DYN bias fixed for default-PIE toolchains |
 | NVMe | yes | yes | X1: `nvme0n1`, 488386 MiB |
 | USB mass storage | yes | yes | X1: 121995264 sectors |
 | PS/2 keyboard and mouse | yes | yes | IRQ1/IRQ12 through the IOAPIC |
@@ -54,8 +54,8 @@ Status legend:
 | L2 virtio / e1000 | yes | untested | four variants in CI and nightly |
 | DHCP renew | yes | untested | `tools/dhcp-renew-check.sh` |
 | RNDIS USB tethering | yes | no | X1 port 15 fails reset |
-| RTL8153 USB NIC | untested | untested | driver not shipped yet |
-| AX88179 USB NIC | untested | untested | driver not shipped yet |
+| RTL8153 USB NIC | untested | untested | driver code shipped, hardware-unverified |
+| AX88179 USB NIC | untested | untested | driver code shipped, hardware-unverified |
 
 ## Wi-Fi (Intel 8265)
 
@@ -79,9 +79,11 @@ is built only when a local `iwlwifi-8265-36.ucode` is supplied.
 | Stage | Status | Notes |
 | --- | --- | --- |
 | LPSS DesignWare I2C controller | untested | driver present |
-| HID-over-I2C descriptor read | untested | needs ACPI `_CRS` resolution |
+| ACPI `_CRS` decode (I2C/MMIO/IRQ/GPIO) | yes | host tests, QEMU walk |
+| PNP0C50 + INT344B resolution | untested | needs a real X1 DSDT |
+| HID-over-I2C descriptor read | untested | probe wired, hardware-unverified |
 | HID report descriptor parser | yes | host unit tests |
-| Multitouch, click, scroll | no | not implemented |
+| Multitouch, click, two-finger scroll | untested | implemented via polling, hardware-unverified |
 | PS/2 fallback | yes | PS/2 remains the working pointer |
 
 ## Power
@@ -90,9 +92,10 @@ is built only when a local `iwlwifi-8265-36.ucode` is supplied.
 | --- | --- | --- |
 | FADT parsing | yes | `atto: acpi fadt ...` |
 | Power-device diagnostics | yes | `atto: power dev ...` |
-| ACPI EC driver | no | in progress |
-| Battery, AC, thermal, lid | no | in progress |
-| S3 suspend/resume | no | entry is refused on purpose |
+| ACPI EC driver | untested | code present, QEMU has no PNP0C09 |
+| SCI/GPE dispatch | yes | ACPI mode enabled, handler installed in QEMU |
+| Battery, AC, thermal, lid | no | raw EC bytes logged, not interpreted |
+| S3 suspend/resume | no | entry is refused on purpose (`\_S3` needs AML) |
 
 ## How to reproduce
 
