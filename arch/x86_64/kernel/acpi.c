@@ -210,15 +210,9 @@ static void acpi_print_aml_dev(void *ctx,
   (void)ctx;
   if (info == NULL)
     return;
-  if (info->has_adr) {
-    printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
-           info->hid[0] != '\0' ? info->hid : "-",
-           info->cid[0] != '\0' ? info->cid : "-");
-  } else {
-    printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
-           info->hid[0] != '\0' ? info->hid : "-",
-           info->cid[0] != '\0' ? info->cid : "-");
-  }
+  printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
+         info->hid[0] != '\0' ? info->hid : "-",
+         info->cid[0] != '\0' ? info->cid : "-");
   if (info->cid_count > 1) {
     uint8_t i;
 
@@ -233,6 +227,32 @@ static void acpi_print_aml_dev(void *ctx,
     printk(" ADR=0x%lx CRS=%s\n", (unsigned long)info->adr, info->crs);
   else
     printk(" ADR=- CRS=%s\n", info->crs);
+
+  if (info->crs_res.has_mem32 || info->crs_res.has_irq ||
+      info->crs_res.has_gpio_int || info->crs_res.has_gpio_io ||
+      info->crs_res.has_i2c) {
+    printk("atto: acpi crs path=%s mem32=%s", info->path,
+           info->crs_res.has_mem32 ? "yes" : "no");
+    if (info->crs_res.has_mem32)
+      printk(" base=0x%lx len=0x%lx", (unsigned long)info->crs_res.mem32_base,
+             (unsigned long)info->crs_res.mem32_len);
+    printk(" irq=%s", info->crs_res.has_irq ? "yes" : "no");
+    if (info->crs_res.has_irq)
+      printk(" irq_num=%u", (unsigned int)info->crs_res.irq);
+    printk(" gpio=%s", (info->crs_res.has_gpio_int || info->crs_res.has_gpio_io)
+                           ? "yes"
+                           : "no");
+    if (info->crs_res.has_gpio_int)
+      printk(" gpio_int=%u", (unsigned int)info->crs_res.gpio_int_pin);
+    if (info->crs_res.has_gpio_io)
+      printk(" gpio_io=%u", (unsigned int)info->crs_res.gpio_io_pin);
+    if (info->crs_res.has_i2c)
+      printk(" i2c=0x%x speed=%u", (unsigned int)info->crs_res.i2c_address,
+             (unsigned int)info->crs_res.i2c_speed);
+    else
+      printk(" i2c=-");
+    printk("\n");
+  }
 }
 
 static void acpi_walk_aml_tables(void) {

@@ -21,6 +21,23 @@ struct acpi_aml_walk_stats {
 
 #define ACPI_AML_MAX_CIDS 4
 
+struct acpi_aml_crs {
+  bool has_mem32;
+  uint32_t mem32_base;
+  uint32_t mem32_len;
+  bool has_irq;
+  uint32_t irq;
+  bool has_gpio_int;
+  uint16_t gpio_int_pin;
+  uint8_t gpio_int_flags;
+  bool has_gpio_io;
+  uint16_t gpio_io_pin;
+  bool has_i2c;
+  uint16_t i2c_address;
+  uint32_t i2c_speed;
+  uint8_t i2c_addr_mode; /* 0=7-bit, 1=10-bit */
+};
+
 struct acpi_aml_device_info {
   char path[96];
   char hid[16];
@@ -31,6 +48,7 @@ struct acpi_aml_device_info {
   uint64_t adr;
   bool has_adr;
   const char *crs; /* "static", "method", or "none" */
+  struct acpi_aml_crs crs_res;
 };
 
 typedef void (*acpi_aml_device_cb)(void *ctx,
@@ -49,3 +67,14 @@ typedef void (*acpi_aml_device_cb)(void *ctx,
  */
 bool acpi_aml_walk(const uint8_t *aml, size_t len, acpi_aml_device_cb cb,
                    void *ctx, struct acpi_aml_walk_stats *stats);
+
+/*
+ * Decode a static AML _CRS resource template buffer.
+ *
+ * Recognizes Memory32Fixed (0x86), Extended Interrupt (0x89),
+ * GpioInt/GpioIo (0x8C/0x8D) and I2CSerialBusV2 (0x8E). Unknown
+ * descriptors are skipped by their declared length. Returns true when
+ * parsing reaches a valid end tag or buffer end without overrun.
+ */
+bool acpi_aml_decode_crs(const uint8_t *buf, size_t len,
+                         struct acpi_aml_crs *out);
