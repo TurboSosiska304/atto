@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ACPI_MAX_AML_TABLES 8
+#define ACPI_MAX_AML_TABLES 32
 
 struct acpi_aml_table_info {
   char signature[5];
@@ -306,6 +306,8 @@ static void acpi_record_aml_table(const struct acpi_sdt_header *header,
                                   uint64_t phys) {
   struct acpi_aml_table_info *slot;
   size_t i;
+  size_t b;
+  size_t dump_len;
 
   if (header == NULL || header->length < sizeof(*header))
     return;
@@ -327,8 +329,19 @@ static void acpi_record_aml_table(const struct acpi_sdt_header *header,
   slot->phys = phys;
   slot->aml = (const uint8_t *)(header + 1);
   slot->aml_len = header->length - (uint32_t)sizeof(*header);
-  printk("atto: acpi aml %s len=%u\n", slot->signature,
-         (unsigned int)slot->aml_len);
+  printk("atto: acpi aml %s len=%u rev=%u aml=%p\n", slot->signature,
+         (unsigned int)slot->aml_len, (unsigned int)header->revision,
+         (const void *)slot->aml);
+  dump_len = slot->aml_len;
+  if (dump_len > 16)
+    dump_len = 16;
+  printk("atto: acpi aml %s first=", slot->signature);
+  for (b = 0; b < dump_len; b++) {
+    printk("%x%s", (unsigned int)slot->aml[b], (b + 1 < dump_len) ? " " : "");
+  }
+  if (dump_len == 0)
+    printk("(none)");
+  printk("\n");
 }
 
 static bool acpi_sig_eq(const struct acpi_sdt_header *header, const char *sig) {
@@ -723,6 +736,11 @@ static void acpi_walk_aml_tables(void) {
     struct acpi_aml_walk_stats stats;
     bool ok;
     size_t b;
+
+    if (g_aml_tables[i].aml_len == 0) {
+      printk("atto: acpi aml blob=%s empty\n", g_aml_tables[i].signature);
+      continue;
+    }
 
     ok = acpi_aml_walk(g_aml_tables[i].aml, g_aml_tables[i].aml_len,
                        acpi_print_aml_dev, NULL, &stats);
