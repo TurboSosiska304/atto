@@ -32,6 +32,8 @@ option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
 option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
 set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
 set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
+
+option(ATTO_IWM_OPENBSD_PORT "Build OpenBSD iwm compat layer (WIP, OFF)" OFF)
 set(_ATTO_IWLWIFI_FW_DEP)
 if(ATTO_IWLWIFI_FIRMWARE)
   set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
@@ -180,6 +182,18 @@ if(ATTO_IWLWIFI)
   if(ATTO_IWLWIFI_FIRMWARE)
     target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_IWLWIFI_FIRMWARE=1)
   endif()
+endif()
+
+if(ATTO_IWM_OPENBSD_PORT)
+  # WIP intermediate state: compat layer compiles; vendored if_iwm.c is NOT
+  # wired yet because OpenBSD net80211/ifnet/bus_dma/task subsystem shims are
+  # incomplete. See drivers/third_party/openbsd-iwm/README.atto.
+  target_sources(atto.elf PRIVATE
+    drivers/third_party/openbsd-iwm/iwm_atto_compat.c)
+  target_include_directories(atto.elf PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm/compat)
+  target_compile_definitions(atto.elf PRIVATE IWM_ATTO_HW_ONLY=1)
 endif()
 
 if(ATTO_TEST_PANIC)

@@ -1,0 +1,175 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#pragma once
+
+/*
+ * atto compatibility surface for the vendored OpenBSD iwm driver.
+ * This is atto-owned glue (MPL-2.0), not part of the vendored OpenBSD code.
+ * It provides minimal types/macros for IWM_ATTO_HW_ONLY bring-up.
+ */
+
+#include <atto/cpu.h>
+#include <atto/dma.h>
+#include <atto/errno.h>
+#include <atto/mmio.h>
+#include <atto/pci.h>
+#include <atto/printk.h>
+#include <atto/slab.h>
+#include <atto/string.h>
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifndef IWM_ATTO_HW_ONLY
+#define IWM_ATTO_HW_ONLY 1
+#endif
+
+typedef uint8_t u_int8_t;
+typedef uint16_t u_int16_t;
+typedef uint32_t u_int32_t;
+typedef uint64_t u_int64_t;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
+typedef unsigned char u_char;
+typedef int32_t int32_t;
+typedef uint64_t bus_addr_t;
+typedef uint64_t bus_size_t;
+typedef uintptr_t bus_space_handle_t;
+typedef uintptr_t bus_space_tag_t;
+typedef void *bus_dma_tag_t;
+
+struct bus_dma_segment {
+  bus_addr_t ds_addr;
+  bus_size_t ds_len;
+};
+typedef struct bus_dma_segment bus_dma_segment_t;
+
+typedef struct {
+  void *map;
+  bus_dma_segment_t seg;
+  int nsegs;
+  size_t size;
+} bus_dmamap_t;
+
+typedef int pcireg_t;
+typedef uint32_t pcitag_t;
+typedef void *pci_chipset_tag_t;
+
+struct pci_attach_args {
+  pci_chipset_tag_t pa_pc;
+  bus_dma_tag_t pa_dmat;
+  pcitag_t pa_tag;
+  pcireg_t pa_id;
+  pcireg_t pa_class;
+  int pa_function;
+};
+
+#define BUS_SPACE_MAP_LINEAR 0
+#define BUS_DMA_NOWAIT 0
+#define BUS_DMA_COHERENT 0
+#define BUS_DMA_READ 0
+#define BUS_DMA_WRITE 0
+
+#define IPL_NET 0
+#define IPL_BIO 0
+
+typedef struct {
+  volatile int v;
+} iwm_mutex_t;
+#define mutex_init(m, ipl)                                                     \
+  do {                                                                         \
+    (m)->v = 0;                                                                \
+    (void)(ipl);                                                               \
+  } while (0)
+#define mutex_enter(m)                                                         \
+  do {                                                                         \
+    (m)->v++;                                                                  \
+  } while (0)
+#define mutex_exit(m)                                                          \
+  do {                                                                         \
+    if ((m)->v > 0)                                                            \
+      (m)->v--;                                                                \
+  } while (0)
+
+struct iwm_atto_softc {
+  const struct pci_device *pdev;
+  volatile uint8_t *regs;
+  size_t regs_size;
+};
+
+static inline uint32_t iwm_atto_bus_read_4(bus_space_tag_t t,
+                                           bus_space_handle_t h, bus_size_t o) {
+  (void)t;
+  return *(volatile uint32_t *)((volatile uint8_t *)h + o);
+}
+static inline void iwm_atto_bus_write_4(bus_space_tag_t t, bus_space_handle_t h,
+                                        bus_size_t o, uint32_t v) {
+  (void)t;
+  *(volatile uint32_t *)((volatile uint8_t *)h + o) = v;
+}
+static inline uint8_t iwm_atto_bus_read_1(bus_space_tag_t t,
+                                          bus_space_handle_t h, bus_size_t o) {
+  (void)t;
+  return *((volatile uint8_t *)h + o);
+}
+static inline void iwm_atto_bus_write_1(bus_space_tag_t t, bus_space_handle_t h,
+                                        bus_size_t o, uint8_t v) {
+  (void)t;
+  *((volatile uint8_t *)h + o) = v;
+}
+
+#define bus_space_read_4 iwm_atto_bus_read_4
+#define bus_space_write_4 iwm_atto_bus_write_4
+#define bus_space_read_1 iwm_atto_bus_read_1
+#define bus_space_write_1 iwm_atto_bus_write_1
+
+void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t *map);
+void iwm_atto_dma_free(void *ptr, size_t size, bus_dmamap_t *map);
+void iwm_atto_delay_us(uint32_t us);
+
+#define DELAY(us) iwm_atto_delay_us((uint32_t)(us))
+#define delay(us) iwm_atto_delay_us((uint32_t)(us))
+
+#define printf printk
+
+#ifndef nitems
+#define nitems(_a) (sizeof((_a)) / sizeof((_a)[0]))
+#endif
+
+#define M_DEVBUF 0
+#define M_NOWAIT 0
+#define M_ZERO 1
+
+static inline void *iwm_malloc(size_t size, int type, int flags) {
+  void *p = kmalloc(size);
+  (void)type;
+  if (p != NULL && (flags & M_ZERO) != 0)
+    memset(p, 0, size);
+  return p;
+}
+static inline void iwm_free(void *p, int type, size_t size) {
+  (void)type;
+  (void)size;
+  kfree(p);
+}
+#define malloc(sz, t, f) iwm_malloc((sz), (t), (f))
+#define free(p, t, sz) iwm_free((p), (t), (sz))
+
+#define le16_to_cpu(x) (x)
+#define le32_to_cpu(x) (x)
+#define le64_to_cpu(x) (x)
+#define htole16(x) (x)
+#define htole32(x) (x)
+#define htole64(x) (x)
+#define letoh16(x) (x)
+#define letoh32(x) (x)
+#define letoh64(x) (x)
+
+#define KASSERT(x)                                                             \
+  do {                                                                         \
+    if (!(x))                                                                  \
+      panic("iwm: KASSERT");                                                   \
+  } while (0)
