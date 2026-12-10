@@ -87,6 +87,7 @@ add_executable(atto.elf
   drivers/input/ps2_mouse.c
   drivers/net/e1000.c
   drivers/net/usb_nic.c
+  drivers/net/usb_nic_ax88179.c
   drivers/net/usb_nic_ure.c
   drivers/net/virtio_net.c
   drivers/nvme/nvme.c
