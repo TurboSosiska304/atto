@@ -217,7 +217,67 @@ struct net_socket *net_socket_find_tcp(uint32_t local_address,
                                        uint32_t remote_address,
                                        uint16_t remote_port);
 
-uint16_t net_read_be16(const uint8_t *data);
-uint32_t net_read_be32(const uint8_t *data);
-void net_write_be16(uint8_t *data, uint16_t value);
-void net_write_be32(uint8_t *data, uint32_t value);
+static inline uint16_t net_read_be16(const uint8_t *data) {
+  return (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
+}
+
+static inline uint32_t net_read_be32(const uint8_t *data) {
+  return ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
+         ((uint32_t)data[2] << 8) | data[3];
+}
+
+static inline void net_write_be16(uint8_t *data, uint16_t value) {
+  data[0] = (uint8_t)(value >> 8);
+  data[1] = (uint8_t)value;
+}
+
+static inline void net_write_be32(uint8_t *data, uint32_t value) {
+  data[0] = (uint8_t)(value >> 24);
+  data[1] = (uint8_t)(value >> 16);
+  data[2] = (uint8_t)(value >> 8);
+  data[3] = (uint8_t)value;
+}
+
+#define DHCP_SERVER_PORT 67
+#define DHCP_CLIENT_PORT 68
+#define DHCP_MAGIC_COOKIE 0x63825363U
+#define DHCP_OPTION_END 255
+#define DHCP_OPTION_SUBNET 1
+#define DHCP_OPTION_ROUTER 3
+#define DHCP_OPTION_DNS 6
+#define DHCP_OPTION_REQUESTED_IP 50
+#define DHCP_OPTION_LEASE 51
+#define DHCP_OPTION_MESSAGE_TYPE 53
+#define DHCP_OPTION_SERVER_ID 54
+#define DHCP_OPTION_PARAM_REQUEST 55
+
+#define DHCP_DISCOVER 1
+#define DHCP_OFFER 2
+#define DHCP_REQUEST 3
+#define DHCP_ACK 5
+#define DHCP_NAK 6
+
+#define DHCP_FIXED_SIZE 236
+#define DHCP_MAX_OPTIONS 128
+#define DHCP_PACKET_SIZE (DHCP_FIXED_SIZE + 4 + DHCP_MAX_OPTIONS)
+
+struct net_dhcp_lease {
+  uint32_t ip;
+  uint32_t netmask;
+  uint32_t gateway;
+  uint32_t dns;
+  uint32_t server_id;
+  uint32_t lease_time;
+};
+
+size_t net_dhcp_build(uint8_t *packet, uint32_t xid, uint8_t message_type,
+                      const uint8_t mac[NET_MAC_SIZE], uint32_t ciaddr,
+                      uint32_t requested_ip, uint32_t server_id,
+                      bool broadcast);
+bool net_dhcp_parse(const uint8_t *packet, size_t length, uint32_t xid,
+                    struct net_dhcp_lease *lease, uint8_t *message_type);
+
+size_t net_dns_encode_name(uint8_t *buffer, size_t size, const char *name);
+size_t net_dns_skip_name(const uint8_t *packet, size_t length, size_t offset);
+bool net_dns_name_equals(const uint8_t *packet, size_t length, size_t offset,
+                         const char *name);

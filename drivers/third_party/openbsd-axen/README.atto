@@ -1,0 +1,24 @@
+OpenBSD axen (AX88179/AX88179A) register definitions - reference for atto
+
+Upstream: OpenBSD src
+  sys/dev/usb/if_axenreg.h (rev 1.8, fetched 2026-12-10)
+  sys/dev/usb/if_axen.c    (rev 1.34, referenced for bring-up sequence)
+
+Source: https://github.com/openbsd/src (OpenBSD)
+License: ISC (see file headers; full text in LICENSES/ISC.txt)
+
+Files taken:
+  if_axenreg.h - verbatim register definitions and constants
+
+Modifications for atto:
+  - None to if_axenreg.h (kept verbatim).
+  - Minimal AX88179 bring-up/RX-TX logic was derived from if_axen.c register
+    sequences (axen_reset, axen_ax88179_init MAC/PHY clock, RXCTL, medium
+    status, RX/TX checksum offload config, RX bulk-in framing) and
+    reimplemented in drivers/net/usb_nic_ax88179.c as atto-original C adapted
+    to atto's xHCI USB bulk API. Register names/values come from this header;
+    no register values were invented.
+
+Notes:
+  - atto does not copy the OpenBSD USB stack, mbuf, or PHY code.
+  - Hardware validation is pending (no AX88179 device in QEMU smoke tests).

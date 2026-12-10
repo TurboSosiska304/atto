@@ -36,3 +36,43 @@ void test_page_ref_out_of_range(void) {
   page_ref_inc(far);
   TEST_ASSERT(!page_ref_dec(far));
 }
+
+void test_page_ref_page_alignment(void) {
+  page_ref_set(0x4000, 0);
+  page_ref_set(0x4abc, 7);
+  TEST_ASSERT_EQ_UINT(7, page_ref_get(0x4000));
+  TEST_ASSERT_EQ_UINT(7, page_ref_get(0x4fff));
+}
+
+void test_page_ref_saturates_at_uint16_max(void) {
+  page_ref_set(0x5000, 0xffff);
+  page_ref_inc(0x5000);
+  TEST_ASSERT_EQ_UINT(0xffff, page_ref_get(0x5000));
+}
+
+void test_page_ref_dec_from_zero_stays_zero(void) {
+  page_ref_set(0x6000, 0);
+  TEST_ASSERT(!page_ref_dec(0x6000));
+  TEST_ASSERT_EQ_UINT(0, page_ref_get(0x6000));
+}
+
+void test_page_ref_independent_pages(void) {
+  page_ref_set(0x7000, 1);
+  page_ref_set(0x8000, 2);
+  page_ref_inc(0x7000);
+  TEST_ASSERT_EQ_UINT(2, page_ref_get(0x7000));
+  TEST_ASSERT_EQ_UINT(2, page_ref_get(0x8000));
+  page_ref_set(0x7000, 0);
+  page_ref_set(0x8000, 0);
+}
+
+void test_page_ref_high_boundary(void) {
+  uint64_t last = ((uint64_t)((1U << 20) - 1)) << 12;
+  uint64_t past = ((uint64_t)(1U << 20)) << 12;
+
+  page_ref_set(last, 9);
+  TEST_ASSERT_EQ_UINT(9, page_ref_get(last));
+  page_ref_set(last, 0);
+  page_ref_set(past, 9);
+  TEST_ASSERT_EQ_UINT(0, page_ref_get(past));
+}

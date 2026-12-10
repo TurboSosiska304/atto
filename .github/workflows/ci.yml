@@ -38,6 +38,9 @@ jobs:
       - name: Unit tests
         run: ./tools/unit-test.sh
 
+      - name: Unit tests (ASan/UBSan)
+        run: ./tools/unit-test.sh build/host-tests-asan --sanitize
+
       - name: Build USB image (x86_64-debug)
         run: cmake --build --preset x86_64-debug --target usb-image
 
@@ -58,7 +61,7 @@ jobs:
             files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" -- '*.c' '*.h')
           fi
           # Vendored third-party trees keep their upstream formatting.
-          files=$(printf '%s\n' "$files" | grep -v -E '^(userland/(musl|dash)/|external/|third_party/)' || true)
+          files=$(printf '%s\n' "$files" | grep -v -E '^(userland/(musl|dash)/|external/|third_party/|drivers/third_party/)' || true)
           if [ -z "$files" ]; then
             echo "No changed C/H files to check."
             exit 0
@@ -118,6 +121,9 @@ jobs:
 
       - name: PIE loader check
         run: ./tools/pie-check.sh build/x86_64-debug/atto.iso
+
+      - name: PT_INTERP check
+        run: ./tools/interp-check.sh build/x86_64-debug/atto.iso
 
       - name: Timer calibration check
         run: ./tools/timer-check.sh build/x86_64-debug/atto.iso

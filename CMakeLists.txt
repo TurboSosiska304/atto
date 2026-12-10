@@ -57,6 +57,10 @@ add_executable(atto.elf
   arch/x86_64/boot/entry.S
   arch/x86_64/boot/limine.c
   arch/x86_64/kernel/acpi.c
+  arch/x86_64/kernel/acpi_aml.c
+  arch/x86_64/kernel/acpi_ec.c
+  arch/x86_64/kernel/acpi_sci.c
+  arch/x86_64/kernel/acpi_pm.c
   arch/x86_64/kernel/context_switch.S
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
@@ -83,11 +87,18 @@ add_executable(atto.elf
   arch/x86_64/kernel/user.c
   block/block.c
   block/partition.c
+  block/partition_parse.c
   drivers/ata/ahci.c
   drivers/audio/hda.c
+  drivers/i2c/i2c_dw.c
+  drivers/i2c/i2c_hid.c
+  drivers/i2c/hid_report.c
   drivers/input/ps2.c
   drivers/input/ps2_mouse.c
   drivers/net/e1000.c
+  drivers/net/usb_nic.c
+  drivers/net/usb_nic_ax88179.c
+  drivers/net/usb_nic_ure.c
   drivers/net/virtio_net.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
@@ -98,6 +109,7 @@ add_executable(atto.elf
   drivers/video/font8x8.c
   drivers/video/virtio_gpu.c
   fs/ext2.c
+  fs/ext2_bitmap.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
@@ -105,7 +117,9 @@ add_executable(atto.elf
   net/arp.c
   net/checksum.c
   net/dhcp.c
+  net/dhcp_parse.c
   net/dns.c
+  net/dns_parse.c
   net/icmp.c
   net/icmpv6.c
   net/ipv4.c
@@ -230,6 +244,7 @@ set(ATTO_HELLO_ELF "${CMAKE_BINARY_DIR}/hello.elf")
 set(ATTO_PIPETEST_ELF "${CMAKE_BINARY_DIR}/pipetest.elf")
 set(ATTO_DUPTEST_ELF "${CMAKE_BINARY_DIR}/duptest.elf")
 set(ATTO_SIGTEST_ELF "${CMAKE_BINARY_DIR}/sigtest.elf")
+set(ATTO_JOBTEST_ELF "${CMAKE_BINARY_DIR}/jobtest.elf")
 set(ATTO_COWTEST_ELF "${CMAKE_BINARY_DIR}/cowtest.elf")
 set(ATTO_DISKTEST_ELF "${CMAKE_BINARY_DIR}/disktest.elf")
 set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
@@ -249,6 +264,8 @@ set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
 set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
+set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
+set(ATTO_INTERPMAIN_ELF "${CMAKE_BINARY_DIR}/interpmain.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
@@ -481,6 +498,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user sigtest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_JOBTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_JOBTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/jobtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/jobtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user jobtest"
   VERBATIM
 )
 
@@ -773,6 +805,43 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_INTERPSTUB_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-pie
+          -Wl,--no-dynamic-linker
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          -o "${ATTO_INTERPSTUB_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/interpstub.S"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/interpstub.S"
+  COMMENT "Building user interpstub"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_INTERPMAIN_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -nostdlib
+          -fuse-ld=lld
+          -no-pie
+          -Wl,-T,${CMAKE_SOURCE_DIR}/user/interpmain.ld
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          -o "${ATTO_INTERPMAIN_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/interpmain.S"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/interpmain.S"
+          "${CMAKE_SOURCE_DIR}/user/interpmain.ld"
+  COMMENT "Building user interpmain"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -820,6 +889,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SIGTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/sigtest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_JOBTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/jobtest"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_COWTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/cowtest"
@@ -878,6 +950,12 @@ add_custom_command(
           "${ATTO_PIETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/pietest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_INTERPSTUB_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/interpstub"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_INTERPMAIN_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/interpmain"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SSETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ssetest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -905,6 +983,7 @@ add_custom_command(
           "${ATTO_PIPETEST_ELF}"
           "${ATTO_DUPTEST_ELF}"
           "${ATTO_SIGTEST_ELF}"
+          "${ATTO_JOBTEST_ELF}"
           "${ATTO_COWTEST_ELF}"
           "${ATTO_DISKTEST_ELF}"
           "${ATTO_NVMETEST_ELF}"
@@ -924,6 +1003,8 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_MMAPFILE_ELF}"
           "${ATTO_PIETEST_ELF}"
+          "${ATTO_INTERPSTUB_ELF}"
+          "${ATTO_INTERPMAIN_ELF}"
           "${ATTO_SSETEST_ELF}"
           "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"

@@ -1,0 +1,24 @@
+OpenBSD ure (RTL8152/RTL8153) register definitions - reference for atto
+
+Upstream: OpenBSD src
+  sys/dev/usb/if_urereg.h  (rev 1.16, fetched 2026-12-10)
+  sys/dev/usb/if_ure.c     (rev 1.39, referenced for bring-up sequence)
+
+Source: https://github.com/openbsd/src (OpenBSD)
+License: BSD-2-Clause (see file headers; full text in LICENSES/BSD-2-Clause.txt)
+
+Files taken:
+  if_urereg.h  - verbatim register definitions and constants
+
+Modifications for atto:
+  - None to if_urereg.h (kept verbatim).
+  - Minimal RTL8153 bring-up/RX-TX logic was derived from if_ure.c register
+    sequences (ure_reset, ure_read_chipver, ure_init, rcr setup, PLA_CR
+    enable, RX/TX buffer config) and reimplemented in
+    drivers/net/usb_nic_ure.c as atto-original C adapted to atto's xHCI USB
+    bulk API. Register names/values come from this header; no register values
+    were invented.
+
+Notes:
+  - atto does not copy the OpenBSD USB stack, mbuf, or PHY code.
+  - Hardware validation is pending (no RTL8153 device in QEMU smoke tests).

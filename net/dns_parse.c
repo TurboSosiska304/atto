@@ -1,0 +1,104 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include <atto/string.h>
+
+#include "net_internal.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+size_t net_dns_encode_name(uint8_t *buffer, size_t size, const char *name) {
+  size_t position = 0;
+  const char *cursor = name;
+
+  if (name == NULL || name[0] == '\0')
+    return 0;
+
+  while (*cursor != '\0') {
+    const char *start = cursor;
+    size_t label = 0;
+
+    while (*cursor != '\0' && *cursor != '.')
+      cursor++;
+    label = (size_t)(cursor - start);
+    if (label == 0 || label > 63 || position + 1 + label >= size)
+      return 0;
+    buffer[position++] = (uint8_t)label;
+    memcpy(buffer + position, start, label);
+    position += label;
+    if (*cursor == '.')
+      cursor++;
+  }
+
+  if (position + 1 > size)
+    return 0;
+  buffer[position++] = 0;
+  return position;
+}
+
+size_t net_dns_skip_name(const uint8_t *packet, size_t length, size_t offset) {
+  size_t steps = 0;
+
+  while (offset < length && steps < length) {
+    uint8_t value = packet[offset];
+
+    if ((value & 0xc0U) == 0xc0U) {
+      if (offset + 1 >= length)
+        return 0;
+      return offset + 2;
+    }
+    if (value == 0)
+      return offset + 1;
+    if ((value & 0xc0U) != 0)
+      return 0;
+    offset += 1U + value;
+    steps++;
+  }
+
+  return 0;
+}
+
+bool net_dns_name_equals(const uint8_t *packet, size_t length, size_t offset,
+                         const char *name) {
+  const char *cursor = name;
+  size_t steps = 0;
+
+  while (offset < length && steps < length) {
+    uint8_t value = packet[offset];
+
+    if ((value & 0xc0U) == 0xc0U) {
+      uint16_t pointer;
+
+      if (offset + 1 >= length)
+        return false;
+      pointer =
+          (uint16_t)(((uint16_t)(value & 0x3fU) << 8) | packet[offset + 1]);
+      offset = pointer;
+      steps++;
+      continue;
+    }
+    if (value == 0)
+      return *cursor == '\0';
+    if ((value & 0xc0U) != 0)
+      return false;
+    if (cursor != name && *cursor == '.')
+      cursor++;
+    if (offset + 1 + value > length)
+      return false;
+    offset++;
+    if (strlen(cursor) < value)
+      return false;
+    if (memcmp(cursor, packet + offset, value) != 0)
+      return false;
+    cursor += value;
+    offset += value;
+    if (*cursor != '\0' && *cursor != '.')
+      return false;
+    steps++;
+  }
+
+  return false;
+}

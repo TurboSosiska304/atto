@@ -298,7 +298,17 @@ static void ps2_handle_set1(uint8_t scancode) {
     use_shift = shift ^ ps2_caps_lock;
   ch = ps2_map_set1(code, use_shift);
   if (ch != 0) {
-    /* Ctrl/Alt combinations are ignored for now (no line discipline). */
+    if ((ps2_left_ctrl || ps2_right_ctrl) && !ps2_left_alt && !ps2_right_alt) {
+      char base = ch;
+
+      if (base >= 'A' && base <= 'Z')
+        base = (char)(base - 'A' + 'a');
+      if (base >= 'a' && base <= 'z') {
+        ps2_emit_char((char)(base - 'a' + 1));
+        return;
+      }
+    }
+    /* Alt combinations are ignored for now (no line discipline). */
     if (ps2_left_ctrl || ps2_right_ctrl || ps2_left_alt || ps2_right_alt)
       return;
     ps2_emit_char(ch);
@@ -370,6 +380,16 @@ static void ps2_handle_set2(uint8_t scancode) {
     use_shift = shift ^ ps2_caps_lock;
   ch = ps2_map_set2(scancode, use_shift);
   if (ch != 0) {
+    if ((ps2_left_ctrl || ps2_right_ctrl) && !ps2_left_alt && !ps2_right_alt) {
+      char base = ch;
+
+      if (base >= 'A' && base <= 'Z')
+        base = (char)(base - 'A' + 'a');
+      if (base >= 'a' && base <= 'z') {
+        ps2_emit_char((char)(base - 'a' + 1));
+        return;
+      }
+    }
     if (ps2_left_ctrl || ps2_right_ctrl || ps2_left_alt || ps2_right_alt)
       return;
     ps2_emit_char(ch);
