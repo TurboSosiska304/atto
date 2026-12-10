@@ -426,6 +426,44 @@ static void test_crs_in_device_name(void) {
   TEST_ASSERT(cap.devs[0].crs_res.i2c_speed == 400000U);
 }
 
+static void test_first_object_device_multibyte_pkglen(void) {
+  static const uint8_t aml[] = {
+      0x5b, 0x82, 0x45, 0x01,       /* DeviceOp, 2-byte PkgLength=0x15 */
+      0x44, 0x30, 0x30, 0x30,       /* D000 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'A',  'C',  'P',  'I',  '0', '0', '0', '1', 0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].path, "\\D000") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0001") == 0);
+}
+
+static void test_first_object_scope_sb(void) {
+  static const uint8_t aml[] = {0x10, 0x1c, /* ScopeOp, pkglen 28 */
+                                0x5c, 0x5f, 0x53, 0x42, 0x5f, /* \_SB_ */
+                                0x5b, 0x82, 0x14,             /* DeviceOp */
+                                0x44, 0x45, 0x56, 0x30,       /* DEV0 */
+                                0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+                                0x0d, 'A',  'C',  'P',  'I',
+                                '0',  '0',  '0',  '2',  0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].path, "\\_SB_.DEV0") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0002") == 0);
+}
+
 void test_acpi_aml(void) {
   test_nested_scope_device_static_hid();
   test_method_backed_crs_reported();
@@ -443,4 +481,6 @@ void test_acpi_aml(void) {
   test_varpackage_skipped_and_device_found();
   test_crs_decode_resources();
   test_crs_in_device_name();
+  test_first_object_device_multibyte_pkglen();
+  test_first_object_scope_sb();
 }

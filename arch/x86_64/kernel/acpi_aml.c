@@ -934,7 +934,7 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
             aml_apply_name(dev_state, seg, is_buffer, int_value, is_int,
                            str_value, bdata, bdata_len);
             if (aml_streq(seg, "_CRS") && is_buffer && bdata_len > 0) {
-              uint8_t k;
+              size_t k;
               size_t copy = bdata_len;
 
               if (copy > ACPI_AML_CRS_MAX)
@@ -1052,6 +1052,30 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           return false;
         }
         if (!aml_skip_term_arg(buf, end, &j)) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        stats->objects++;
+        stats->skipped++;
+        i = j;
+        continue;
+      }
+
+      if (ext == 0x88U) {
+        /* DataTableRegion: NameString SignatureID OEMID OEMTableID */
+        char name[64];
+        size_t n;
+        size_t j;
+
+        n = aml_parse_name_string(buf, end, i + 2, name, sizeof(name));
+        if (n == 0) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        j = i + 2 + n;
+        if (!aml_skip_term_arg(buf, end, &j) ||
+            !aml_skip_term_arg(buf, end, &j) ||
+            !aml_skip_term_arg(buf, end, &j)) {
           aml_set_error(buf, end, i, stats);
           return false;
         }

@@ -38,6 +38,12 @@ set(_ATTO_IWLWIFI_FW_DEP)
 if(ATTO_IWLWIFI_FIRMWARE)
   set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
 endif()
+option(ATTO_RUST_NET80211 "Build and link the experimental Rust net80211 leaf" OFF)
+set(ATTO_CARGO_EXECUTABLE "cargo" CACHE STRING "Cargo executable for Rust leaf modules")
+set(ATTO_CARGO_TOOLCHAIN "+1.98.1" CACHE STRING
+    "Rustup toolchain selector for cargo (empty to use cargo default)")
+set(ATTO_RUST_NET80211_TARGET "x86_64-unknown-none" CACHE STRING
+    "Rust target triple for the net80211 leaf staticlib")
 
 set(ATTO_LIMINE_DIR "${CMAKE_SOURCE_DIR}/external/limine" CACHE PATH
     "Directory containing the pinned Limine release")
@@ -143,6 +149,39 @@ add_executable(atto.elf
   mm/phys.c
   mm/slab.c
 )
+
+if(ATTO_RUST_NET80211)
+  set(ATTO_NET80211_CRATE_DIR "${CMAKE_SOURCE_DIR}/rust/net80211")
+  set(ATTO_NET80211_TARGET_DIR "${CMAKE_BINARY_DIR}/rust/net80211")
+  set(ATTO_NET80211_LIB
+      "${ATTO_NET80211_TARGET_DIR}/${ATTO_RUST_NET80211_TARGET}/release/libatto_net80211.a")
+
+  set(ATTO_NET80211_CARGO_ARGS
+      build --release
+      --manifest-path "${ATTO_NET80211_CRATE_DIR}/Cargo.toml"
+      --target "${ATTO_RUST_NET80211_TARGET}"
+      --target-dir "${ATTO_NET80211_TARGET_DIR}")
+  if(ATTO_CARGO_TOOLCHAIN)
+    list(PREPEND ATTO_NET80211_CARGO_ARGS "${ATTO_CARGO_TOOLCHAIN}")
+  endif()
+
+  add_custom_command(
+    OUTPUT "${ATTO_NET80211_LIB}"
+    COMMAND ${CMAKE_COMMAND} -E env
+            "CARGO_TARGET_DIR=${ATTO_NET80211_TARGET_DIR}"
+            "${ATTO_CARGO_EXECUTABLE}" ${ATTO_NET80211_CARGO_ARGS}
+    WORKING_DIRECTORY "${ATTO_NET80211_CRATE_DIR}"
+    DEPENDS
+      "${ATTO_NET80211_CRATE_DIR}/Cargo.toml"
+      "${ATTO_NET80211_CRATE_DIR}/src/lib.rs"
+    COMMENT "Building Rust net80211 leaf (${ATTO_RUST_NET80211_TARGET})"
+    VERBATIM)
+  add_custom_target(atto_net80211_rust DEPENDS "${ATTO_NET80211_LIB}")
+  add_dependencies(atto.elf atto_net80211_rust)
+  target_sources(atto.elf PRIVATE net/net80211_rust.c)
+  target_link_libraries(atto.elf PRIVATE "${ATTO_NET80211_LIB}")
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_RUST_NET80211=1)
+endif()
 
 target_include_directories(atto.elf PRIVATE
   "${CMAKE_SOURCE_DIR}/include"
