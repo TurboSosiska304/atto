@@ -22,6 +22,7 @@ static inline void iwm_mutex_init_compat(struct mutex *m, int ipl) {
 #define rw_init(rw, name) do { spinlock_init(&(rw)->lock, (name)); } while (0)
 #define rw_enter_write(rw) spin_lock(&(rw)->lock)
 #define rw_exit_write(rw) spin_unlock(&(rw)->lock)
+#define rw_exit(rw) spin_unlock(&(rw)->lock)
 #define rw_enter_read(rw) spin_lock(&(rw)->lock)
 #define rw_exit_read(rw) spin_unlock(&(rw)->lock)
 #define rw_assert_wrlock(rw) do { (void)(rw); } while (0)

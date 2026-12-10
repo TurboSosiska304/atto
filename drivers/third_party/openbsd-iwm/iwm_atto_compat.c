@@ -484,3 +484,38 @@ const char *iwm_pci_intr_string(void *pc, pci_intr_handle_t ih) {
   (void)ih;
   return "msi";
 }
+
+uint32_t iwm_pci_conf_read(void *pc, pcitag_t tag, int reg) {
+  uint32_t bus = (uint32_t)((tag >> 8) & 0xffu);
+  uint32_t slot = (uint32_t)((tag >> 3) & 0x1fu);
+  uint32_t func = (uint32_t)(tag & 0x7u);
+  (void)pc;
+  return pci_config_read32((uint8_t)bus, (uint8_t)slot, (uint8_t)func,
+                           (uint8_t)reg);
+}
+
+void iwm_pci_conf_write(void *pc, pcitag_t tag, int reg, uint32_t val) {
+  uint32_t bus = (uint32_t)((tag >> 8) & 0xffu);
+  uint32_t slot = (uint32_t)((tag >> 3) & 0x1fu);
+  uint32_t func = (uint32_t)(tag & 0x7u);
+  (void)pc;
+  pci_config_write32((uint8_t)bus, (uint8_t)slot, (uint8_t)func, (uint8_t)reg,
+                     val);
+}
+
+int iwm_bus_dmamap_load_mbuf(bus_dma_tag_t tag, bus_dmamap_t map,
+                             struct mbuf *m, int flags) {
+  (void)tag;
+  (void)map;
+  (void)m;
+  (void)flags;
+  /* Data path only; must not be used in HW-only bring-up. */
+  return ENOTSUP;
+}
+
+void *systq = (void *)1;
+const uint8_t etherbroadcastaddr[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+const uint8_t etheranyaddr[6] = {0, 0, 0, 0, 0, 0};
+
+const char *const ieee80211_state_name[6] = {"init",  "scan", "auth",
+                                             "assoc", "run",  "?"};
