@@ -48,7 +48,7 @@ else
 fi
 
 files=$(printf '%s\n' "$files" |
-  grep -v -E '^(userland/(musl|dash)/|external/|third_party/)' || true)
+  grep -v -E '^(userland/(musl|dash)/|external/|third_party/|drivers/third_party/)' || true)
 
 # Custom-built user programs (muslhello, ssetest, dash, ...) are not part of
 # the CMake compile database; clang-tidy cannot analyze them without flags.

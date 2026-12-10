@@ -135,6 +135,43 @@ bool ioapic_available(void) {
   return ioapic_ready;
 }
 
+int ioapic_route_gsi(uint32_t gsi, bool level, bool active_low,
+                     void (*handler)(void *), void *context) {
+  struct ioapic *apic;
+  uint32_t low;
+  uint32_t high;
+  int vector;
+  uint64_t flags;
+
+  if (!ioapic_ready || handler == NULL)
+    return -1;
+
+  apic = ioapic_for_gsi(gsi);
+  if (apic == NULL) {
+    printk("atto: ioapic no route for gsi=%u\n", (unsigned int)gsi);
+    return -1;
+  }
+
+  vector = irq_alloc(handler, context);
+  if (vector < 0)
+    return -1;
+
+  low = (uint32_t)vector | IOAPIC_REDIR_FIXED | IOAPIC_REDIR_PHYSICAL;
+  if (active_low)
+    low |= IOAPIC_REDIR_ACTIVE_LOW;
+  if (level)
+    low |= IOAPIC_REDIR_LEVEL;
+  high = lapic_id() << 24;
+
+  flags = spin_lock_irqsave(&ioapic_lock);
+  ioapic_write_redir(apic, gsi, low, high);
+  spin_unlock_irqrestore(&ioapic_lock, flags);
+
+  printk("atto: ioapic gsi=%u vec=%d %s %s\n", (unsigned int)gsi, vector,
+         level ? "level" : "edge", active_low ? "low" : "high");
+  return vector;
+}
+
 int ioapic_route_isa_irq(uint8_t isa_irq, void (*handler)(void *),
                          void *context) {
   const struct acpi_iso_info *iso;

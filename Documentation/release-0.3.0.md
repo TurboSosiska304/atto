@@ -30,7 +30,8 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - Full GNU symbol versioning and `ldconfig` caching.
 - File-backed `MAP_SHARED` writes and mmap of block devices.
 - Package manager and coreutils; these follow after the dynamic loader.
-- Kernel extensions (`.ao`) and their loader; a separate later milestone.
+- Kernel extensions (`.ao`) loader, symbol exports, signing code, and
+  tooling; a separate later milestone (the ABI document is done in 0.3.0).
 
 ## Method
 
@@ -72,13 +73,70 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   (eager page population, EOF zero-fill, page-aligned offset), refcount-aware
   `munmap`/`mprotect` on those mappings, and ELF `ET_DYN`/`PT_INTERP` loader
   plumbing with Linux-style auxv (`AT_BASE`/`AT_ENTRY`/`AT_PHDR`/`AT_PHNUM`).
-  The real dynamic linker, shared libraries, and `dlopen` remain 0.4.0 work.
-  See `Documentation/dynamic-base.md`.
+  `tools/interp-check.sh` runtime-tests PT_INTERP handoff with a tiny ET_DYN
+  stub interpreter (no relocations/libc). The real dynamic linker, shared
+  libraries, `dlopen`, ASLR, and RELRO remain 0.4.0 work. See
+  `Documentation/dynamic-base.md`.
 
 - Signal frame delivery landed for x86_64: `rt_sigaction` stores
   handler/flags/restorer/mask, `rt_sigprocmask` manages blocked masks, signals
   are delivered on syscall return to user mode via a Linux `rt_sigframe`, and
   `rt_sigreturn` restores GPR/FPU state and mask. A kernel RX trampoline
   provides a default restorer when userspace omits `SA_RESTORER`. `sigaltstack`,
-  `SA_RESTART`, queued signal payloads, and full job-control stop/continue are
-  still limited. See `Documentation/signals.md`.
+  `SA_RESTART`, and queued signal payloads are still limited. See
+  `Documentation/signals.md`.
+- POSIX job control landed in minimal form: process groups and sessions
+  (`setpgid`/`getpgid`/`setsid`/`getsid`), console foreground process group
+  (`TIOCGPGRP`/`TIOCSPGRP`), stop/continue default actions, `wait4` with
+  `WUNTRACED`/`WCONTINUED`, Ctrl-Z/SIGTSTP for the foreground group, and atto
+  shell `jobs`/`fg`/`bg`/`&`. Real X1 validation is still pending. See
+  `Documentation/job-control.md`.
+- The `.ao` kernel-extension ABI document is done (0.3.0 scope: documentation
+  only). It defines the `ET_REL` container, `.atto.modinfo` metadata,
+  relocations, validation, and signing policy as the contract for the 0.4.0
+  loader. No loader/signing code ships in 0.3.0. See
+  `Documentation/ao-abi.md`.
+
+- Wi-Fi (Intel 8265) hardware bring-up landed but is not complete: PCI probe,
+  BAR0 mapping, MSI, TLV firmware parsing, INIT-image load (verified accepted
+  by the device: `FH_UCODE_LOAD_STATUS=0xffffffff`, secure-boot
+  `verf=completed` on both CPUs), reference-exact legacy RX initialisation
+  (ported from OpenBSD `iwm`, ISC, under `drivers/third_party/openbsd-iwm/`),
+  and the full pre-alive sequence (`apm`, `nic_config`, `rx_init`, `tx_init`,
+  `mac_shadow`, `prepare_card_hw`/`OS_ALIVE`). The ALIVE response has not been
+  observed on the X1 yet, so scan, association, WPA2, DHCP and reconnection
+  are **not** implemented. Intel firmware is not redistributed; the driver
+  only runs when a local firmware file is provided at build time.
+- I2C touchpad groundwork: LPSS DesignWare I2C controller driver, HID-over-I2C
+  helpers, a host-tested HID report-descriptor parser and a non-fatal
+  initialisation path. ACPI `_CRS` resolution, HIDI2C probing and the input
+  mapping (multitouch, click, two-finger scroll) are still in progress; the
+  PS/2 mouse remains the working pointer and is never disabled.
+- USB NIC drivers for RTL8153 and AX88179 are present as code: shared xHCI
+  bulk glue, netdev registration, RX/TX and hotplug teardown, with vendored
+  register headers from OpenBSD (`ure`, `axen`) under `drivers/third_party/`.
+  They are **hardware-unverified**; QEMU models neither chip, so no DHCP/TCP
+  result is claimed.
+- Power management is partially landed: FADT parsing, power-device
+  diagnostics, an ACPI EC driver with bounded transactions, SCI/GPE dispatch
+  with ACPI mode enable, and S3 save/restore hook scaffolding. Battery/AC
+  values are only static `_STA` presence plus raw EC bytes (vendor-specific,
+  not interpreted); lid state remains unknown without `_LID`/GPE/GPIO data.
+  S3 entry is refused until `\_S3` `SLP_TYP` can be evaluated.
+- Per-push CI and nightly run the build matrix, four L2 variants, host unit
+  tests, static analysis and a long SMP check. Static analysis found a real
+  out-of-bounds write in the signal table (`NSIG` 64 versus 32 handler slots);
+  it is fixed by rejecting signal numbers `>= ATTO_NSIG` until the table and
+  its allocator sizing can grow together. CI also exposed a real PT_INTERP
+  portability bug: `interpmain` was built as PIE on default-PIE toolchains and
+  the kernel double-biased ET_DYN images whose PT_LOAD vaddrs were not zero
+  based; both the build flag and the load-bias computation are fixed.
+
+### Known limitations
+
+- Wi-Fi stops at the firmware ALIVE handshake; nothing above the driver is
+  wired yet.
+- Real-time signals 32..63 are rejected with `-EINVAL`.
+- The I2C touchpad and the USB NICs are hardware-unverified.
+- Suspend/resume is not implemented; S3 entry is refused.
+- USB port 15 on the X1 still fails reset during enumeration.

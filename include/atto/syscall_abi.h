@@ -89,6 +89,7 @@
 #define SYS_getpgid 121
 #define SYS_getpgrp 111
 #define SYS_setsid 112
+#define SYS_getsid 124
 #define SYS_rt_sigpending 127
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
@@ -170,6 +171,10 @@
 #define LINUX_F_DUPFD_CLOEXEC 1030
 
 #define LINUX_FD_CLOEXEC 1
+
+#define WNOHANG 1
+#define WUNTRACED 2
+#define WCONTINUED 8
 
 #define LINUX_TCGETS 0x5401
 #define LINUX_TCSETS 0x5402

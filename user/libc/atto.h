@@ -84,8 +84,26 @@ struct sockaddr_in6 {
 #define SIGSEGV 11
 #define SIGTERM 15
 #define SIGCHLD 17
+#define SIGCONT 18
+#define SIGSTOP 19
+#define SIGTSTP 20
+#define SIGTTIN 21
+#define SIGTTOU 22
 #define SIGUSR1 10
 #define SIGUSR2 12
+
+#define WNOHANG 1
+#define WUNTRACED 2
+#define WCONTINUED 8
+
+#define WIFEXITED(status) (((status) & 0x7f) == 0)
+#define WEXITSTATUS(status) (((status) >> 8) & 0xff)
+#define WIFSIGNALED(status)                                                    \
+  (((((status) & 0x7f) + 1) >> 1) > 0 && ((status) & 0x7f) != 0x7f)
+#define WTERMSIG(status) ((status) & 0x7f)
+#define WIFSTOPPED(status) (((status) & 0xff) == 0x7f)
+#define WSTOPSIG(status) (((status) >> 8) & 0xff)
+#define WIFCONTINUED(status) ((status) == 0xffff)
 
 #define SIG_DFL 0UL
 #define SIG_IGN 1UL
@@ -154,6 +172,14 @@ int close(int fd);
 int fork(void);
 int wait(int *status);
 int wait4(int pid, int *status, int options, void *rusage);
+int waitpid(int pid, int *status, int options);
+int setpgid(int pid, int pgid);
+int getpgid(int pid);
+int getpgrp(void);
+int setsid(void);
+int getsid(int pid);
+int tcgetpgrp(int fd);
+int tcsetpgrp(int fd, int pgrp);
 int getpid(void);
 int getppid(void);
 int gettid(void);

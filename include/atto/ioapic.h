@@ -32,5 +32,13 @@ bool ioapic_available(void);
 int ioapic_route_isa_irq(uint8_t isa_irq, void (*handler)(void *),
                          void *context);
 
+/**
+ * Route a GSI through the IOAPIC to a LAPIC vector.
+ *
+ * \returns the allocated vector, or -1 on failure.
+ */
+int ioapic_route_gsi(uint32_t gsi, bool level, bool active_low,
+                     void (*handler)(void *), void *context);
+
 /** Mask or unmask a routed GSI. */
 void ioapic_mask_gsi(uint32_t gsi, bool masked);
