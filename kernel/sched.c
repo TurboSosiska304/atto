@@ -58,7 +58,7 @@ struct task_sigaction {
 };
 
 struct task_signals {
-  struct task_sigaction actions[32];
+  struct task_sigaction actions[ATTO_NSIG];
   uint32_t refs;
   struct spinlock lock;
 };
@@ -1475,7 +1475,7 @@ int task_sigaction(int sig, uint64_t handler, uint64_t flags, uint64_t restorer,
   struct task *current = current_task_local();
   struct task_sigaction *action;
 
-  if (sig <= 0 || sig >= 32 || sig == SIGKILL || sig == SIGSTOP)
+  if (sig <= 0 || sig >= ATTO_NSIG || sig == SIGKILL || sig == SIGSTOP)
     return -EINVAL;
   if (current->shared_signals == NULL)
     return -EINVAL;
@@ -1592,7 +1592,7 @@ static int select_deliverable_signal(struct task *task,
   int sig;
 
   pending = task->sig_pending_mask & ~task->sig_blocked;
-  for (sig = 1; sig < 32; sig++) {
+  for (sig = 1; sig < ATTO_NSIG; sig++) {
     uint64_t bit = sig_bit(sig);
     struct task_sigaction act;
 
@@ -1631,6 +1631,10 @@ static bool build_signal_frame(struct syscall_frame_layout *frame,
   uint64_t rsp;
   uint64_t frame_addr;
   uint8_t fx[512] __attribute__((aligned(16)));
+
+  /* Indexes the 32-entry action table below; reject anything out of range. */
+  if (sig <= 0 || sig >= ATTO_NSIG)
+    return false;
 
   memset(&kframe, 0, sizeof(kframe));
   memset(fx, 0, sizeof(fx));
@@ -2194,7 +2198,7 @@ static void task_deliver_pending_default(void) {
     return;
 
   pending = current->sig_pending_mask & ~current->sig_blocked;
-  for (sig = 1; sig < 32; sig++) {
+  for (sig = 1; sig < ATTO_NSIG; sig++) {
     uint64_t bit = sig_bit(sig);
     struct task_sigaction act;
 
