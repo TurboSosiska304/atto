@@ -66,28 +66,8 @@ static uint64_t read_le64(const uint8_t *p) {
   return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4) << 32);
 }
 
-static uint16_t read_le16(const uint8_t *p) {
-  return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
-}
-
 static uint32_t crc32(const void *data, size_t size) {
-  const uint8_t *bytes = (const uint8_t *)data;
-  uint32_t crc = 0xFFFFFFFFU;
-  size_t index;
-
-  for (index = 0; index < size; index++) {
-    uint32_t value = (crc ^ bytes[index]) & 0xFFU;
-    uint32_t bit;
-
-    for (bit = 0; bit < 8; bit++) {
-      uint32_t mask = (uint32_t)-(int32_t)(value & 1U);
-
-      value = (value >> 1) ^ (0xedb88320U & mask);
-    }
-    crc = (crc >> 8) ^ value;
-  }
-
-  return ~crc;
+  return partition_crc32(data, size);
 }
 
 static bool guid_is_zero(const uint8_t *guid) {
@@ -259,28 +239,13 @@ static bool read_sector(struct block_device *device, uint64_t lba,
 
 static void parse_mbr_entries(struct block_device *device,
                               const uint8_t *sector) {
-  uint32_t index;
-  uint32_t part_index = 1;
+  struct partition_mbr_entry entries[MBR_PARTITION_COUNT];
+  size_t count = partition_parse_mbr(sector, entries, MBR_PARTITION_COUNT);
+  size_t index;
 
-  for (index = 0; index < MBR_PARTITION_COUNT; index++) {
-    const uint8_t *entry =
-        sector + MBR_PARTITION_OFFSET + index * MBR_PARTITION_SIZE;
-    uint8_t type = entry[4];
-    uint32_t first_lba = read_le32(entry + 8);
-    uint32_t sector_count = read_le32(entry + 12);
-
-    if (type == MBR_TYPE_EMPTY)
-      continue;
-    if (type == MBR_TYPE_PROTECTIVE)
-      continue;
-    if (sector_count == 0)
-      continue;
-    if (first_lba == 0)
-      continue;
-
-    register_partition(device, first_lba, sector_count, part_index);
-    part_index++;
-  }
+  for (index = 0; index < count; index++)
+    register_partition(device, entries[index].first_lba,
+                       entries[index].sector_count, (uint32_t)(index + 1));
 }
 
 static bool parse_gpt(struct block_device *device, const uint8_t *lba1) {
@@ -451,22 +416,11 @@ static bool parse_gpt(struct block_device *device, const uint8_t *lba1) {
 }
 
 static bool has_protective_mbr(const uint8_t *sector) {
-  uint32_t index;
-
-  for (index = 0; index < MBR_PARTITION_COUNT; index++) {
-    const uint8_t *entry =
-        sector + MBR_PARTITION_OFFSET + index * MBR_PARTITION_SIZE;
-    uint8_t type = entry[4];
-
-    if (type == MBR_TYPE_PROTECTIVE)
-      return true;
-  }
-
-  return false;
+  return partition_has_protective_mbr(sector);
 }
 
 static bool has_mbr_signature(const uint8_t *sector) {
-  return read_le16(sector + 510) == MBR_SIGNATURE;
+  return partition_has_mbr_signature(sector);
 }
 
 static void partition_scan_device(struct block_device *device) {
