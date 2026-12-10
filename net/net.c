@@ -8,6 +8,10 @@
 
 #include "net_internal.h"
 
+#ifdef CONFIG_ATTO_RUST_NET80211
+#include <atto/net80211_rust.h>
+#endif
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -19,6 +23,9 @@ void net_init(void) {
   net_arp_init();
   net_nd_init();
   net_loopback_init();
+#ifdef CONFIG_ATTO_RUST_NET80211
+  net80211_rust_log_version();
+#endif
 }
 
 bool net_register(struct net_device *device) {
