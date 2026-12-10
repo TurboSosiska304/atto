@@ -34,6 +34,9 @@ void test_checksum_parts_match_contiguous(void);
 
 void test_hid_report_touchpad_descriptor(void);
 void test_hid_report_rejects_empty(void);
+void test_hid_report_decode_move_and_click(void);
+void test_hid_report_decode_two_finger_scroll(void);
+void test_hid_report_decode_malformed_short(void);
 void test_acpi_aml(void);
 
 void test_dns_encode_simple_name(void);
@@ -86,6 +89,9 @@ int main(void) {
 
   RUN_TEST(test_hid_report_touchpad_descriptor);
   RUN_TEST(test_hid_report_rejects_empty);
+  RUN_TEST(test_hid_report_decode_move_and_click);
+  RUN_TEST(test_hid_report_decode_two_finger_scroll);
+  RUN_TEST(test_hid_report_decode_malformed_short);
   RUN_TEST(test_acpi_aml);
 
   RUN_TEST(test_dns_encode_simple_name);
