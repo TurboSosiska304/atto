@@ -34,6 +34,7 @@ set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or
 set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
 
 option(ATTO_IWM_OPENBSD_PORT "Build OpenBSD iwm compat layer (WIP, OFF)" OFF)
+option(ATTO_ACPI_AML_WALK "Walk DSDT/SSDT AML for device discovery" ON)
 set(_ATTO_IWLWIFI_FW_DEP)
 if(ATTO_IWLWIFI_FIRMWARE)
   set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
@@ -181,6 +182,9 @@ if(ATTO_RUST_NET80211)
   target_sources(atto.elf PRIVATE net/net80211_rust.c)
   target_link_libraries(atto.elf PRIVATE "${ATTO_NET80211_LIB}")
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_RUST_NET80211=1)
+  endif()
+  if(ATTO_ACPI_AML_WALK)
+    target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_AML_WALK=1)
 endif()
 
 target_include_directories(atto.elf PRIVATE

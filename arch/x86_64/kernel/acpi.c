@@ -734,7 +734,7 @@ static void acpi_print_aml_dev(void *ctx,
   }
 }
 
-static void acpi_walk_aml_tables(void) {
+static void __attribute__((unused)) acpi_walk_aml_tables(void) {
   size_t i;
 
   if (g_aml_walked)
@@ -975,7 +975,11 @@ bool acpi_parse(const struct boot_info *boot, struct acpi_info *out) {
     }
   }
 
+#ifdef CONFIG_ATTO_ACPI_AML_WALK
   acpi_walk_aml_tables();
+#else
+  printk("atto: acpi aml walk disabled at build time\n");
+#endif
   g_power.valid = g_power.fadt.valid || g_power.device_count > 0;
 
   if (!out->valid)
