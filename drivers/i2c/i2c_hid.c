@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/acpi.h>
+#include <atto/acpi_aml.h>
 #include <atto/i2c_hid.h>
 #include <atto/pci.h>
 #include <atto/printk.h>
@@ -19,10 +20,13 @@
 static struct i2c_dw_controller g_i2c;
 static struct hid2c_desc g_hid_desc;
 static struct hid2c_touchpad_report g_touchpad;
+static struct i2c_hid_touch_state g_touch_state;
 static bool g_hid_desc_valid;
 static uint16_t g_hid_addr;
 static uint16_t g_hid_desc_reg = 0x0020U;
 static bool g_present;
+static bool g_touch_ready;
+static uint32_t g_touch_poll_div;
 
 static uint16_t le16(const uint8_t *p) {
   return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8);
@@ -201,19 +205,60 @@ static const struct pci_device *find_lpss_i2c(uint32_t *index_out) {
 }
 
 static void log_acpi_hint(void) {
-  /*
-   * This tree's ACPI layer currently parses MADT only. Full AML namespace walk
-   * (DSDT/SSDT) is not implemented, so we cannot resolve PNP0C50/_CRS here.
-   * We log the limitation explicitly and fall back to a conservative PCI scan
-   * for Intel LPSS I2C (8086:9d60-9d65). On real X1 hardware the HID-over-I2C
-   * device address comes from ACPI _CRS; without it we cannot safely guess.
-   */
-  printk("atto: hid2c acpi namespace walk not available (MADT-only parser)\n");
-  printk("atto: hid2c expected ACPI HID PNP0C50 on INT344B I2C controller\n");
+  printk("atto: hid2c acpi namespace walk used for PNP0C50 resolution\n");
   printk("atto: hid2c fallback: scan PCI for Intel LPSS I2C 8086:9d60-65\n");
 }
 
+static bool hid2c_probe_device(struct i2c_dw_controller *ctl, uint16_t addr,
+                               uint16_t hid_desc_reg) {
+  uint8_t report_desc[256];
+
+  if (ctl == NULL)
+    return false;
+
+  g_hid_addr = addr;
+  g_hid_desc_reg = hid_desc_reg;
+  g_hid_desc_valid = false;
+  memset(&g_touchpad, 0, sizeof(g_touchpad));
+
+  hid2c_reset(ctl, addr, HID2C_DESC_REG_DEFAULT);
+  hid2c_power_on(ctl, addr, HID2C_DESC_REG_DEFAULT);
+
+  if (!hid2c_read_descriptor(ctl, addr, hid_desc_reg, &g_hid_desc)) {
+    /* Try common alternate register. */
+    if (hid_desc_reg != HID2C_DESC_REG_DEFAULT &&
+        hid2c_read_descriptor(ctl, addr, HID2C_DESC_REG_DEFAULT, &g_hid_desc)) {
+      g_hid_desc_reg = HID2C_DESC_REG_DEFAULT;
+    } else {
+      return false;
+    }
+  }
+  g_hid_desc_valid = true;
+
+  memset(report_desc, 0, sizeof(report_desc));
+  if (hid2c_fetch_report_descriptor(ctl, addr, &g_hid_desc, report_desc,
+                                    sizeof(report_desc))) {
+    if (!hid2c_parse_report_descriptor(
+            report_desc, g_hid_desc.w_report_desc_length, &g_touchpad)) {
+      printk("atto: hid2c report descriptor parse found no touchpad fields\n");
+    }
+    hid2c_print_touchpad_report(&g_touchpad);
+  }
+
+  if (g_touchpad.found) {
+    g_touch_ready = true;
+    i2c_hid_touch_state_init(&g_touch_state);
+  }
+  return g_touchpad.found;
+}
+
+static bool hid2c_init_controller(uintptr_t mmio_base, size_t mmio_size,
+                                  const char *name) {
+  return i2c_dw_init(&g_i2c, mmio_base, mmio_size, name, true);
+}
+
 int i2c_hid_touchpad_init(void) {
+  struct acpi_i2c_hid_info info;
   const struct pci_device *dev;
   uint32_t dev_index = 0;
   uint64_t bar0;
@@ -222,9 +267,56 @@ int i2c_hid_touchpad_init(void) {
 
   g_present = false;
   g_hid_desc_valid = false;
+  g_touch_ready = false;
+  g_touch_poll_div = 0;
+  i2c_hid_touch_state_init(&g_touch_state);
+  memset(&info, 0, sizeof(info));
 
   log_acpi_hint();
 
+  if (acpi_get_i2c_hid_touchpad(&info)) {
+    printk("atto: hid2c using ACPI touchpad %s addr=0x%x ctrl=%s\n",
+           info.acpi_path, (unsigned int)info.i2c_address,
+           info.controller_path);
+    if (info.controller_mmio == 0 || info.controller_mmio_len == 0) {
+      printk("atto: hid2c ACPI controller MMIO missing\n");
+      printk("atto: hid2c touchpad not probed (missing controller MMIO)\n");
+      return -1;
+    }
+    if (!hid2c_init_controller((uintptr_t)info.controller_mmio,
+                               (size_t)info.controller_mmio_len, "acpi-i2c")) {
+      printk("atto: hid2c ACPI controller init failed\n");
+      printk("atto: hid2c touchpad not present (controller init failed)\n");
+      return -1;
+    }
+    if (!hid2c_probe_device(&g_i2c, info.i2c_address, info.hid_desc_reg)) {
+      printk("atto: hid2c probe failed addr=0x%x\n",
+             (unsigned int)info.i2c_address);
+      printk("atto: hid2c touchpad not present (probe failed)\n");
+      return -1;
+    }
+    g_present = true;
+    printk("atto: hid2c touchpad present (ACPI)\n");
+    return 0;
+  }
+
+  if (info.method_backed) {
+    printk("atto: hid2c touchpad _CRS method-backed at %s; cannot probe\n",
+           info.acpi_path[0] != '\0' ? info.acpi_path : "?");
+    printk("atto: hid2c touchpad not probed (method-backed CRS)\n");
+    return -1;
+  }
+
+  if (info.acpi_path[0] != '\0' && !info.found) {
+    printk("atto: hid2c touchpad %s not probed (incomplete ACPI CRS)\n",
+           info.acpi_path);
+    return -1;
+  }
+
+  /*
+   * No ACPI-resolved touchpad. Fall back to PCI discovery of LPSS I2C
+   * controller for diagnostics, but do NOT guess the I2C slave address.
+   */
   dev = find_lpss_i2c(&dev_index);
   if (dev == NULL) {
     printk("atto: i2c-dw not found (no Intel LPSS I2C PCI device)\n");
@@ -247,7 +339,6 @@ int i2c_hid_touchpad_init(void) {
     return -1;
   }
 
-  /* Enable memory decode and bus mastering (safe for MMIO + DMA-capable IP). */
   {
     uint32_t old = pci_config_read32(dev->bus, dev->slot, dev->function, 0x04);
 
@@ -263,11 +354,6 @@ int i2c_hid_touchpad_init(void) {
     return -1;
   }
 
-  /*
-   * Without ACPI _CRS we do not know the I2C slave address or HID descriptor
-   * register for the touchpad. Do NOT guess addresses: probing random I2C
-   * addresses can hang/abort the bus. Report what is missing and stop.
-   */
   printk("atto: hid2c missing ACPI _CRS: I2C address/HID desc reg unknown\n");
   printk("atto: hid2c no safe probe without ACPI device-specific data\n");
   printk(
@@ -275,6 +361,59 @@ int i2c_hid_touchpad_init(void) {
   (void)dev_index;
   g_present = true;
   return 0;
+}
+
+void i2c_hid_touchpad_poll(void) {
+  uint8_t buf[64];
+  uint16_t reg;
+  uint16_t len;
+  struct i2c_hid_touch_event events[4];
+  size_t count;
+  size_t i;
+
+  if (!g_touch_ready || !g_i2c.ready || !g_hid_desc_valid)
+    return;
+  /* Bounded poll rate: only poll every 64 calls. */
+  g_touch_poll_div++;
+  if ((g_touch_poll_div % 64U) != 0U)
+    return;
+  if (g_hid_desc.w_input_register == 0 || g_hid_desc.w_max_input_length == 0)
+    return;
+
+  len = g_hid_desc.w_max_input_length;
+  if (len > (uint16_t)(sizeof(buf) - 2U))
+    len = (uint16_t)(sizeof(buf) - 2U);
+  reg = g_hid_desc.w_input_register;
+  if (!hid2c_read_reg(&g_i2c, g_hid_addr, reg, buf, (size_t)len + 2U))
+    return;
+
+  /* HIDI2C input reports are prefixed with a 2-byte length. */
+  {
+    uint16_t report_len = (uint16_t)buf[0] | (uint16_t)((uint16_t)buf[1] << 8);
+    const uint8_t *report = buf + 2;
+    size_t report_bytes = (size_t)len;
+
+    if (report_len == 0)
+      return;
+    if (report_len <= (uint16_t)(len + 2U))
+      report_bytes = (size_t)report_len - 2U;
+    if (report_bytes == 0 || report_bytes > len)
+      return;
+
+    count = i2c_hid_decode_report(&g_touchpad, report, report_bytes,
+                                  &g_touch_state, events, 4);
+    for (i = 0; i < count; i++) {
+      if (events[i].type == I2C_HID_TOUCH_MOTION)
+        printk("atto: i2c-hid touch motion dx=%d dy=%d buttons=%u\n",
+               (int)events[i].dx, (int)events[i].dy,
+               (unsigned int)events[i].buttons);
+      else if (events[i].type == I2C_HID_TOUCH_BUTTON)
+        printk("atto: i2c-hid touch button=%u\n",
+               (unsigned int)events[i].buttons);
+      else if (events[i].type == I2C_HID_TOUCH_SCROLL)
+        printk("atto: i2c-hid touch scroll=%d\n", (int)events[i].scroll);
+    }
+  }
 }
 
 void i2c_hid_touchpad_diag(void) {
@@ -285,8 +424,9 @@ void i2c_hid_touchpad_diag(void) {
   }
   printk("atto: touchpad controller=%s base=%p\n",
          g_i2c.name != NULL ? g_i2c.name : "?", (void *)g_i2c.mmio_phys);
-  printk("atto: touchpad i2c_addr=0x%x hid_desc_reg=0x%x\n",
-         (unsigned int)g_hid_addr, (unsigned int)g_hid_desc_reg);
+  printk("atto: touchpad i2c_addr=0x%x hid_desc_reg=0x%x present=%u\n",
+         (unsigned int)g_hid_addr, (unsigned int)g_hid_desc_reg,
+         g_present ? 1U : 0U);
   if (g_hid_desc_valid) {
     printk("atto: touchpad hid ver=0x%x report_len=%u input_reg=0x%x\n",
            (unsigned int)g_hid_desc.bcd_version,

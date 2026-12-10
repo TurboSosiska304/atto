@@ -68,8 +68,37 @@ struct hid2c_touchpad_report {
 
 bool hid2c_read_descriptor(struct i2c_dw_controller *ctl, uint16_t addr,
                            uint16_t hid_desc_reg, struct hid2c_desc *out);
+enum i2c_hid_touch_event_type {
+  I2C_HID_TOUCH_NONE = 0,
+  I2C_HID_TOUCH_MOTION = 1,
+  I2C_HID_TOUCH_BUTTON = 2,
+  I2C_HID_TOUCH_SCROLL = 3
+};
+
+struct i2c_hid_touch_event {
+  enum i2c_hid_touch_event_type type;
+  int16_t dx;
+  int16_t dy;
+  int16_t scroll;
+  uint8_t buttons;
+};
+
+struct i2c_hid_touch_state {
+  bool has_prev;
+  int32_t prev_x;
+  int32_t prev_y;
+  uint8_t prev_buttons;
+  uint8_t prev_contacts;
+};
+
+void i2c_hid_touch_state_init(struct i2c_hid_touch_state *state);
 bool hid2c_parse_report_descriptor(const uint8_t *desc, size_t len,
                                    struct hid2c_touchpad_report *out);
 void hid2c_print_touchpad_report(const struct hid2c_touchpad_report *report);
+size_t i2c_hid_decode_report(const struct hid2c_touchpad_report *layout,
+                             const uint8_t *report, size_t report_len,
+                             struct i2c_hid_touch_state *state,
+                             struct i2c_hid_touch_event *out, size_t out_cap);
 int i2c_hid_touchpad_init(void);
+void i2c_hid_touchpad_poll(void);
 void i2c_hid_touchpad_diag(void);
