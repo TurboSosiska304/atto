@@ -131,19 +131,153 @@ _start:
   syscall
 
 .Lfail:
-  movl $1, %eax
-  movl $1, %edi
+  /* Print diagnostics: base, entry, phdr, phnum, phent. */
   leaq .Lbad(%rip), %rsi
   movl $.Lbad_end - .Lbad, %edx
-  syscall
+  call .Lwrite
+
+  leaq .Lbase(%rip), %rsi
+  movl $.Lbase_end - .Lbase, %edx
+  call .Lwrite
+  movq %r12, %rdi
+  call .Lprint_hex
+
+  leaq .Lentry(%rip), %rsi
+  movl $.Lentry_end - .Lentry, %edx
+  call .Lwrite
+  movq %r13, %rdi
+  call .Lprint_hex
+
+  leaq .Lphdr(%rip), %rsi
+  movl $.Lphdr_end - .Lphdr, %edx
+  call .Lwrite
+  movq %r14, %rdi
+  call .Lprint_hex
+
+  leaq .Lphnum(%rip), %rsi
+  movl $.Lphnum_end - .Lphnum, %edx
+  call .Lwrite
+  movq %r15, %rdi
+  call .Lprint_hex
+
+  leaq .Lphent(%rip), %rsi
+  movl $.Lphent_end - .Lphent, %edx
+  call .Lwrite
+  movq %r11, %rdi
+  call .Lprint_hex
+
+  leaq .Lnl(%rip), %rsi
+  movl $.Lnl_end - .Lnl, %edx
+  call .Lwrite
+
+  /* Also dump first PT_LOAD vaddr/memsz if phdr looks sane. */
+  testq %r14, %r14
+  je .Lno_dump
+  cmpq $56, %r11
+  jne .Lno_dump
+  testq %r15, %r15
+  je .Lno_dump
+  movq %r14, %r8
+  movq %r15, %r9
+.Ldump:
+  testq %r9, %r9
+  je .Lno_dump
+  cmpl $1, (%r8)
+  jne .Ldump_next
+  leaq .Lload(%rip), %rsi
+  movl $.Lload_end - .Lload, %edx
+  call .Lwrite
+  movq 16(%r8), %rdi
+  call .Lprint_hex
+  leaq .Lmemsz(%rip), %rsi
+  movl $.Lmemsz_end - .Lmemsz, %edx
+  call .Lwrite
+  movq 40(%r8), %rdi
+  call .Lprint_hex
+  leaq .Lnl(%rip), %rsi
+  movl $.Lnl_end - .Lnl, %edx
+  call .Lwrite
+.Ldump_next:
+  addq $56, %r8
+  decq %r9
+  jmp .Ldump
+
+.Lno_dump:
   movl $60, %eax
   movl $1, %edi
   syscall
+
+/* write(stdout, %rsi, %edx) */
+.Lwrite:
+  movl $1, %eax
+  movl $1, %edi
+  syscall
+  ret
+
+/* print hex value in %rdi as 0x... */
+.Lprint_hex:
+  pushq %rbx
+  subq $24, %rsp
+  movq %rdi, %rax
+  leaq 16(%rsp), %rcx
+  movb $0, (%rcx)
+.Lhex_loop:
+  movq %rax, %rdx
+  andl $0xf, %edx
+  cmpb $10, %dl
+  jb .Lhex_digit
+  addb $('a' - 10), %dl
+  jmp .Lhex_store
+.Lhex_digit:
+  addb $'0', %dl
+.Lhex_store:
+  decq %rcx
+  movb %dl, (%rcx)
+  shrq $4, %rax
+  jne .Lhex_loop
+  /* prefix 0x */
+  decq %rcx
+  movb $'x', (%rcx)
+  decq %rcx
+  movb $'0', (%rcx)
+  leaq 16(%rsp), %rdx
+  subq %rcx, %rdx
+  movq %rcx, %rsi
+  movl $1, %eax
+  movl $1, %edi
+  syscall
+  addq $24, %rsp
+  popq %rbx
+  ret
 
 .Lok:
   .ascii "interp: AT_BASE ok AT_ENTRY ok AT_PHDR ok\n"
 .Lok_end:
 .Lbad:
-  .ascii "interp: FAIL\n"
+  .ascii "interp: FAIL"
 .Lbad_end:
+.Lbase:
+  .ascii " base="
+.Lbase_end:
+.Lentry:
+  .ascii " entry="
+.Lentry_end:
+.Lphdr:
+  .ascii " phdr="
+.Lphdr_end:
+.Lphnum:
+  .ascii " phnum="
+.Lphnum_end:
+.Lphent:
+  .ascii " phent="
+.Lphent_end:
+.Lload:
+  .ascii "  load vaddr="
+.Lload_end:
+.Lmemsz:
+  .ascii " memsz="
+.Lmemsz_end:
+.Lnl:
+  .ascii "\n"
+.Lnl_end:
 .section .note.GNU-stack,"",@progbits
