@@ -21,6 +21,7 @@ add_executable(atto-unit-tests
   test_string.c
   test_page_ref.c
   test_checksum.c
+  test_iwl_fw.c
   test_hid_report.c
   test_acpi_aml.c
   test_usb_nic_parse.c
@@ -34,6 +35,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/lib/string.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
+  ${ATTO_ROOT}/drivers/net/iwlwifi/iwl8265_fw.c
   ${ATTO_ROOT}/drivers/i2c/hid_report.c
   ${ATTO_ROOT}/arch/x86_64/kernel/acpi_aml.c
   ${ATTO_ROOT}/net/dns_parse.c

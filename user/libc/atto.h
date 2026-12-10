@@ -243,6 +243,11 @@ int dhcp(uint32_t *ip, uint32_t *netmask, uint32_t *gateway, uint32_t *dns);
 int dhcp_on(const char *device, uint32_t *ip, uint32_t *netmask,
             uint32_t *gateway, uint32_t *dns);
 int dns_resolve(const char *name, uint32_t *address);
+
+#define ATTO_WIFI_CMD_INIT 1
+#define ATTO_WIFI_CMD_DIAG 2
+#define ATTO_WIFI_CMD_PATH 3
+int atto_wifi(int cmd);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int fcntl(int fd, int cmd, long arg);
 int select(int nfds, uint64_t *readfds, uint64_t *writefds, uint64_t *exceptfds,

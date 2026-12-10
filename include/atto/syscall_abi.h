@@ -126,6 +126,11 @@
 #define SYS_atto_dns_resolve 500
 #define SYS_atto_dns_query 501
 #define SYS_atto_dhcp 502
+#define SYS_atto_wifi 503
+
+#define ATTO_WIFI_CMD_INIT 1
+#define ATTO_WIFI_CMD_DIAG 2
+#define ATTO_WIFI_CMD_PATH 3
 
 #define AT_FDCWD -100
 #define AT_SYMLINK_NOFOLLOW 0x100

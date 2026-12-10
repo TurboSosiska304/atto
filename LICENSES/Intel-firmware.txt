@@ -1,0 +1,15 @@
+Intel Wireless WiFi Link Firmware License (provenance note)
+
+The Intel iwlwifi firmware files (for example iwlwifi-8265-*.ucode) are
+copyright Intel Corporation and distributed under Intel's firmware license,
+not under a permissive OSI license. They are not committed to this
+repository.
+
+Users must obtain the firmware from a legitimate source (for example the
+linux-firmware package provided by their distribution) and supply it to the
+build via ATTO_IWLWIFI_FIRMWARE. The build may decompress a local .zst copy
+for inclusion in the initramfs; the resulting image is for local use and
+must comply with Intel's firmware redistribution terms.
+
+See the upstream linux-firmware repository for the applicable license text:
+https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/LICENSE.iwlwifi_firmware
