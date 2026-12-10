@@ -116,12 +116,12 @@ static bool validate_sdt(const struct acpi_sdt_header *header,
   return true;
 }
 
-static void acpi_map_range(uint64_t phys, size_t length) {
+static bool acpi_map_range(uint64_t phys, size_t length) {
   uint64_t start;
   uint64_t end;
 
   if (length == 0 || length > (1U << 20))
-    return;
+    return false;
 
   start = phys & ~(ATTO_PAGE_SIZE - 1ULL);
   end = phys + (uint64_t)length - 1ULL;
@@ -131,14 +131,20 @@ static void acpi_map_range(uint64_t phys, size_t length) {
     uint64_t virt_addr = (uint64_t)(uintptr_t)virt;
 
     if (paging_virt_to_phys(virt_addr) == 0) {
-      (void)paging_map_page(virt_addr, start,
-                            PAGING_WRITABLE | PAGING_NO_EXECUTE);
+      if (!paging_map_page(virt_addr, start,
+                           PAGING_WRITABLE | PAGING_NO_EXECUTE)) {
+        printk("atto: acpi map failed phys=%p virt=%p\n",
+               (void *)(uintptr_t)start, (void *)(uintptr_t)virt_addr);
+        return false;
+      }
     }
   }
+  return true;
 }
 
 static void *phys_to_ptr(uint64_t phys, size_t length) {
-  acpi_map_range(phys, length);
+  if (!acpi_map_range(phys, length))
+    return NULL;
   return phys_to_virt(phys);
 }
 
@@ -147,12 +153,20 @@ static const struct acpi_sdt_header *acpi_map_sdt(uint64_t phys) {
 
   if (phys == 0)
     return NULL;
-  acpi_map_range(phys, sizeof(struct acpi_sdt_header));
+  if (!acpi_map_range(phys, sizeof(struct acpi_sdt_header))) {
+    printk("atto: acpi map sdt header failed phys=%p\n",
+           (void *)(uintptr_t)phys);
+    return NULL;
+  }
   header = (const struct acpi_sdt_header *)phys_to_virt(phys);
   if (header == NULL || header->length < sizeof(*header) ||
       header->length > (1U << 20))
     return NULL;
-  acpi_map_range(phys, header->length);
+  if (!acpi_map_range(phys, header->length)) {
+    printk("atto: acpi map sdt body failed phys=%p len=%u\n",
+           (void *)(uintptr_t)phys, (unsigned int)header->length);
+    return NULL;
+  }
   return (const struct acpi_sdt_header *)phys_to_virt(phys);
 }
 
