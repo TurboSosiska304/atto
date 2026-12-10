@@ -118,6 +118,8 @@ struct acpi_power_device {
   bool sta_method;
   bool crs_method;
   bool crs_static;
+  uint8_t crs_data[32];
+  uint8_t crs_len;
   const char *crs;
   const char *kind;
 };

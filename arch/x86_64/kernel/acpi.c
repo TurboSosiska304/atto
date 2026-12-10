@@ -351,6 +351,7 @@ static const char *power_kind_for(const struct acpi_aml_device_info *info) {
 static void acpi_power_record(const struct acpi_aml_device_info *info,
                               const char *kind) {
   struct acpi_power_device *d;
+  uint8_t i;
 
   if (info == NULL || kind == NULL)
     return;
@@ -379,6 +380,9 @@ static void acpi_power_record(const struct acpi_aml_device_info *info,
   d->sta_method = info->sta_method;
   d->crs_method = info->crs_method;
   d->crs_static = info->crs_static;
+  d->crs_len = info->crs_len;
+  for (i = 0; i < info->crs_len && i < sizeof(d->crs_data); i++)
+    d->crs_data[i] = info->crs_data[i];
   d->crs = info->crs;
   d->kind = kind;
 
