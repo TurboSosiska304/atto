@@ -308,6 +308,47 @@ static bool elf_validate(const struct elf64_ehdr *header, size_t image_size) {
   return true;
 }
 
+static bool elf_find_min_vaddr(const uint8_t *image, size_t image_size,
+                               uint64_t *min_vaddr_out) {
+  const struct elf64_ehdr *header = (const struct elf64_ehdr *)image;
+  uint16_t index;
+  uint64_t min_vaddr = (uint64_t)-1;
+  bool found_load = false;
+
+  if (!elf_validate(header, image_size))
+    return false;
+
+  for (index = 0; index < header->e_phnum; index++) {
+    const struct elf64_phdr *phdr =
+        (const struct elf64_phdr *)(image + header->e_phoff +
+                                    (uint64_t)index * header->e_phentsize);
+
+    if (phdr->p_type != ELF_PT_LOAD)
+      continue;
+    if (!found_load || phdr->p_vaddr < min_vaddr)
+      min_vaddr = phdr->p_vaddr;
+    found_load = true;
+  }
+
+  if (!found_load)
+    return false;
+
+  *min_vaddr_out = min_vaddr;
+  return true;
+}
+
+static bool elf_load_bias(const struct elf64_ehdr *header, uint64_t min_vaddr,
+                          uint64_t desired_base, uint64_t *bias_out) {
+  if (header->e_type != ELF_ET_DYN) {
+    *bias_out = 0;
+    return true;
+  }
+  if (min_vaddr > desired_base)
+    return false;
+  *bias_out = desired_base - min_vaddr;
+  return true;
+}
+
 static bool phdr_runtime_addr(const uint8_t *image, size_t image_size,
                               uint64_t bias, uint64_t *phdr_addr) {
   const struct elf64_ehdr *header = (const struct elf64_ehdr *)image;
@@ -457,8 +498,10 @@ bool user_load_program(const char *path, const struct user_args *args,
     return false;
 
   header = (const struct elf64_ehdr *)image;
-  if (header->e_type == ELF_ET_DYN)
-    main_bias = USER_PIE_BASE;
+  if (!elf_find_min_vaddr(image, image_size, &min_vaddr))
+    return false;
+  if (!elf_load_bias(header, min_vaddr, USER_PIE_BASE, &main_bias))
+    return false;
 
   address_space = paging_create_address_space();
   if (address_space == 0)
@@ -518,7 +561,16 @@ bool user_load_program(const char *path, const struct user_args *args,
       goto fail;
 
     interp_header = (const struct elf64_ehdr *)interp_image;
-    interp_bias = interp_header->e_type == ELF_ET_DYN ? USER_INTERP_BASE : 0;
+    if (!elf_find_min_vaddr(interp_image, interp_size, &interp_min)) {
+      printk("atto: invalid PT_INTERP %s for %s\n", interp_path, path);
+      goto fail;
+    }
+    if (!elf_load_bias(interp_header, interp_min, USER_INTERP_BASE,
+                       &interp_bias)) {
+      printk("atto: PT_INTERP %s has unsupported layout for %s\n", interp_path,
+             path);
+      goto fail;
+    }
     if (!load_elf_image(address_space, interp_image, interp_size, interp_bias,
                         &interp_entry, &interp_min, &interp_loaded)) {
       printk("atto: failed to load PT_INTERP %s for %s\n", interp_path, path);
