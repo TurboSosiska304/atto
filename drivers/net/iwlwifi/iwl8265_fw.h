@@ -115,7 +115,7 @@ struct iwl_fw_section_info {
   const uint8_t *data;
 };
 
-int iwl_fw_collect_sections(const void *image, size_t size,
+int iwl_fw_collect_sections(const void *image, size_t size, uint32_t want_type,
                             struct iwl_fw_section_info *out, uint32_t max,
                             uint32_t *count);
 
