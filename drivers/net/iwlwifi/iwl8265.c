@@ -584,7 +584,9 @@ static void iwl8265_log_gp_cntrl(struct iwl8265 *dev, const char *tag) {
  */
 static bool iwl8265_check_rfkill(struct iwl8265 *dev) {
   uint32_t v = iwl_read32(dev, IWM_CSR_GP_CNTRL);
-  bool rfkill = (v & IWM_CSR_GP_CNTRL_REG_FLAG_HW_RF_KILL_SW) != 0U;
+  /* Reference: "apparently when it's off, it's on" - bit clear means
+   * RF-kill is asserted; bit set means the radio is enabled. */
+  bool rfkill = (v & IWM_CSR_GP_CNTRL_REG_FLAG_HW_RF_KILL_SW) == 0U;
 
   dev->rfkill_hw = rfkill;
   printk("atto: iwl8265 rfkill hw=%s gp_cntrl=0x%x\n", rfkill ? "yes" : "no",
