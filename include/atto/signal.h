@@ -40,6 +40,13 @@
 
 #define NSIG 64
 
+/*
+ * atto keeps a 32-entry handler table, so signal numbers 32..63 (Linux
+ * real-time signals) are rejected with -EINVAL until that table grows
+ * together with its allocator sizing.
+ */
+#define ATTO_NSIG 32
+
 #define SIG_DFL 0ULL
 #define SIG_IGN 1ULL
 
