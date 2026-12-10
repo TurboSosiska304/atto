@@ -103,6 +103,7 @@ struct iwl8265 {
   bool fw_loaded;
   bool fw_started;
   bool apm_ready;
+  bool rfkill_hw;
   bool prph_ready;
   bool nic_ready;
   bool tx_ready;
@@ -562,6 +563,41 @@ static void iwl8265_prph_write(struct iwl8265 *dev, uint32_t addr,
               ((addr & 0x000fffffU) | (3U << 24)));
   (void)iwl_read32(dev, IWM_HBUS_TARG_PRPH_WADDR);
   iwl_write32(dev, IWM_HBUS_TARG_PRPH_WDAT, val);
+}
+
+static void iwl8265_log_gp_cntrl(struct iwl8265 *dev, const char *tag) {
+  uint32_t v = iwl_read32(dev, IWM_CSR_GP_CNTRL);
+
+  printk("atto: iwl8265 %s gp_cntrl=0x%x clock_ready=%u init_done=%u "
+         "mac_access_req=%u going_to_sleep=%u hw_rfkill_sw=%u\n",
+         tag, (unsigned int)v,
+         (unsigned int)((v & IWM_CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY) != 0U),
+         (unsigned int)((v & IWM_CSR_GP_CNTRL_REG_FLAG_INIT_DONE) != 0U),
+         (unsigned int)((v & IWM_CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ) != 0U),
+         (unsigned int)((v & IWM_CSR_GP_CNTRL_REG_FLAG_GOING_TO_SLEEP) != 0U),
+         (unsigned int)((v & IWM_CSR_GP_CNTRL_REG_FLAG_HW_RF_KILL_SW) != 0U));
+}
+
+/*
+ * Reference: OpenBSD if_iwm.c v1.419 iwm_check_rfkill().
+ * HW_RF_KILL_SW bit set means hardware RF-kill switch is asserted.
+ */
+static bool iwl8265_check_rfkill(struct iwl8265 *dev) {
+  uint32_t v = iwl_read32(dev, IWM_CSR_GP_CNTRL);
+  bool rfkill = (v & IWM_CSR_GP_CNTRL_REG_FLAG_HW_RF_KILL_SW) != 0U;
+
+  dev->rfkill_hw = rfkill;
+  printk("atto: iwl8265 rfkill hw=%s gp_cntrl=0x%x\n", rfkill ? "yes" : "no",
+         (unsigned int)v);
+  return rfkill;
+}
+
+/*
+ * Reference: OpenBSD if_iwm.c v1.419 iwm_enable_rfkill_int() (non-MSIX path).
+ */
+static void iwl8265_enable_rfkill_int(struct iwl8265 *dev) {
+  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INT_BIT_RF_KILL);
+  (void)iwl_read32(dev, IWM_CSR_INT_MASK);
 }
 
 static bool iwl8265_apm_init(struct iwl8265 *dev) {
@@ -1180,6 +1216,21 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   if (!iwl8265_apm_init(dev)) {
     printk("atto: iwl8265 start_fw: apm init failed\n");
     return -ETIMEDOUT;
+  }
+
+  /*
+   * Reference: OpenBSD if_iwm.c v1.419 iwm_start_hw() +
+   * iwm_run_init_mvm_ucode(). Enable RF-kill interrupt and refuse to start
+   * firmware when hardware RF-kill is asserted (CSR_GP_CNTRL bit 27). Loading
+   * INIT ucode in that state never produces ALIVE.
+   */
+  iwl8265_enable_rfkill_int(dev);
+  iwl8265_log_gp_cntrl(dev, "after apm_init");
+  if (iwl8265_check_rfkill(dev)) {
+    printk("atto: iwl8265 rfkill asserted, refusing to start firmware "
+           "(gp_cntrl=0x%x)\n",
+           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+    return -EPERM;
   }
 
   iwl8265_nic_config(dev);
