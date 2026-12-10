@@ -505,6 +505,71 @@ static void aml_set_error(const uint8_t *buf, size_t len, size_t off,
   }
 }
 
+static bool aml_skip_term_arg(const uint8_t *buf, size_t len, size_t *off) {
+  uint8_t op;
+  uint64_t v;
+  char name[64];
+  size_t n;
+
+  if (buf == NULL || off == NULL || *off >= len)
+    return false;
+  op = buf[*off];
+
+  if (op == 0x00U || op == 0x01U || op == 0x0aU || op == 0x0bU || op == 0x0cU ||
+      op == 0x0eU || op == 0xffU) {
+    return aml_parse_integer(buf, len, off, &v);
+  }
+
+  if (op == 0x0dU) {
+    size_t i = *off + 1;
+
+    while (i < len && buf[i] != 0x00U)
+      i++;
+    if (i >= len)
+      return false;
+    *off = i + 1;
+    return true;
+  }
+
+  if (op == 0x11U || op == 0x12U || op == 0x13U) {
+    uint32_t pkg_len = 0;
+    size_t pkg_len_bytes = 0;
+
+    if (!aml_parse_pkg_length(buf, len, *off + 1, &pkg_len, &pkg_len_bytes))
+      return false;
+    if (*off + 1 + pkg_len > len)
+      return false;
+    *off = *off + 1 + pkg_len;
+    return true;
+  }
+
+  if (op == 0x5bU) {
+    /* Buffer-like or other ext not expected as TermArg here. */
+    return false;
+  }
+
+  if (op == '\\' || op == '^' || op == 0x2eU || op == 0x2fU ||
+      aml_is_name_char(op)) {
+    n = aml_parse_name_string(buf, len, *off, name, sizeof(name));
+    if (n == 0)
+      return false;
+    *off += n;
+    return true;
+  }
+
+  if (op >= 0x68U && op <= 0x6eU) {
+    (*off)++;
+    return true;
+  }
+
+  if (op >= 0x60U && op <= 0x67U) {
+    (*off)++;
+    return true;
+  }
+
+  return false;
+}
+
 static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
                            const char *scope_path, acpi_aml_device_cb cb,
                            void *ctx, struct acpi_aml_walk_stats *stats,
@@ -639,8 +704,81 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
         continue;
       }
 
-      if (ext == 0x82U || ext == 0x80U || ext == 0x81U || ext == 0x83U ||
-          ext == 0x84U || ext == 0x85U) {
+      if (ext == 0x80U) {
+        /* OpRegion: NameString RegionSpace RegionOffset RegionLen */
+        char name[64];
+        size_t n;
+        size_t j;
+
+        n = aml_parse_name_string(buf, end, i + 2, name, sizeof(name));
+        if (n == 0) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        j = i + 2 + n;
+        if (j >= end) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        /* RegionSpace byte */
+        j++;
+        if (!aml_skip_term_arg(buf, end, &j)) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        if (!aml_skip_term_arg(buf, end, &j)) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        stats->objects++;
+        stats->skipped++;
+        i = j;
+        continue;
+      }
+
+      if (ext == 0x81U || ext == 0x86U || ext == 0x87U) {
+        /* Field/IndexField/BankField: PkgLength ... */
+        uint32_t pkg_len = 0;
+        size_t pkg_len_bytes = 0;
+
+        if (!aml_parse_pkg_length(buf, end, i + 2, &pkg_len, &pkg_len_bytes)) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        obj_end = i + 2 + pkg_len;
+        if (obj_end > end) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        stats->objects++;
+        stats->skipped++;
+        i = obj_end;
+        continue;
+      }
+
+      if (ext == 0x13U) {
+        /* CreateField: SourceBuff BitIndex NumBits NameString */
+        char name[64];
+        size_t n;
+        size_t j = i + 2;
+
+        if (!aml_skip_term_arg(buf, end, &j) ||
+            !aml_skip_term_arg(buf, end, &j) ||
+            !aml_skip_term_arg(buf, end, &j)) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        n = aml_parse_name_string(buf, end, j, name, sizeof(name));
+        if (n == 0) {
+          aml_set_error(buf, end, i, stats);
+          return false;
+        }
+        stats->objects++;
+        i = j + n;
+        continue;
+      }
+
+      if (ext == 0x82U || ext == 0x83U || ext == 0x84U || ext == 0x85U) {
         char name[64];
         char full[128];
         size_t name_off;
@@ -681,17 +819,7 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           continue;
         }
 
-        if (ext == 0x83U || ext == 0x84U || ext == 0x85U) {
-          /* Processor/PowerRes/ThermalZone: named pkg, skip body. */
-          if (ext == 0x84U)
-            stats->skipped++;
-          else
-            stats->skipped++;
-          i = obj_end;
-          continue;
-        }
-
-        /* OpRegion/Field: record, do not interpret. */
+        /* Processor/PowerRes/ThermalZone: named pkg, skip body. */
         stats->skipped++;
         i = obj_end;
         continue;
@@ -772,6 +900,28 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
       stats->objects++;
       stats->methods++;
       i = obj_end;
+      continue;
+    }
+
+    if (op == 0x8aU || op == 0x8bU || op == 0x8cU || op == 0x8dU ||
+        op == 0x8fU) {
+      /* CreateDWord/Word/Byte/Bit/QWordField: SourceBuff Index NameString */
+      char name[64];
+      size_t n;
+      size_t j = i + 1;
+
+      if (!aml_skip_term_arg(buf, end, &j) ||
+          !aml_skip_term_arg(buf, end, &j)) {
+        aml_set_error(buf, end, i, stats);
+        return false;
+      }
+      n = aml_parse_name_string(buf, end, j, name, sizeof(name));
+      if (n == 0) {
+        aml_set_error(buf, end, i, stats);
+        return false;
+      }
+      stats->objects++;
+      i = j + n;
       continue;
     }
 

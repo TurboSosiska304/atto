@@ -134,10 +134,125 @@ static void test_static_crs_buffer_reported(void) {
   TEST_ASSERT(strcmp(cap.devs[0].crs, "static") == 0);
 }
 
+static void test_opregion_field_then_device(void) {
+  /*
+   * OpRegion(DBG_, SystemIO, 0x10, 0x08)
+   * Field(DBG_, AnyAcc, NoLock, Preserve) { }
+   * Device(DEV0) { Name(_HID, "ACPI0001") }
+   */
+  static const uint8_t aml[] = {0x5b, 0x80,             /* OpRegionOp */
+                                0x44, 0x42, 0x47, 0x5f, /* DBG_ */
+                                0x01,                   /* SystemIO */
+                                0x0a, 0x10, /* RegionOffset = ByteConst 0x10 */
+                                0x0a, 0x08, /* RegionLen = ByteConst 0x08 */
+                                0x5b, 0x81, /* FieldOp */
+                                0x06,       /* PkgLength = 6 */
+                                0x44, 0x42, 0x47, 0x5f, /* DBG_ */
+                                0x00,                   /* FieldFlags */
+                                0x5b, 0x82, 0x14, /* DeviceOp, pkglen 20 */
+                                0x44, 0x45, 0x56, 0x30,       /* DEV0 */
+                                0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+                                0x0d, 'A',  'C',  'P',  'I',
+                                '0',  '0',  '0',  '1',  0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].path, "\\DEV0") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0001") == 0);
+}
+
+static void test_nested_scope_device_after_opregion(void) {
+  static const uint8_t aml[] = {
+      0x10, 0x30,                   /* ScopeOp, pkglen 48 */
+      0x5c, 0x5f, 0x53, 0x42, 0x5f, /* \_SB_ */
+      0x5b, 0x80,                   /* OpRegionOp */
+      0x4f, 0x50, 0x52, 0x47,       /* OPRG */
+      0x00,                         /* SystemMemory */
+      0x0a, 0x00,                   /* offset 0 */
+      0x0a, 0x10,                   /* len 0x10 */
+      0x5b, 0x81,                   /* FieldOp */
+      0x06,                         /* PkgLength */
+      0x4f, 0x50, 0x52, 0x47,       /* OPRG */
+      0x00,                         /* FieldFlags */
+      0x5b, 0x82, 0x15,             /* DeviceOp */
+      0x49, 0x32, 0x43, 0x30,       /* I2C0 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0c, 0x41, 0xd0, 0x0c, 0x50, /* EISAID PNP0C50 */
+      0x08, 0x5f, 0x41, 0x44, 0x52, /* Name(_ADR) */
+      0x00                          /* Zero */
+  };
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].path, "\\_SB_.I2C0") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "PNP0C50") == 0);
+}
+
+static void test_create_dword_field_skipped(void) {
+  static const uint8_t aml[] = {
+      0x5b, 0x80,                   /* OpRegion */
+      0x4f, 0x50, 0x52, 0x47,       /* OPRG */
+      0x01,                         /* SystemIO */
+      0x0a, 0x20,                   /* offset */
+      0x0a, 0x04,                   /* len */
+      0x8a,                         /* CreateDWordField */
+      0x4f, 0x50, 0x52, 0x47,       /* SourceBuff = OPRG (NameString) */
+      0x00,                         /* ByteIndex = Zero */
+      0x46, 0x4c, 0x44, 0x30,       /* NameString FLD0 */
+      0x5b, 0x82, 0x14,             /* DeviceOp */
+      0x44, 0x45, 0x56, 0x30,       /* DEV0 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'A',  'C',  'P',  'I',  '0', '0', '0', '2', 0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0002") == 0);
+}
+
+static void test_unknown_opcode_after_valid_device(void) {
+  static const uint8_t aml[] = {
+      0x5b, 0x82, 0x14,             /* DeviceOp */
+      0x44, 0x45, 0x56, 0x30,       /* DEV0 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'A',  'C',  'P',  'I',  '0',
+      '0',  '0',  '3',  0x00, 0xcc /* unknown opcode after device */
+  };
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(!ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0003") == 0);
+  TEST_ASSERT(stats.error_bytes_len > 0);
+  TEST_ASSERT(stats.error_bytes[0] == 0xccU);
+}
+
 void test_acpi_aml(void) {
   test_nested_scope_device_static_hid();
   test_method_backed_crs_reported();
   test_truncated_blob_fails_safely();
   test_unknown_opcode_stops_safely();
   test_static_crs_buffer_reported();
+  test_opregion_field_then_device();
+  test_nested_scope_device_after_opregion();
+  test_create_dword_field_skipped();
+  test_unknown_opcode_after_valid_device();
 }
