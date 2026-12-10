@@ -53,6 +53,7 @@ add_executable(atto.elf
   arch/x86_64/kernel/acpi_aml.c
   arch/x86_64/kernel/acpi_ec.c
   arch/x86_64/kernel/acpi_sci.c
+  arch/x86_64/kernel/acpi_pm.c
   arch/x86_64/kernel/context_switch.S
   arch/x86_64/kernel/cpu.c
   arch/x86_64/kernel/exception.c
