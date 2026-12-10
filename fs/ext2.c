@@ -5,6 +5,7 @@
 #include <atto/block.h>
 #include <atto/errno.h>
 #include <atto/ext2.h>
+#include <atto/ext2_bitmap.h>
 #include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -365,18 +366,6 @@ static int ext2_write_inode(struct ext2_fs *fs, uint32_t ino,
   return 0;
 }
 
-static bool bitmap_test(const uint8_t *bitmap, uint32_t index) {
-  return (bitmap[index / 8] & (uint8_t)(1U << (index % 8))) != 0;
-}
-
-static void bitmap_set(uint8_t *bitmap, uint32_t index) {
-  bitmap[index / 8] |= (uint8_t)(1U << (index % 8));
-}
-
-static void bitmap_clear(uint8_t *bitmap, uint32_t index) {
-  bitmap[index / 8] &= (uint8_t)~(1U << (index % 8));
-}
-
 static int ext2_alloc_block(struct ext2_fs *fs, uint32_t *out_block) {
   uint8_t *bitmap;
   uint32_t group;
@@ -410,10 +399,10 @@ static int ext2_alloc_block(struct ext2_fs *fs, uint32_t *out_block) {
 
       if (block == 0 || block >= fs->blocks_count)
         continue;
-      if (bitmap_test(bitmap, index))
+      if (ext2_bitmap_test(bitmap, index))
         continue;
 
-      bitmap_set(bitmap, index);
+      ext2_bitmap_set(bitmap, index);
       result = ext2_write_block(fs, fs->groups[group].bg_block_bitmap, bitmap);
       if (result < 0) {
         kfree(bitmap);
@@ -474,12 +463,12 @@ static int ext2_free_block(struct ext2_fs *fs, uint32_t block) {
     kfree(bitmap);
     return result;
   }
-  if (!bitmap_test(bitmap, index)) {
+  if (!ext2_bitmap_test(bitmap, index)) {
     kfree(bitmap);
     return 0;
   }
 
-  bitmap_clear(bitmap, index);
+  ext2_bitmap_clear(bitmap, index);
   result = ext2_write_block(fs, fs->groups[group].bg_block_bitmap, bitmap);
   if (result < 0) {
     kfree(bitmap);
@@ -522,10 +511,10 @@ static int ext2_alloc_inode(struct ext2_fs *fs, bool directory,
 
       if (ino == 0 || ino > fs->inodes_count)
         continue;
-      if (bitmap_test(bitmap, index))
+      if (ext2_bitmap_test(bitmap, index))
         continue;
 
-      bitmap_set(bitmap, index);
+      ext2_bitmap_set(bitmap, index);
       result = ext2_write_block(fs, fs->groups[group].bg_inode_bitmap, bitmap);
       if (result < 0) {
         kfree(bitmap);
@@ -578,12 +567,12 @@ static int ext2_free_inode(struct ext2_fs *fs, uint32_t ino, bool directory) {
     kfree(bitmap);
     return result;
   }
-  if (!bitmap_test(bitmap, index)) {
+  if (!ext2_bitmap_test(bitmap, index)) {
     kfree(bitmap);
     return 0;
   }
 
-  bitmap_clear(bitmap, index);
+  ext2_bitmap_clear(bitmap, index);
   result = ext2_write_block(fs, fs->groups[group].bg_inode_bitmap, bitmap);
   kfree(bitmap);
   if (result < 0)

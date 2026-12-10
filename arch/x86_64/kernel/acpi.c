@@ -406,15 +406,28 @@ static void acpi_print_aml_dev(void *ctx,
   if (info == NULL)
     return;
   if (info->has_adr) {
-    printk("atto: acpi dev path=%s HID=%s CID=%s ADR=0x%lx CRS=%s\n",
-           info->path, info->hid[0] != '\0' ? info->hid : "-",
-           info->cid[0] != '\0' ? info->cid : "-", (unsigned long)info->adr,
-           info->crs);
-  } else {
-    printk("atto: acpi dev path=%s HID=%s CID=%s ADR=- CRS=%s\n", info->path,
+    printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
            info->hid[0] != '\0' ? info->hid : "-",
-           info->cid[0] != '\0' ? info->cid : "-", info->crs);
+           info->cid[0] != '\0' ? info->cid : "-");
+  } else {
+    printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
+           info->hid[0] != '\0' ? info->hid : "-",
+           info->cid[0] != '\0' ? info->cid : "-");
   }
+  if (info->cid_count > 1) {
+    uint8_t i;
+
+    printk(" CIDS=");
+    for (i = 0; i < info->cid_count && i < ACPI_AML_MAX_CIDS; i++) {
+      printk("%s%s", info->cids[i],
+             (i + 1U < info->cid_count && i + 1U < ACPI_AML_MAX_CIDS) ? ","
+                                                                      : "");
+    }
+  }
+  if (info->has_adr)
+    printk(" ADR=0x%lx CRS=%s\n", (unsigned long)info->adr, info->crs);
+  else
+    printk(" ADR=- CRS=%s\n", info->crs);
 
   kind = power_kind_for(info);
   if (kind == NULL)
