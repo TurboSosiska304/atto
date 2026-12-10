@@ -54,3 +54,11 @@ Not ported / intentionally stubbed under IWM_ATTO_HW_ONLY
 atto build integration status
 - This vendored import commit: files added verbatim, not yet wired into build.
 - Compat/integration commits follow; do not claim fw alive/scan/assoc/WPA2/DHCP.
+
+Guards/modifications applied (IWM_ATTO_HW_ONLY)
+- if_iwm.c: iwm_media_change() body guarded (#ifndef IWM_ATTO_HW_ONLY) because it
+  calls ieee80211_media_change/ifnet init/stop; returns 0 under HW_ONLY.
+  (more guards required; port does not compile/link yet)
+- if_iwmvar.h/if_iwmreg.h: no structural edits yet; compat provides stub types.
+- Compat stubs (atto-owned): net80211/ifnet/mbuf/ieee80211_var minimal stubs for
+  compilation only. RUNTIME RED FLAG: must not be used by hardware bring-up path.
