@@ -809,6 +809,7 @@ add_custom_command(
           -ffreestanding
           -nostdlib
           -fuse-ld=lld
+          -no-pie
           -Wl,-T,${CMAKE_SOURCE_DIR}/user/interpmain.ld
           -Wl,-e,_start
           -Wl,--build-id=none
