@@ -62,3 +62,24 @@ Guards/modifications applied (IWM_ATTO_HW_ONLY)
 - if_iwmvar.h/if_iwmreg.h: no structural edits yet; compat provides stub types.
 - Compat stubs (atto-owned): net80211/ifnet/mbuf/ieee80211_var minimal stubs for
   compilation only. RUNTIME RED FLAG: must not be used by hardware bring-up path.
+
+Port-build notes (WIP, does not link)
+- CMake port target compiles if_iwm.c with -w -ferror-limit=0 so all errors are
+  visible in one pass; atto-owned compat remains -Wall -Wextra -Werror.
+  This is a port-build diagnostic setting only (documented deviation).
+- if_iwm.c restored to verbatim OpenBSD v1.419 for this pass (previous
+  iwm_media_change guard removed); net80211/ifnet/mbuf compile surface is
+  provided by compat stubs instead.
+- tsleep_nsec/wakeup in compat are a bounded-delay / no-op compromise (NOT
+  OpenBSD condition-sleep semantics). Bring-up runs with IRQs off before the
+  scheduler; real wait must poll a condition and service iwm_intr() per
+  iteration. Hardware-path command/fw waits must be converted before runtime.
+- pci_conf_read/write use atto pcitag_t encoded as (bus<<8)|(slot<<3)|func.
+- pci_intr_establish uses atto irq_alloc + pci_msi_enable (same path as
+  iwl8265.c); MSI-X mapping returns not-supported (falls back to MSI).
+- bus_dmamap_load_mbuf is fail-closed (ENOTSUP); data-path only.
+- loadfirmware reads from atto VFS/initramfs (/lib/firmware/<name>).
+- Remaining blocker for link: large OpenBSD net80211/ifnet/mbuf/ioctl/ifmedia
+  API+struct surface referenced by if_iwm.c. Needs either full compat stubs or
+  disciplined IWM_ATTO_HW_ONLY guards around non-HW paths (attach/scan/assoc/
+  data/ifnet/ieee80211 ioctl/media/watchdog) while keeping hw bring-up path.

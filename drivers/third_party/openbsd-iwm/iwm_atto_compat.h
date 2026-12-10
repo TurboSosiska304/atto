@@ -41,6 +41,14 @@ struct timeval {
   long tv_sec;
   long tv_usec;
 };
+struct task {
+  void (*t_func)(void *);
+  void (*fn)(void *);
+  void *t_arg;
+  void *arg;
+  int t_pending;
+};
+
 struct timeout {
   void (*to_func)(void *);
   void *to_arg;
@@ -96,6 +104,31 @@ struct pci_attach_args {
 #define BUS_SPACE_MAP_LINEAR 0
 #define BUS_DMA_NOWAIT 0
 #define BUS_DMA_ALLOCNOW 0
+#define BUS_DMA_COHERENT 0
+#ifndef ENOTSUP
+#define ENOTSUP 45
+#endif
+#ifndef ENXIO
+#define ENXIO 6
+#endif
+#ifndef EFBIG
+#define EFBIG 27
+#endif
+#ifndef EBUSY
+#define EBUSY 16
+#endif
+#ifndef ENOBUFS
+#define ENOBUFS 55
+#endif
+#ifndef M_WAIT
+#define M_WAIT 1
+#endif
+#ifndef M_WAITOK
+#define M_WAITOK 0
+#define M_CANFAIL 0
+#define M_DEVBUF 0
+#define M_NOWAIT 0
+#endif
 
 #define BUS_DMA_COHERENT 0
 #define BUS_DMA_READ 0
@@ -156,6 +189,22 @@ static inline void iwm_atto_bus_write_1(bus_space_tag_t t, bus_space_handle_t h,
 
 #define BUS_SPACE_BARRIER_READ 0x01
 #define BUS_SPACE_BARRIER_WRITE 0x02
+#define BUS_SPACE_MAP_LINEAR 0
+static inline int bus_space_map(bus_space_tag_t t, bus_addr_t addr,
+                                bus_size_t size, int flags,
+                                bus_space_handle_t *hp) {
+  (void)t;
+  (void)flags;
+  (void)size;
+  *hp = (bus_space_handle_t)addr;
+  return 0;
+}
+static inline void bus_space_unmap(bus_space_tag_t t, bus_space_handle_t h,
+                                   bus_size_t sz) {
+  (void)t;
+  (void)h;
+  (void)sz;
+}
 static inline void bus_space_barrier(bus_space_tag_t t, bus_space_handle_t h,
                                      bus_size_t o, bus_size_t l, int f) {
   (void)t;
@@ -170,6 +219,8 @@ void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t map);
 void iwm_atto_dma_free(void *ptr, size_t size, bus_dmamap_t *map);
 void iwm_atto_delay_us(uint32_t us);
 
+struct iwm_intr_handle;
+typedef struct iwm_intr_handle *pci_intr_handle_t;
 struct iwm_intr_handle {
   int vector;
   int (*func)(void *);
@@ -177,6 +228,17 @@ struct iwm_intr_handle {
   const struct pci_device *pdev;
 };
 typedef struct iwm_intr_handle *iwm_intr_handle_t;
+
+struct pci_matchid {
+  int pm_vid;
+  int pm_pid;
+};
+
+#define pci_conf_read(pc, tag, reg) iwm_pci_conf_read((pc), (tag), (reg))
+#define pci_conf_write(pc, tag, reg, val)                                      \
+  iwm_pci_conf_write((pc), (tag), (reg), (val))
+uint32_t iwm_pci_conf_read(void *pc, pcitag_t tag, int reg);
+void iwm_pci_conf_write(void *pc, pcitag_t tag, int reg, uint32_t val);
 
 int iwm_pci_matchbyid(struct pci_attach_args *pa, const struct pci_matchid *ids,
                       int nent);
@@ -201,7 +263,7 @@ const char *iwm_pci_intr_string(void *pc, pci_intr_handle_t ih);
 #define pci_intr_establish iwm_pci_intr_establish
 #define pci_intr_disestablish iwm_pci_intr_disestablish
 #define pci_intr_string iwm_pci_intr_string
-typedef struct iwm_intr_handle *pci_intr_handle_t;
+typedef struct iwm_intr_handle *iwm_pci_intr_handle_t;
 
 int snprintf(char *buf, size_t size, const char *fmt, ...);
 int loadfirmware(const char *name, unsigned char **bufp, size_t *buflen);
@@ -210,6 +272,9 @@ int iwm_bus_dmamap_create(bus_dma_tag_t tag, bus_size_t size, int nsegments,
                           bus_size_t maxsegsz, bus_size_t boundary, int flags,
                           bus_dmamap_t *dmamp);
 void iwm_bus_dmamap_destroy(bus_dma_tag_t tag, bus_dmamap_t map);
+struct mbuf;
+int iwm_bus_dmamap_load_mbuf(bus_dma_tag_t tag, bus_dmamap_t map,
+                             struct mbuf *m, int flags);
 int iwm_bus_dmamap_load(bus_dma_tag_t tag, bus_dmamap_t map, void *buf,
                         bus_size_t buflen, void *p, int flags);
 void iwm_bus_dmamap_unload(bus_dma_tag_t tag, bus_dmamap_t map);
@@ -218,6 +283,7 @@ void iwm_bus_dmamap_sync(bus_dma_tag_t tag, bus_dmamap_t map, bus_addr_t offset,
 #define bus_dmamap_create iwm_bus_dmamap_create
 #define bus_dmamap_destroy iwm_bus_dmamap_destroy
 #define bus_dmamap_load iwm_bus_dmamap_load
+#define bus_dmamap_load_mbuf iwm_bus_dmamap_load_mbuf
 #define bus_dmamap_unload iwm_bus_dmamap_unload
 #define bus_dmamap_sync iwm_bus_dmamap_sync
 
@@ -244,6 +310,61 @@ void iwm_bus_dmamem_unmap(bus_dma_tag_t tag, void *kva, size_t size);
 #define delay(us) iwm_atto_delay_us((uint32_t)(us))
 
 #define printf printk
+#define splnet() 0
+#define splx(s)                                                                \
+  do {                                                                         \
+    (void)(s);                                                                 \
+  } while (0)
+#define splassert(x)                                                           \
+  do {                                                                         \
+  } while (0)
+extern void *systq;
+#define task_set(t, f, a)                                                      \
+  do {                                                                         \
+    (t)->t_func = (f);                                                         \
+    (t)->fn = (f);                                                             \
+    (t)->t_arg = (a);                                                          \
+    (t)->arg = (a);                                                            \
+  } while (0)
+#define task_add(q, t)                                                         \
+  do {                                                                         \
+    (void)(q);                                                                 \
+    if ((t)->t_func)                                                           \
+      (t)->t_func((t)->t_arg);                                                 \
+  } while (0)
+#define task_del(q, t)                                                         \
+  do {                                                                         \
+    (void)(q);                                                                 \
+    (void)(t);                                                                 \
+  } while (0)
+#define timeout_add_msec(t, ms)                                                \
+  do {                                                                         \
+    (void)(t);                                                                 \
+    (void)(ms);                                                                \
+  } while (0)
+#define timeout_add_usec(t, us)                                                \
+  do {                                                                         \
+    (void)(t);                                                                 \
+    (void)(us);                                                                \
+  } while (0)
+#define timeout_add_sec(t, s)                                                  \
+  do {                                                                         \
+    (void)(t);                                                                 \
+    (void)(s);                                                                 \
+  } while (0)
+#define timeout_add(t, v)                                                      \
+  do {                                                                         \
+    (void)(t);                                                                 \
+    (void)(v);                                                                 \
+  } while (0)
+#define timeout_pending(t) (0)
+#define timeout_initialized(t) (1)
+#define hz 100
+#define ticks 0
+
+static inline void timeout_del(struct timeout *t) {
+  (void)t;
+}
 void panic(const char *fmt, ...) __attribute__((noreturn));
 #define panic(...)                                                             \
   do {                                                                         \
@@ -261,6 +382,19 @@ void panic(const char *fmt, ...) __attribute__((noreturn));
 
 #ifndef NBBY
 #define NBBY 8
+#ifndef PAGE_SIZE
+#define PAGE_SIZE 4096
+#endif
+#endif
+
+#ifndef howmany
+#define howmany(x, y) (((x) + ((y) - 1)) / (y))
+#endif
+#ifndef roundup
+#define roundup(x, y) ((((x) + ((y) - 1)) / (y)) * (y))
+#endif
+#ifndef powerof2
+#define powerof2(x) ((((x) - 1) & (x)) == 0)
 #endif
 
 #ifndef nitems
@@ -276,7 +410,7 @@ void panic(const char *fmt, ...) __attribute__((noreturn));
 
 #define M_DEVBUF 0
 #define M_NOWAIT 0
-#define M_ZERO 1
+#define M_ZERO 0x0002
 
 static inline void *iwm_malloc(size_t size, int type, int flags) {
   void *p = kmalloc(size);
@@ -343,3 +477,25 @@ static inline void iwm_free(void *p, int type, size_t size) {
 int tsleep_nsec(const void *ident, int priority, const char *wmesg,
                 uint64_t nsec);
 void wakeup(const void *ident);
+
+#ifndef IEEE80211_ADDR_COPY
+#define IEEE80211_ADDR_COPY(dst, src) memcpy((dst), (src), 6)
+#endif
+#ifndef ETHER_IS_MULTICAST
+#define ETHER_IS_MULTICAST(addr) (((addr)[0]) & 0x01)
+#endif
+#ifndef IEEE80211_IS_MULTICAST
+#define IEEE80211_ADDR_EQ(a, b) (memcmp((a), (b), 6) == 0)
+#define IEEE80211_IS_MULTICAST(_a) (((const uint8_t *)(_a))[0] & 0x01)
+#endif
+static inline int task_pending(struct task *t) {
+  (void)t;
+  return 0;
+}
+static inline void taskq_del_barrier(void *q, struct task *t) {
+  (void)q;
+  (void)t;
+}
+
+extern const uint8_t etherbroadcastaddr[6];
+extern const uint8_t etheranyaddr[6];

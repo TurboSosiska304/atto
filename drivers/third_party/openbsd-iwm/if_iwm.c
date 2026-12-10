@@ -599,7 +599,6 @@ iwm_is_mimo_ht_mcs(int mcs)
 int
 iwm_store_cscheme(struct iwm_softc *sc, uint8_t *data, size_t dlen)
 {
-	(void)sc; /* atto: suppress unused when HW_ONLY paths trimmed */
 	struct iwm_fw_cscheme_list *l = (void *)data;
 
 	if (dlen < sizeof(*l) ||
@@ -9476,7 +9475,6 @@ iwm_setrates(struct iwm_node *in, int async)
 int
 iwm_media_change(struct ifnet *ifp)
 {
-#ifndef IWM_ATTO_HW_ONLY
 	struct iwm_softc *sc = ifp->if_softc;
 	struct ieee80211com *ic = &sc->sc_ic;
 	uint8_t rate, ridx;
@@ -9504,10 +9502,6 @@ iwm_media_change(struct ifnet *ifp)
 		err = iwm_init(ifp);
 	}
 	return err;
-#else
-	(void)ifp;
-	return 0;
-#endif
 }
 
 void

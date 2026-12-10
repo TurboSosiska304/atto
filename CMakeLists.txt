@@ -194,6 +194,11 @@ if(ATTO_IWM_OPENBSD_PORT)
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm/compat)
   target_compile_definitions(atto.elf PRIVATE IWM_ATTO_HW_ONLY=1)
+  # Vendored OpenBSD source: show all errors in one pass; do not let upstream
+  # warning style mask real port errors. atto-owned compat stays -Werror.
+  set_source_files_properties(
+    ${CMAKE_CURRENT_SOURCE_DIR}/drivers/third_party/openbsd-iwm/if_iwm.c
+    PROPERTIES COMPILE_OPTIONS "-w;-ferror-limit=0")
 endif()
 
 if(ATTO_TEST_PANIC)
