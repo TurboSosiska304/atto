@@ -599,6 +599,7 @@ iwm_is_mimo_ht_mcs(int mcs)
 int
 iwm_store_cscheme(struct iwm_softc *sc, uint8_t *data, size_t dlen)
 {
+	(void)sc; /* atto: suppress unused when HW_ONLY paths trimmed */
 	struct iwm_fw_cscheme_list *l = (void *)data;
 
 	if (dlen < sizeof(*l) ||

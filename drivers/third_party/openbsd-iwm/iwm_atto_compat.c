@@ -6,7 +6,9 @@
 
 #include <atto/phys.h>
 
-void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t *map) {
+#include <stdarg.h>
+
+void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t map) {
   void *p;
 
   (void)align;
@@ -185,7 +187,7 @@ void iwm_bus_dmamem_free(bus_dma_tag_t tag, bus_dma_segment_t *segs,
 }
 
 int iwm_bus_dmamem_map(bus_dma_tag_t tag, bus_dma_segment_t *segs, int nsegs,
-                       size_t size, void **kvap, int flags) {
+                       size_t size, caddr_t *kvap, int flags) {
   void *v;
   (void)tag;
   (void)nsegs;
@@ -196,7 +198,7 @@ int iwm_bus_dmamem_map(bus_dma_tag_t tag, bus_dma_segment_t *segs, int nsegs,
   v = iwm_dma_reg_find(segs[0].ds_addr, NULL);
   if (v == NULL)
     return EINVAL;
-  *kvap = v;
+  *kvap = (caddr_t)v;
   return 0;
 }
 
@@ -205,4 +207,154 @@ void iwm_bus_dmamem_unmap(bus_dma_tag_t tag, void *kva, size_t size) {
   (void)kva;
   (void)size;
   /* memory owned via bus_dmamem_free */
+}
+
+int snprintf(char *buf, size_t size, const char *fmt, ...) {
+  va_list ap;
+  size_t i = 0;
+  const char *p = fmt;
+
+  if (buf == NULL || size == 0)
+    return 0;
+  va_start(ap, fmt);
+  while (*p != '\0' && i + 1 < size) {
+    if (*p != '%') {
+      buf[i++] = *p++;
+      continue;
+    }
+    p++;
+    {
+      int pad_zero = 0;
+      int width = 0;
+      if (*p == '0') {
+        pad_zero = 1;
+        p++;
+      }
+      while (*p >= '0' && *p <= '9') {
+        width = width * 10 + (*p - '0');
+        p++;
+      }
+      if (*p == 'u') {
+        unsigned int v = va_arg(ap, unsigned int);
+        char tmp[16];
+        int n = 0;
+        if (v == 0)
+          tmp[n++] = '0';
+        while (v > 0 && n < 16) {
+          tmp[n++] = (char)('0' + (v % 10U));
+          v /= 10U;
+        }
+        while (pad_zero && n < width && n < 16)
+          tmp[n++] = '0';
+        while (n-- > 0 && i + 1 < size)
+          buf[i++] = tmp[n];
+        p++;
+      } else if (*p == 'x') {
+        unsigned int v = va_arg(ap, unsigned int);
+        char tmp[16];
+        int n = 0;
+        if (v == 0)
+          tmp[n++] = '0';
+        while (v > 0 && n < 16) {
+          int d = (int)(v & 0xfU);
+          tmp[n++] = (char)(d < 10 ? '0' + d : 'a' + (d - 10));
+          v >>= 4;
+        }
+        while (pad_zero && n < width && n < 16)
+          tmp[n++] = '0';
+        while (n-- > 0 && i + 1 < size)
+          buf[i++] = tmp[n];
+        p++;
+      } else if (*p == 's') {
+        const char *sv = va_arg(ap, const char *);
+        if (sv == NULL)
+          sv = "(null)";
+        while (*sv != '\0' && i + 1 < size)
+          buf[i++] = *sv++;
+        p++;
+      } else if (*p == '%') {
+        buf[i++] = '%';
+        p++;
+      } else {
+        buf[i++] = '%';
+        if (*p != '\0' && i + 1 < size)
+          buf[i++] = *p++;
+      }
+    }
+  }
+  va_end(ap);
+  buf[i] = '\0';
+  return (int)i;
+}
+
+int tsleep_nsec(const void *ident, int priority, const char *wmesg,
+                uint64_t nsec) {
+  /*
+   * Bounded delay helper (NOT full OpenBSD sleep/wakeup semantics).
+   * Used only as bring-up compromise: returns after bounded delay.
+   * Hardware-path callers that require true condition-wakeup must be
+   * converted to explicit polling loops. Documented in README.atto.
+   */
+  uint32_t us;
+  (void)ident;
+  (void)priority;
+  (void)wmesg;
+  if (nsec == INFSLP)
+    nsec = SEC_TO_NSEC(1);
+  us = (uint32_t)(nsec / 1000ULL);
+  if (us == 0)
+    us = 1;
+  iwm_atto_delay_us(us);
+  return 0;
+}
+
+void wakeup(const void *ident) {
+  (void)ident;
+  /* No-op: paired with bounded-delay tsleep_nsec compromise. */
+}
+
+#include <atto/vfs.h>
+
+int loadfirmware(const char *name, u_char **bufp, size_t *buflen) {
+  char path[128];
+  struct vfs_node *node;
+  size_t n;
+  size_t i;
+  uint8_t *buf;
+  int r;
+
+  if (bufp == NULL || buflen == NULL || name == NULL)
+    return EINVAL;
+  *bufp = NULL;
+  *buflen = 0;
+
+  /* try name as-is, then /lib/firmware/name */
+  node = vfs_lookup(name);
+  if (node == NULL) {
+    const char *prefix = "/lib/firmware/";
+    n = 0;
+    while (prefix[n] != '\0' && n + 1 < sizeof(path)) {
+      path[n] = prefix[n];
+      n++;
+    }
+    i = 0;
+    while (name[i] != '\0' && n + 1 < sizeof(path))
+      path[n++] = name[i++];
+    path[n] = '\0';
+    node = vfs_lookup(path);
+  }
+  if (node == NULL || node->type != VFS_FILE)
+    return ENOENT;
+
+  buf = (uint8_t *)kmalloc((size_t)node->size);
+  if (buf == NULL)
+    return ENOMEM;
+  r = vfs_read(node, buf, (size_t)node->size, 0);
+  if (r < 0 || (size_t)r != (size_t)node->size) {
+    kfree(buf);
+    return EIO;
+  }
+  *bufp = buf;
+  *buflen = (size_t)node->size;
+  return 0;
 }

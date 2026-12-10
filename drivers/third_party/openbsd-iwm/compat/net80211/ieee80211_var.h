@@ -2,6 +2,8 @@
 #include "../iwm_atto_compat.h"
 #include "../net/if.h"
 
+enum ieee80211_state { IEEE80211_S_INIT=0, IEEE80211_S_SCAN=1, IEEE80211_S_AUTH=2, IEEE80211_S_ASSOC=3, IEEE80211_S_RUN=5 };
+
 struct ieee80211_frame { uint8_t i_fc[2]; uint8_t i_dur[2]; uint8_t i_addr1[6]; uint8_t i_addr2[6]; uint8_t i_addr3[6]; uint8_t i_seq[2]; } __packed;
 struct ieee80211_radiotap_header { uint8_t it_version; uint8_t it_pad; uint16_t it_len; uint32_t it_present; } __packed;
 struct ieee80211_rxinfo { int rxi_flags; int rxi_rssi; int rxi_chan; int rxi_rate; };
@@ -32,9 +34,8 @@ struct ieee80211com {
   struct ieee80211_rateset ic_sup_rates[4];
   struct ieee80211_node *ic_bss;
   struct { unsigned int is_ccmp_dec_errs; } ic_stats;
-  int (*ic_newstate)(struct ieee80211com *, int, int);
+  int (*ic_newstate)(struct ieee80211com *, enum ieee80211_state, int);
 };
-#define IEEE80211_S_RUN 5
 #define IEEE80211_S_SCAN 1
 #define IEEE80211_S_AUTH 2
 #define IEEE80211_S_ASSOC 3
@@ -52,6 +53,7 @@ struct ieee80211com {
 #define IEEE80211_RXI_HWDEC 1
 #define IEEE80211_CHAN_MAX 256
 #define IEEE80211_RATE_VAL 0x7f
+#define IEEE80211_BA_MAX_WINSZ 64
 #define IEEE80211_HTCAP_SGI20 0
 #define IEEE80211_HTCAP_SGI40 0
 #define IEEE80211_VHTCAP_RXSTBC_SS1 0

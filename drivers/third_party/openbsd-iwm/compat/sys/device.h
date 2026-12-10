@@ -1,3 +1,2 @@
 #pragma once
-#include "../iwm_atto_compat.h"
-struct device { char dv_xname[16]; };
+struct device { char dv_xname[16]; void *dv_parent; };

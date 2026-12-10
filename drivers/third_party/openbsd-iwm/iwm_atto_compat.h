@@ -19,6 +19,7 @@
 #include <atto/slab.h>
 #include <atto/string.h>
 
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -34,6 +35,28 @@ typedef uint64_t u_int64_t;
 typedef unsigned int u_int;
 typedef unsigned long u_long;
 typedef unsigned char u_char;
+typedef char *caddr_t;
+
+struct timeval {
+  long tv_sec;
+  long tv_usec;
+};
+struct timeout {
+  void (*to_func)(void *);
+  void *to_arg;
+  int to_time;
+  int to_flags;
+};
+#ifndef _IWM_REFCNT_DEFINED
+#define _IWM_REFCNT_DEFINED
+struct refcnt {
+  unsigned int refs;
+};
+#endif
+struct device {
+  char dv_xname[16];
+  void *dv_parent;
+};
 typedef int32_t int32_t;
 typedef uint64_t bus_addr_t;
 typedef uint64_t bus_size_t;
@@ -70,6 +93,8 @@ struct pci_attach_args {
 
 #define BUS_SPACE_MAP_LINEAR 0
 #define BUS_DMA_NOWAIT 0
+#define BUS_DMA_ALLOCNOW 0
+
 #define BUS_DMA_COHERENT 0
 #define BUS_DMA_READ 0
 #define BUS_DMA_WRITE 0
@@ -127,9 +152,23 @@ static inline void iwm_atto_bus_write_1(bus_space_tag_t t, bus_space_handle_t h,
 #define bus_space_read_1 iwm_atto_bus_read_1
 #define bus_space_write_1 iwm_atto_bus_write_1
 
-void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t *map);
+#define BUS_SPACE_BARRIER_READ 0x01
+#define BUS_SPACE_BARRIER_WRITE 0x02
+static inline void bus_space_barrier(bus_space_tag_t t, bus_space_handle_t h,
+                                     bus_size_t o, bus_size_t l, int f) {
+  (void)t;
+  (void)h;
+  (void)o;
+  (void)l;
+  (void)f;
+  __asm__ volatile("" ::: "memory");
+}
+
+void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t map);
 void iwm_atto_dma_free(void *ptr, size_t size, bus_dmamap_t *map);
 void iwm_atto_delay_us(uint32_t us);
+int snprintf(char *buf, size_t size, const char *fmt, ...);
+int loadfirmware(const char *name, unsigned char **bufp, size_t *buflen);
 
 int iwm_bus_dmamap_create(bus_dma_tag_t tag, bus_size_t size, int nsegments,
                           bus_size_t maxsegsz, bus_size_t boundary, int flags,
@@ -153,7 +192,7 @@ int iwm_bus_dmamem_alloc(bus_dma_tag_t tag, bus_size_t size,
                          int flags);
 void iwm_bus_dmamem_free(bus_dma_tag_t tag, bus_dma_segment_t *segs, int nsegs);
 int iwm_bus_dmamem_map(bus_dma_tag_t tag, bus_dma_segment_t *segs, int nsegs,
-                       size_t size, void **kvap, int flags);
+                       size_t size, caddr_t *kvap, int flags);
 void iwm_bus_dmamem_unmap(bus_dma_tag_t tag, void *kva, size_t size);
 #define bus_dmamem_alloc iwm_bus_dmamem_alloc
 #define bus_dmamem_free iwm_bus_dmamem_free
@@ -169,6 +208,24 @@ void iwm_bus_dmamem_unmap(bus_dma_tag_t tag, void *kva, size_t size);
 #define delay(us) iwm_atto_delay_us((uint32_t)(us))
 
 #define printf printk
+void panic(const char *fmt, ...) __attribute__((noreturn));
+#define panic(...)                                                             \
+  do {                                                                         \
+    printk(__VA_ARGS__);                                                       \
+    for (;;)                                                                   \
+      __asm__ volatile("hlt");                                                 \
+  } while (0)
+
+#ifndef setbit
+#define setbit(a, i) ((a)[(i) / NBBY] |= (1U << ((i) % NBBY)))
+#define clrbit(a, i) ((a)[(i) / NBBY] &= ~(1U << ((i) % NBBY)))
+#define isset(a, i) (((a)[(i) / NBBY] & (1U << ((i) % NBBY))) != 0)
+#define isclr(a, i) (((a)[(i) / NBBY] & (1U << ((i) % NBBY))) == 0)
+#endif
+
+#ifndef NBBY
+#define NBBY 8
+#endif
 
 #ifndef nitems
 #define nitems(_a) (sizeof((_a)) / sizeof((_a)[0]))
@@ -230,3 +287,23 @@ static inline void iwm_free(void *p, int type, size_t size) {
     if (!(x))                                                                  \
       panic("iwm: KASSERT");                                                   \
   } while (0)
+
+#ifndef INFSLP
+#define INFSLP UINT64_MAX
+#endif
+#ifndef PCATCH
+#define PCATCH 1
+#endif
+#ifndef SEC_TO_NSEC
+#define SEC_TO_NSEC(s) ((uint64_t)(s) * 1000000000ULL)
+#endif
+#ifndef MSEC_TO_NSEC
+#define MSEC_TO_NSEC(ms) ((uint64_t)(ms) * 1000000ULL)
+#endif
+#ifndef USEC_TO_NSEC
+#define USEC_TO_NSEC(us) ((uint64_t)(us) * 1000ULL)
+#endif
+
+int tsleep_nsec(const void *ident, int priority, const char *wmesg,
+                uint64_t nsec);
+void wakeup(const void *ident);
