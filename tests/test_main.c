@@ -61,6 +61,10 @@ void test_ext2_bitmap_bit_positions(void);
 void test_ext2_bitmap_clear_isolated(void);
 void test_ext2_bitmap_high_index(void);
 
+void test_usb_nic_frame_len_valid(void);
+void test_usb_nic_parse_bulk_ep_desc(void);
+void test_usb_nic_ax88179_parse_rx_hdr(void);
+
 int main(void) {
   RUN_TEST(test_strlen_basic);
   RUN_TEST(test_strcmp_ordering);
@@ -112,6 +116,10 @@ int main(void) {
   RUN_TEST(test_ext2_bitmap_bit_positions);
   RUN_TEST(test_ext2_bitmap_clear_isolated);
   RUN_TEST(test_ext2_bitmap_high_index);
+
+  RUN_TEST(test_usb_nic_frame_len_valid);
+  RUN_TEST(test_usb_nic_parse_bulk_ep_desc);
+  RUN_TEST(test_usb_nic_ax88179_parse_rx_hdr);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {
