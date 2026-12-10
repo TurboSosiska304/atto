@@ -1,0 +1,109 @@
+# Hardware validation matrix
+
+This document records what has actually been observed on real hardware and in
+QEMU. It is deliberately conservative: "QEMU" means the check is part of the
+automated suite, "X1" means a result was seen in a serial log from the
+ThinkPad X1, and "untested" means nobody has looked yet.
+
+Status legend:
+
+| Value | Meaning |
+| --- | --- |
+| yes | works and is covered by a check |
+| partial | works with known limits, described in the notes |
+| no | known broken |
+| untested | no observation on that platform |
+| n/a | component does not exist on that platform |
+
+## Platforms
+
+| Platform | Notes |
+| --- | --- |
+| QEMU x86_64 | BIOS and UEFI boots, virtio and e1000 NICs, NVMe, USB |
+| ThinkPad X1 (Kaby Lake) | UEFI boot from USB, 8 CPUs with SMT, 32 GiB RAM |
+| Host tests | `tools/unit-test.sh`, no QEMU |
+
+## Core
+
+| Component | QEMU | X1 | Notes |
+| --- | --- | --- | --- |
+| Boot to shell (BIOS) | yes | n/a | Limine, serial console |
+| Boot to shell (UEFI) | yes | yes | v0.2.0 image, USB stick |
+| SMP bring-up | yes | yes | 8/8 CPUs including SMT on the X1 |
+| LAPIC timer | yes | yes | X1 reports `rate=15000060Hz count=15000/10ms` |
+| Signals (`rt_sigframe`) | yes | untested | `tools/signal-check.sh` |
+| Job control | yes | untested | `tools/job-control-check.sh` |
+| musl / dash userland | yes | untested | static and dynamic-base tests |
+| File-backed mmap, ET_DYN/PT_INTERP | yes | untested | `tools/interp-check.sh` |
+| NVMe | yes | yes | X1: `nvme0n1`, 488386 MiB |
+| USB mass storage | yes | yes | X1: 121995264 sectors |
+| PS/2 keyboard and mouse | yes | yes | IRQ1/IRQ12 through the IOAPIC |
+| Framebuffer | yes | yes | X1: 1920x1080, 32 bpp |
+| Audio (HDA) | yes | untested | Minuet playback in QEMU |
+| virtio-gpu | yes | n/a | local check needs QEMU modules |
+| USB port 15 (X1) | n/a | no | `reset failed` during enumeration |
+
+## Networking
+
+| Component | QEMU | X1 | Notes |
+| --- | --- | --- | --- |
+| virtio-net IPv4 | yes | n/a | DHCP, DNS, TCP, ICMP |
+| e1000 IPv4 | yes | untested | |
+| virtio-net IPv6 | yes | n/a | |
+| e1000 IPv6 | yes | untested | |
+| L2 virtio / e1000 | yes | untested | four variants in CI and nightly |
+| DHCP renew | yes | untested | `tools/dhcp-renew-check.sh` |
+| RNDIS USB tethering | yes | no | X1 port 15 fails reset |
+| RTL8153 USB NIC | untested | untested | driver not shipped yet |
+| AX88179 USB NIC | untested | untested | driver not shipped yet |
+
+## Wi-Fi (Intel 8265)
+
+| Stage | Status | Evidence |
+| --- | --- | --- |
+| PCI probe, BAR0, MSI | yes | `iwl8265 pci 8080:24fd`, `bar0 mapped`, `msi vector=53` |
+| TLV firmware parse | yes | 63 TLVs, api 36, build `0xc8e8e144` |
+| INIT image load | yes | `FH_UCODE_LOAD_STATUS=0xffffffff`, secure-boot `verf=completed` |
+| Legacy RX ring programming | yes | reference port, `rx armed cfg=0x80501114 wptr=8` |
+| Pre-alive init (apm/config/tx/shadow/host-ready) | yes | `prepare_card_hw nic_ready`, `tx init ok` |
+| ALIVE response | no | `alive timeout`, `closed=0`, `fh=0x1(tx0)` |
+| Scan, association, WPA2 | no | not implemented |
+| `wlan0`, DHCP, TCP | no | not implemented |
+| Reconnect, suspend/resume | no | not implemented |
+
+Firmware is Intel proprietary and is **not** distributed with atto. The driver
+is built only when a local `iwlwifi-8265-36.ucode` is supplied.
+
+## I2C touchpad
+
+| Stage | Status | Notes |
+| --- | --- | --- |
+| LPSS DesignWare I2C controller | untested | driver present |
+| HID-over-I2C descriptor read | untested | needs ACPI `_CRS` resolution |
+| HID report descriptor parser | yes | host unit tests |
+| Multitouch, click, scroll | no | not implemented |
+| PS/2 fallback | yes | PS/2 remains the working pointer |
+
+## Power
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| FADT parsing | yes | `atto: acpi fadt ...` |
+| Power-device diagnostics | yes | `atto: power dev ...` |
+| ACPI EC driver | no | in progress |
+| Battery, AC, thermal, lid | no | in progress |
+| S3 suspend/resume | no | entry is refused on purpose |
+
+## How to reproduce
+
+The automated part of this matrix is the CI suite:
+
+```sh
+cmake --preset x86_64-debug
+cmake --build --preset x86_64-debug -j
+./tools/smoke.sh build/x86_64-debug/atto.iso
+```
+
+Individual rows map to `tools/*-check.sh`. Real-hardware rows require a serial
+log from the machine; when a row says "yes" for the X1, the corresponding log
+line is quoted in the notes.

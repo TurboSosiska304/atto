@@ -96,3 +96,39 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   relocations, validation, and signing policy as the contract for the 0.4.0
   loader. No loader/signing code ships in 0.3.0. See
   `Documentation/ao-abi.md`.
+
+- Wi-Fi (Intel 8265) hardware bring-up landed but is not complete: PCI probe,
+  BAR0 mapping, MSI, TLV firmware parsing, INIT-image load (verified accepted
+  by the device: `FH_UCODE_LOAD_STATUS=0xffffffff`, secure-boot
+  `verf=completed` on both CPUs), reference-exact legacy RX initialisation
+  (ported from OpenBSD `iwm`, ISC, under `drivers/third_party/openbsd-iwm/`),
+  and the full pre-alive sequence (`apm`, `nic_config`, `rx_init`, `tx_init`,
+  `mac_shadow`, `prepare_card_hw`/`OS_ALIVE`). The ALIVE response has not been
+  observed on the X1 yet, so scan, association, WPA2, DHCP and reconnection
+  are **not** implemented. Intel firmware is not redistributed; the driver
+  only runs when a local firmware file is provided at build time.
+- I2C touchpad groundwork: LPSS DesignWare I2C controller driver, HID-over-I2C
+  helpers, a host-tested HID report-descriptor parser and a non-fatal
+  initialisation path. ACPI `_CRS` resolution, HIDI2C probing and the input
+  mapping (multitouch, click, two-finger scroll) are still in progress; the
+  PS/2 mouse remains the working pointer and is never disabled.
+- USB NIC (RTL8153, AX88179) is not shipped in 0.3.0. Only the 0.2.0 RNDIS
+  path exists.
+- Power management is partially landed: FADT parsing and power-device
+  diagnostics (`atto: acpi fadt`, `atto: power dev`) exist, but there is no EC
+  driver, no battery/AC/thermal/lid reporting and no S3 suspend/resume. The
+  kernel refuses to suspend rather than attempting a partial path.
+- Per-push CI and nightly run the build matrix, four L2 variants, host unit
+  tests, static analysis and a long SMP check. Static analysis found a real
+  out-of-bounds write in the signal table (`NSIG` 64 versus 32 handler slots);
+  it is fixed by rejecting signal numbers `>= ATTO_NSIG` until the table and
+  its allocator sizing can grow together.
+
+### Known limitations
+
+- Wi-Fi stops at the firmware ALIVE handshake; nothing above the driver is
+  wired yet.
+- Real-time signals 32..63 are rejected with `-EINVAL`.
+- The I2C touchpad and the USB NICs are hardware-unverified.
+- Suspend/resume is not implemented; S3 entry is refused.
+- USB port 15 on the X1 still fails reset during enumeration.
