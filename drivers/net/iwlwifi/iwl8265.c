@@ -518,6 +518,23 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
     }
     printk("atto: iwl8265 fw image type=0x%x sections=%u\n",
            (unsigned int)IWL_UCODE_TLV_SEC_RT, (unsigned int)dev->sec_rt_count);
+
+    printk(
+        "atto: iwl8265 fw tlv init_errlog_ptr=%s0x%x runt_errlog_ptr=%s0x%x\n",
+        dev->fw.has_init_errlog_ptr ? "" : "none:",
+        (unsigned int)dev->fw.init_errlog_ptr,
+        dev->fw.has_runt_errlog_ptr ? "" : "none:",
+        (unsigned int)dev->fw.runt_errlog_ptr);
+    printk("atto: iwl8265 fw tlv init_evtlog_ptr=%s0x%x size=%s%u "
+           "runt_evtlog_ptr=%s0x%x size=%s%u\n",
+           dev->fw.has_init_evtlog_ptr ? "" : "none:",
+           (unsigned int)dev->fw.init_evtlog_ptr,
+           dev->fw.has_init_evtlog_size ? "" : "none:",
+           (unsigned int)dev->fw.init_evtlog_size,
+           dev->fw.has_runt_evtlog_ptr ? "" : "none:",
+           (unsigned int)dev->fw.runt_evtlog_ptr,
+           dev->fw.has_runt_evtlog_size ? "" : "none:",
+           (unsigned int)dev->fw.runt_evtlog_size);
   }
   return 0;
 }
@@ -1393,6 +1410,98 @@ static bool iwl8265_rx_init(struct iwl8265 *dev) {
   return true;
 }
 
+static int iwl8265_read_mem(struct iwl8265 *dev, uint32_t addr, void *buf,
+                            uint32_t dwords) {
+  uint32_t *out = (uint32_t *)buf;
+  uint32_t i;
+
+  if (buf == NULL)
+    return -EINVAL;
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl_write32(dev, IWM_HBUS_TARG_MEM_RADDR, addr);
+  for (i = 0; i < dwords; i++)
+    out[i] = iwl_read32(dev, IWM_HBUS_TARG_MEM_RDAT);
+  iwl8265_nic_unlock(dev);
+  return 0;
+}
+
+static void iwl8265_dump_mem_window(struct iwl8265 *dev, const char *name,
+                                    uint32_t addr, uint32_t dwords) {
+  uint32_t buf[32];
+  uint32_t i;
+
+  if (dwords > (uint32_t)(sizeof(buf) / sizeof(buf[0])))
+    dwords = (uint32_t)(sizeof(buf) / sizeof(buf[0]));
+  printk("atto: iwl8265 %s addr=0x%x dwords=%u\n", name, (unsigned int)addr,
+         (unsigned int)dwords);
+  if (addr == 0U || dwords == 0U)
+    return;
+  if (iwl8265_read_mem(dev, addr, buf, dwords) != 0) {
+    printk("atto: iwl8265 %s read failed (nic_lock)\n", name);
+    return;
+  }
+  for (i = 0; i < dwords; i += 4) {
+    uint32_t n = dwords - i;
+    uint8_t bytes[16];
+    char ascii[17];
+    uint32_t j;
+
+    if (n > 4U)
+      n = 4U;
+    for (j = 0; j < n; j++) {
+      bytes[j * 4U + 0U] = (uint8_t)(buf[i + j] & 0xffU);
+      bytes[j * 4U + 1U] = (uint8_t)((buf[i + j] >> 8) & 0xffU);
+      bytes[j * 4U + 2U] = (uint8_t)((buf[i + j] >> 16) & 0xffU);
+      bytes[j * 4U + 3U] = (uint8_t)((buf[i + j] >> 24) & 0xffU);
+    }
+    for (j = 0; j < n * 4U; j++) {
+      uint8_t c = bytes[j];
+      ascii[j] = (c >= 32U && c <= 126U) ? (char)c : '.';
+    }
+    ascii[n * 4U] = '\0';
+    printk("atto: iwl8265 %s +0x%03x: %08x %08x %08x %08x |%s|\n", name,
+           (unsigned int)(i * 4U), (unsigned int)(n > 0U ? buf[i + 0U] : 0U),
+           (unsigned int)(n > 1U ? buf[i + 1U] : 0U),
+           (unsigned int)(n > 2U ? buf[i + 2U] : 0U),
+           (unsigned int)(n > 3U ? buf[i + 3U] : 0U), ascii);
+  }
+}
+
+static void iwl8265_dump_ucode_state(struct iwl8265 *dev) {
+  uint32_t gp1 = iwl_read32(dev, IWM_CSR_UCODE_DRV_GP1);
+  uint32_t gp2 = iwl_read32(dev, IWM_CSR_UCODE_DRV_GP2);
+  uint32_t gp = iwl_read32(dev, IWM_CSR_GP_CNTRL);
+
+  printk("atto: iwl8265 alive-timeout gp_cntrl=0x%x gp1=0x%x gp2=0x%x\n",
+         (unsigned int)gp, (unsigned int)gp1, (unsigned int)gp2);
+  printk("atto: iwl8265 fw ver major=%u minor=%u api=%u build=0x%x "
+         "human=%s\n",
+         (unsigned int)dev->fw.major, (unsigned int)dev->fw.minor,
+         (unsigned int)dev->fw.api, (unsigned int)dev->fw.build,
+         dev->fw.human_readable[0] != '\0' ? dev->fw.human_readable : "(none)");
+
+  if (dev->fw.has_init_errlog_ptr) {
+    printk("atto: iwl8265 ucode errlog ptr=0x%x (INIT)\n",
+           (unsigned int)dev->fw.init_errlog_ptr);
+    iwl8265_dump_mem_window(dev, "errlog", dev->fw.init_errlog_ptr, 32);
+  } else {
+    printk("atto: iwl8265 ucode errlog ptr=none (INIT)\n");
+  }
+
+  if (dev->fw.has_init_evtlog_ptr) {
+    uint32_t dwords = 16;
+    printk("atto: iwl8265 ucode evtlog ptr=0x%x size=%u (INIT)\n",
+           (unsigned int)dev->fw.init_evtlog_ptr,
+           (unsigned int)dev->fw.init_evtlog_size);
+    if (dev->fw.has_init_evtlog_size && dev->fw.init_evtlog_size < dwords * 4U)
+      dwords = (dev->fw.init_evtlog_size + 3U) / 4U;
+    iwl8265_dump_mem_window(dev, "evtlog", dev->fw.init_evtlog_ptr, dwords);
+  } else {
+    printk("atto: iwl8265 ucode evtlog ptr=none (INIT)\n");
+  }
+}
+
 static int iwl8265_start_fw(struct iwl8265 *dev) {
   uint32_t first = 0;
   int rc;
@@ -1728,6 +1837,7 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                                          : 0),
         (unsigned int)dev->rx_read, (unsigned int)fh, fh_name);
   }
+  iwl8265_dump_ucode_state(dev);
   iwl8265_rx_dump(dev, "timeout");
   return -ETIMEDOUT;
 }

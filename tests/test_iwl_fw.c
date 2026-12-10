@@ -562,3 +562,43 @@ void test_iwl_fw_per_type_sections_ignore_other_type_separators(void) {
                                                  init_secs[3].type,
                                                  IWL_UCODE_TLV_SEC_INIT, true));
 }
+
+void test_iwl_fw_errlog_ptr_tlvs(void) {
+  uint8_t img[sizeof(struct iwl_ucode_tlv_header) + 12 * 6];
+  struct iwl_fw_summary s;
+  size_t off;
+  uint8_t p4[4];
+  int rc;
+
+  memset(img, 0, sizeof(img));
+  make_header(img, 36, 0, 0);
+  off = sizeof(struct iwl_ucode_tlv_header);
+
+  wr_le32(p4, 0x00a1b2c3U);
+  off = add_tlv(img, off, IWL_UCODE_TLV_INIT_ERRLOG_PTR, 4, p4);
+  wr_le32(p4, 0x00d4e5f6U);
+  off = add_tlv(img, off, IWL_UCODE_TLV_RUNT_ERRLOG_PTR, 4, p4);
+  wr_le32(p4, 0x00112233U);
+  off = add_tlv(img, off, IWL_UCODE_TLV_INIT_EVTLOG_PTR, 4, p4);
+  wr_le32(p4, 0x00445566U);
+  off = add_tlv(img, off, IWL_UCODE_TLV_RUNT_EVTLOG_PTR, 4, p4);
+  wr_le32(p4, 256U);
+  off = add_tlv(img, off, IWL_UCODE_TLV_INIT_EVTLOG_SIZE, 4, p4);
+  wr_le32(p4, 512U);
+  off = add_tlv(img, off, IWL_UCODE_TLV_RUNT_EVTLOG_SIZE, 4, p4);
+
+  rc = iwl_fw_parse(img, off, &s);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT(s.has_init_errlog_ptr);
+  TEST_ASSERT_EQ_UINT(0x00a1b2c3U, s.init_errlog_ptr);
+  TEST_ASSERT(s.has_runt_errlog_ptr);
+  TEST_ASSERT_EQ_UINT(0x00d4e5f6U, s.runt_errlog_ptr);
+  TEST_ASSERT(s.has_init_evtlog_ptr);
+  TEST_ASSERT_EQ_UINT(0x00112233U, s.init_evtlog_ptr);
+  TEST_ASSERT(s.has_runt_evtlog_ptr);
+  TEST_ASSERT_EQ_UINT(0x00445566U, s.runt_evtlog_ptr);
+  TEST_ASSERT(s.has_init_evtlog_size);
+  TEST_ASSERT_EQ_UINT(256U, s.init_evtlog_size);
+  TEST_ASSERT(s.has_runt_evtlog_size);
+  TEST_ASSERT_EQ_UINT(512U, s.runt_evtlog_size);
+}
