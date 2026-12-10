@@ -4,6 +4,7 @@
 
 #include <atto/acpi.h>
 #include <atto/acpi_ec.h>
+#include <atto/acpi_sci.h>
 #include <atto/ahci.h>
 #include <atto/audio.h>
 #include <atto/block.h>
@@ -333,6 +334,7 @@ void kernel_main(const struct boot_info *info) {
 
   acpi_power_diag();
   (void)acpi_ec_init();
+  (void)acpi_sci_init();
 
   (void)i2c_hid_touchpad_init();
 
