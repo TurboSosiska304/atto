@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/acpi.h>
+#include <atto/acpi_ec.h>
 #include <atto/ahci.h>
 #include <atto/audio.h>
 #include <atto/block.h>
@@ -331,6 +332,7 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: no pci devices\n");
 
   acpi_power_diag();
+  (void)acpi_ec_init();
 
   (void)i2c_hid_touchpad_init();
 

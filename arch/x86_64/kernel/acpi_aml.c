@@ -358,6 +358,8 @@ struct aml_device_state {
   bool uid_method;
   bool adr_method;
   bool sta_method;
+  uint8_t crs_data[ACPI_AML_CRS_MAX];
+  uint8_t crs_len;
 };
 
 static void aml_device_init(struct aml_device_state *dev, const char *path) {
@@ -393,6 +395,9 @@ static void aml_emit_device(acpi_aml_device_cb cb, void *ctx,
   info.sta_method = dev->sta_method;
   info.crs_method = dev->crs_method;
   info.crs_static = dev->crs_static;
+  info.crs_len = dev->crs_len;
+  for (i = 0; i < dev->crs_len && i < ACPI_AML_CRS_MAX; i++)
+    info.crs_data[i] = dev->crs_data[i];
   if (dev->crs_method)
     info.crs = "method";
   else if (dev->crs_static)
@@ -498,7 +503,9 @@ static bool aml_parse_package_ids(const uint8_t *buf, size_t len, size_t op_off,
 
 static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
                                 bool *is_buffer, uint64_t *int_value,
-                                bool *is_int, char *str_value, size_t str_len) {
+                                bool *is_int, char *str_value, size_t str_len,
+                                uint8_t *buf_out, size_t buf_out_cap,
+                                uint8_t *buf_out_len) {
   uint8_t op;
   uint64_t v;
 
@@ -510,6 +517,8 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
     *int_value = 0;
   if (str_value != NULL && str_len > 0)
     str_value[0] = '\0';
+  if (buf_out_len != NULL)
+    *buf_out_len = 0;
   if (buf == NULL || off == NULL || *off >= len)
     return false;
   op = buf[*off];
@@ -558,6 +567,15 @@ static bool aml_parse_name_data(const uint8_t *buf, size_t len, size_t *off,
         return false;
       if (is_buffer)
         *is_buffer = true;
+      if (buf_out != NULL && buf_out_len != NULL && buf_out_cap > 0) {
+        size_t copy = (size_t)buf_size;
+
+        if (copy > buf_out_cap)
+          copy = buf_out_cap;
+        for (size_t bi = 0; bi < copy; bi++)
+          buf_out[bi] = buf[inner + bi];
+        *buf_out_len = (uint8_t)copy;
+      }
     }
     /* Package/VarPackage/Buffer: skip whole object by PkgLength. */
     *off = start + 1 + pkg_len;
@@ -743,7 +761,11 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           (aml_streq(seg, "_HID") || aml_streq(seg, "_CID") ||
            aml_streq(seg, "_UID") || aml_streq(seg, "_ADR") ||
            aml_streq(seg, "_STA") || aml_streq(seg, "_CRS"))) {
+        uint8_t crs_buf[ACPI_AML_CRS_MAX];
+        uint8_t crs_len = 0;
+
         aml_memset(str_value, 0, sizeof(str_value));
+        aml_memset(crs_buf, 0, sizeof(crs_buf));
         if (val_off < end && (buf[val_off] == 0x12U || buf[val_off] == 0x13U) &&
             (aml_streq(seg, "_CID") || aml_streq(seg, "_HID") ||
              aml_streq(seg, "_UID"))) {
@@ -767,9 +789,17 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
           }
         }
         if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
-                                &is_int, str_value, sizeof(str_value))) {
+                                &is_int, str_value, sizeof(str_value), crs_buf,
+                                sizeof(crs_buf), &crs_len)) {
           aml_apply_name(dev_state, seg, is_buffer, int_value, is_int,
                          str_value);
+          if (aml_streq(seg, "_CRS") && is_buffer && crs_len > 0) {
+            uint8_t k;
+
+            dev_state->crs_len = crs_len;
+            for (k = 0; k < crs_len; k++)
+              dev_state->crs_data[k] = crs_buf[k];
+          }
           stats->objects++;
           i = val_off;
           continue;
@@ -780,7 +810,8 @@ static bool aml_walk_scope(const uint8_t *buf, size_t start, size_t end,
 
       aml_memset(str_value, 0, sizeof(str_value));
       if (aml_parse_name_data(buf, end, &val_off, &is_buffer, &int_value,
-                              &is_int, str_value, sizeof(str_value))) {
+                              &is_int, str_value, sizeof(str_value), NULL, 0,
+                              NULL)) {
         stats->objects++;
         i = val_off;
         continue;
