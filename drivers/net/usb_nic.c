@@ -6,9 +6,19 @@
 
 #include <stddef.h>
 
+static const struct usb_nic_ops ure_ops = {
+    .name = "rtl8153",
+    .chip = USB_NIC_CHIP_RTL8153,
+    .init = usb_nic_rtl8153_init,
+    .get_mac = usb_nic_rtl8153_get_mac,
+    .diag = usb_nic_rtl8153_diag,
+    .rx_fixup = usb_nic_rtl8153_rx_fixup,
+    .tx_wrap = usb_nic_rtl8153_tx_wrap,
+};
+
 const struct usb_nic_ops *usb_nic_ops_for_vidpid(uint16_t vid, uint16_t pid) {
-  (void)vid;
-  (void)pid;
+  if (vid == 0x0bda && pid == 0x8153)
+    return &ure_ops;
   return NULL;
 }
 
