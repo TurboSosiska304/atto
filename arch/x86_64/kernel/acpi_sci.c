@@ -4,6 +4,7 @@
 
 #include <atto/acpi.h>
 #include <atto/acpi_ec.h>
+#include <atto/acpi_pm.h>
 #include <atto/acpi_power.h>
 #include <atto/acpi_sci.h>
 #include <atto/cpu.h>
@@ -91,9 +92,9 @@ static void acpi_sci_handler(void *ctx) {
     if (pending != 0) {
       handled = true;
       if ((pending & PM1_STS_PWRBTN) != 0)
-        printk("atto: acpi sci: power button\n");
+        acpi_pm_notify_power_button();
       if ((pending & PM1_STS_SLPBTN) != 0)
-        printk("atto: acpi sci: sleep button\n");
+        printk("atto: acpi sci: sleep button (no suspend trigger)\n");
       if ((pending & PM1_STS_RTC) != 0)
         printk("atto: acpi sci: rtc wake status\n");
       pm_write(pm1_evt_status_port(), half, pending);

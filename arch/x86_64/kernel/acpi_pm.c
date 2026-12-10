@@ -139,6 +139,8 @@ int acpi_pm_register_hook(const struct acpi_pm_hook *hook) {
   return -1;
 }
 
+static void pm_log_battery_ac(void);
+
 bool acpi_pm_init(void) {
   const struct acpi_power_info *pi = acpi_power_get();
   const struct acpi_fadt_info *f;
@@ -185,13 +187,85 @@ bool acpi_pm_init(void) {
   (void)acpi_pm_register_hook(&hook);
 
   g_pm.hooks_ready = (g_pm.hook_count >= 3);
+  g_pm.lid_state = ACPI_LID_UNKNOWN;
+  g_pm.lid_source_known = false;
+  g_pm.power_button_source_known = (f->sci_int != 0);
   printk("atto: acpi pm: hooks registered=%u\n", (unsigned int)g_pm.hook_count);
   printk("atto: acpi pm: s3 refused (\\_S3 SLP_TYP unknown; no AML exec)\n");
+  if (!g_pm.lid_source_known)
+    printk("atto: acpi pm: lid state unknown (no _LID eval, no EC GPE/GPIO)\n");
+  if (g_pm.power_button_source_known)
+    printk(
+        "atto: acpi pm: power button via SCI/PM1_STS (debounce: event log)\n");
+  else
+    printk("atto: acpi pm: power button source unknown\n");
+  pm_log_battery_ac();
   return true;
 }
 
 const struct acpi_pm_info *acpi_pm_get(void) {
   return &g_pm;
+}
+
+static void pm_log_battery_ac(void) {
+  const struct acpi_power_info *pi = acpi_power_get();
+  size_t i;
+
+  if (pi == NULL)
+    return;
+  for (i = 0; i < pi->device_count; i++) {
+    const struct acpi_power_device *d = &pi->devices[i];
+
+    if (d->kind == NULL)
+      continue;
+    if (!acpi_power_hid_eq(d->kind, "battery") &&
+        !acpi_power_hid_eq(d->kind, "ac-adapter"))
+      continue;
+    printk("atto: power %s path=%s sta=%s\n", d->kind, d->path,
+           d->has_sta
+               ? (d->sta != 0 ? "present-static" : "absent-static")
+               : (d->sta_method ? "method-backed, not executed" : "unknown"));
+    if (acpi_ec_ready()) {
+      uint8_t v0 = 0;
+      uint8_t v1 = 0;
+      bool r0 = acpi_ec_read(0x00, &v0);
+      bool r1 = acpi_ec_read(0x01, &v1);
+
+      printk("atto: power %s ec_raw[0]=%s0x%x [1]=%s0x%x "
+             "(vendor-specific, not interpreted)\n",
+             d->kind, r0 ? "" : "err:", (unsigned int)v0,
+             r1 ? "" : "err:", (unsigned int)v1);
+    } else {
+      printk("atto: power %s: no EC raw bytes (EC not ready)\n", d->kind);
+    }
+  }
+}
+
+static uint32_t g_last_power_button_sci;
+
+void acpi_pm_notify_power_button(void) {
+  const struct acpi_sci_info *sci = acpi_sci_get();
+  uint32_t now = (sci != NULL) ? sci->sci_count : g_pm.power_button_events;
+
+  if (g_pm.power_button_events != 0 && (now - g_last_power_button_sci) < 8U) {
+    printk("atto: acpi pm: power button debounce (ignored)\n");
+    return;
+  }
+  g_last_power_button_sci = now;
+  g_pm.power_button_events++;
+  printk("atto: acpi pm: power button event #%u (debounced)\n",
+         (unsigned int)g_pm.power_button_events);
+}
+
+void acpi_pm_notify_lid(bool closed) {
+  enum acpi_lid_state next = closed ? ACPI_LID_CLOSED : ACPI_LID_OPEN;
+
+  if (g_pm.lid_state == next)
+    return;
+  g_pm.lid_state = next;
+  g_pm.lid_events++;
+  printk("atto: acpi pm: lid %s event #%u (debounced)\n",
+         closed ? "closed" : "open", (unsigned int)g_pm.lid_events);
 }
 
 int acpi_pm_suspend_s3(void) {
@@ -262,6 +336,15 @@ void acpi_pm_diag(void) {
            g_hooks[i].name, g_hooks[i].save != NULL ? "yes" : "no",
            g_hooks[i].restore != NULL ? "yes" : "no");
   }
+  printk("atto: power lid=%s source=%s events=%u\n",
+         g_pm.lid_state == ACPI_LID_OPEN
+             ? "open"
+             : (g_pm.lid_state == ACPI_LID_CLOSED ? "closed" : "unknown"),
+         g_pm.lid_source_known ? "known" : "missing(no _LID/GPE/GPIO)",
+         (unsigned int)g_pm.lid_events);
+  printk("atto: power button events=%u source=%s\n",
+         (unsigned int)g_pm.power_button_events,
+         g_pm.power_button_source_known ? "pm1/sci" : "unknown");
   printk("atto: power suspend: refused (blocked by: %s%s%s%s%s)\n",
          !g_pm.ec_ready ? "ec " : "",
          (sci == NULL || !sci->sci_installed) ? "sci " : "",
