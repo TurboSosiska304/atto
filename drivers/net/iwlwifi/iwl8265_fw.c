@@ -181,7 +181,7 @@ const char *iwl8265_firmware_default_path(void) {
 #endif
 }
 
-int iwl_fw_collect_sections(const void *image, size_t size,
+int iwl_fw_collect_sections(const void *image, size_t size, uint32_t want_type,
                             struct iwl_fw_section_info *out, uint32_t max,
                             uint32_t *count) {
   const uint8_t *buf = (const uint8_t *)image;
@@ -212,9 +212,10 @@ int iwl_fw_collect_sections(const void *image, size_t size,
       return -5;
     aligned = (size_t)length + pad;
 
-    if (type == IWL_UCODE_TLV_SEC_RT || type == IWL_UCODE_TLV_SEC_INIT ||
-        type == IWL_UCODE_TLV_SEC_WOWLAN ||
-        type == IWL_UCODE_TLV_SEC_RT_USNIFFER) {
+    /* Keep only sections for the requested TLV type (per-type array, as in
+     * OpenBSD iwm_firmware_store_section()). Separators (0xFFFFCCCC /
+     * 0xAAAABBBB) are stored because they share the same TLV type. */
+    if (type == want_type) {
       if (length < 4)
         return -6;
       if (n >= max)

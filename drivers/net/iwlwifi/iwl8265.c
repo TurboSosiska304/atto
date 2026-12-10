@@ -114,6 +114,10 @@ struct iwl8265 {
   size_t fw_image_size;
   struct iwl_fw_section sections[IWL8265_MAX_FW_SECTIONS];
   uint32_t section_count;
+  struct iwl_fw_section sec_rt[IWL8265_MAX_FW_SECTIONS];
+  uint32_t sec_rt_count;
+  struct iwl_fw_section sec_init[IWL8265_MAX_FW_SECTIONS];
+  uint32_t sec_init_count;
   /* Legacy RX (alive) */
   struct iwm_rb_status *rx_rb_status;
   uint64_t rx_rb_status_phys;
@@ -470,21 +474,48 @@ static int iwl8265_load_firmware_file(struct iwl8265 *dev, const char *path) {
     struct iwl_fw_section_info infos[IWL8265_MAX_FW_SECTIONS];
     uint32_t count = 0;
     uint32_t i;
-    int src = iwl_fw_collect_sections(buf, size, infos, IWL8265_MAX_FW_SECTIONS,
-                                      &count);
+    int src;
+
+    /* Reference: OpenBSD iwm_firmware_store_section() stores into per-type
+     * fw_sects[type] arrays, preserving order (including separators). */
+    dev->sec_init_count = 0;
+    dev->sec_rt_count = 0;
+    dev->section_count = 0;
+
+    src = iwl_fw_collect_sections(buf, size, IWL_UCODE_TLV_SEC_INIT, infos,
+                                  IWL8265_MAX_FW_SECTIONS, &count);
     if (src == 0) {
-      dev->section_count = count;
+      dev->sec_init_count = count;
       for (i = 0; i < count; i++) {
-        dev->sections[i].data = infos[i].data;
-        dev->sections[i].len = infos[i].len;
-        dev->sections[i].offset = infos[i].offset;
-        dev->sections[i].type = infos[i].type;
+        dev->sec_init[i].data = infos[i].data;
+        dev->sec_init[i].len = infos[i].len;
+        dev->sec_init[i].offset = infos[i].offset;
+        dev->sec_init[i].type = infos[i].type;
       }
-      printk("atto: iwl8265 firmware sections collected=%u (rt/init kept)\n",
-             (unsigned int)count);
     } else {
-      printk("atto: iwl8265 firmware section collect failed rc=%d\n", src);
+      printk("atto: iwl8265 firmware section collect failed type=0x%x rc=%d\n",
+             (unsigned int)IWL_UCODE_TLV_SEC_INIT, src);
     }
+    printk("atto: iwl8265 fw image type=0x%x sections=%u\n",
+           (unsigned int)IWL_UCODE_TLV_SEC_INIT,
+           (unsigned int)dev->sec_init_count);
+
+    src = iwl_fw_collect_sections(buf, size, IWL_UCODE_TLV_SEC_RT, infos,
+                                  IWL8265_MAX_FW_SECTIONS, &count);
+    if (src == 0) {
+      dev->sec_rt_count = count;
+      for (i = 0; i < count; i++) {
+        dev->sec_rt[i].data = infos[i].data;
+        dev->sec_rt[i].len = infos[i].len;
+        dev->sec_rt[i].offset = infos[i].offset;
+        dev->sec_rt[i].type = infos[i].type;
+      }
+    } else {
+      printk("atto: iwl8265 firmware section collect failed type=0x%x rc=%d\n",
+             (unsigned int)IWL_UCODE_TLV_SEC_RT, src);
+    }
+    printk("atto: iwl8265 fw image type=0x%x sections=%u\n",
+           (unsigned int)IWL_UCODE_TLV_SEC_RT, (unsigned int)dev->sec_rt_count);
   }
   return 0;
 }
@@ -739,7 +770,9 @@ static int iwl8265_load_section(struct iwl8265 *dev, uint32_t dst_addr,
 }
 
 static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
-                                          uint32_t *first, uint32_t want_type) {
+                                          const struct iwl_fw_section *sections,
+                                          uint32_t section_count,
+                                          uint32_t *first) {
   /*
    * OpenBSD iwm_load_cpu_sections_8000() (if_iwm.c v1.419):
    * - CPU1 uses shift_param=0, CPU2 uses shift_param=16.
@@ -758,14 +791,14 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
   uint32_t i = *first;
   uint32_t last = i;
 
-  if (cpu == 2 && i < dev->section_count)
+  if (cpu == 2 && i < section_count)
     i++;
 
-  for (; i < dev->section_count; i++) {
-    uint32_t offset = dev->sections[i].offset;
-    uint32_t dlen = dev->sections[i].len;
-    const uint8_t *data = dev->sections[i].data;
-    uint32_t type = dev->sections[i].type;
+  for (; i < section_count; i++) {
+    uint32_t offset = sections[i].offset;
+    uint32_t dlen = sections[i].len;
+    const uint8_t *data = sections[i].data;
+    uint32_t type = sections[i].type;
     int rc;
 
     /* Reference: OpenBSD iwm_load_cpu_sections_8000() (if_iwm.c v1.419):
@@ -774,7 +807,7 @@ static int iwl8265_load_cpu_sections_8000(struct iwl8265 *dev, int cpu,
      */
     {
       enum iwl_fw_section_action action =
-          iwl_fw_classify_cpu_section(offset, type, want_type, data != NULL);
+          iwl_fw_classify_cpu_section(offset, type, type, data != NULL);
 
       if (action == IWL_FW_SECTION_STOP_CPU1_CPU2) {
         last = i;
@@ -1204,8 +1237,8 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
 
   if (dev == NULL || dev->regs == NULL)
     return -EINVAL;
-  if (!dev->fw_loaded || dev->fw_image == NULL || dev->section_count == 0) {
-    printk("atto: iwl8265 start_fw: no firmware image/sections\n");
+  if (!dev->fw_loaded || dev->fw_image == NULL || dev->sec_init_count == 0) {
+    printk("atto: iwl8265 start_fw: no firmware image/init sections\n");
     return -ENOENT;
   }
   if (dev->fw_started && dev->alive_seen)
@@ -1333,10 +1366,12 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
    * here; upstream loads it after alive/post_alive and after device
    * stop/restart.
    */
-  rc = iwl8265_load_cpu_sections_8000(dev, 1, &first, IWL_UCODE_TLV_SEC_INIT);
+  rc = iwl8265_load_cpu_sections_8000(dev, 1, dev->sec_init,
+                                      dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
-  rc = iwl8265_load_cpu_sections_8000(dev, 2, &first, IWL_UCODE_TLV_SEC_INIT);
+  rc = iwl8265_load_cpu_sections_8000(dev, 2, dev->sec_init,
+                                      dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
 

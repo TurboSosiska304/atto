@@ -203,14 +203,19 @@ void test_iwl_fw_collect_sections(void) {
   off = add_tlv(img, off, 19 /* SEC_RT */, 20, payload); /* 4+16 */
   off = add_tlv(img, off, 20 /* SEC_INIT */, 20, payload);
 
-  rc = iwl_fw_collect_sections(img, off, secs, 8, &count);
+  rc = iwl_fw_collect_sections(img, off, IWL_UCODE_TLV_SEC_RT, secs, 8, &count);
   TEST_ASSERT_EQ_INT(0, rc);
-  TEST_ASSERT_EQ_UINT(2, count);
+  TEST_ASSERT_EQ_UINT(1, count);
   TEST_ASSERT_EQ_UINT(19, secs[0].type);
   TEST_ASSERT_EQ_UINT(0x1234, secs[0].offset);
   TEST_ASSERT_EQ_UINT(16, secs[0].len);
   TEST_ASSERT_EQ_UINT(4, secs[0].data[0]);
-  TEST_ASSERT_EQ_UINT(20, secs[1].type);
+
+  rc = iwl_fw_collect_sections(img, off, IWL_UCODE_TLV_SEC_INIT, secs, 8,
+                               &count);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(1, count);
+  TEST_ASSERT_EQ_UINT(20, secs[0].type);
 }
 
 void test_iwl_fw_section_matches_init_only(void) {
@@ -460,4 +465,100 @@ void test_iwl_fw_cpu_loader_stops_at_separators(void) {
                                                    IWL_UCODE_TLV_SEC_RT,
                                                    secs[2].has_data));
   }
+}
+
+void test_iwl_fw_per_type_sections_ignore_other_type_separators(void) {
+  uint8_t img[1024];
+  uint8_t init_data[20];
+  uint8_t rt_data[20];
+  uint8_t sep_cpu[4];
+  uint8_t sep_page[4];
+  struct iwl_fw_section_info init_secs[8];
+  struct iwl_fw_section_info rt_secs[8];
+  uint32_t count = 0;
+  size_t off;
+  int rc;
+
+  memset(img, 0, sizeof(img));
+  memset(init_data, 0, sizeof(init_data));
+  memset(rt_data, 0, sizeof(rt_data));
+
+  /* INIT section at 0x10000 */
+  init_data[0] = 0x00;
+  init_data[1] = 0x00;
+  init_data[2] = 0x01;
+  init_data[3] = 0x00;
+  init_data[4] = 0x11;
+
+  /* RT section at 0x20000 */
+  rt_data[0] = 0x00;
+  rt_data[1] = 0x00;
+  rt_data[2] = 0x02;
+  rt_data[3] = 0x00;
+  rt_data[4] = 0x22;
+
+  /* CPU1/CPU2 separator marker (devoff only). */
+  sep_cpu[0] = 0xCC;
+  sep_cpu[1] = 0xCC;
+  sep_cpu[2] = 0xFF;
+  sep_cpu[3] = 0xFF;
+
+  /* Paging separator marker (devoff only). */
+  sep_page[0] = 0xBB;
+  sep_page[1] = 0xBB;
+  sep_page[2] = 0xAA;
+  sep_page[3] = 0xAA;
+
+  make_header(img, 36, 0, 0);
+  off = sizeof(struct iwl_ucode_tlv_header);
+  /* Interleaved: INIT cpu1, RT separator (wrong type for INIT load),
+   * INIT cpu1/cpu2 separator, INIT cpu2, INIT paging separator,
+   * RT section, RT paging separator. */
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_INIT, 20, init_data);
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_RT, 4, sep_cpu);
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_INIT, 4, sep_cpu);
+  init_data[0] = 0x00;
+  init_data[1] = 0x10;
+  init_data[2] = 0x01;
+  init_data[3] = 0x00;
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_INIT, 20, init_data);
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_INIT, 4, sep_page);
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_RT, 20, rt_data);
+  off = add_tlv(img, off, IWL_UCODE_TLV_SEC_RT, 4, sep_page);
+
+  rc = iwl_fw_collect_sections(img, off, IWL_UCODE_TLV_SEC_INIT, init_secs, 8,
+                               &count);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(4, count);
+  TEST_ASSERT_EQ_UINT(0x00010000U, init_secs[0].offset);
+  TEST_ASSERT_EQ_UINT(IWL_FW_CPU1_CPU2_SEPARATOR, init_secs[1].offset);
+  TEST_ASSERT_EQ_UINT(0x00011000U, init_secs[2].offset);
+  TEST_ASSERT_EQ_UINT(IWL_FW_PAGING_SEPARATOR, init_secs[3].offset);
+
+  rc = iwl_fw_collect_sections(img, off, IWL_UCODE_TLV_SEC_RT, rt_secs, 8,
+                               &count);
+  TEST_ASSERT_EQ_INT(0, rc);
+  TEST_ASSERT_EQ_UINT(3, count);
+  TEST_ASSERT_EQ_UINT(IWL_FW_CPU1_CPU2_SEPARATOR, rt_secs[0].offset);
+  TEST_ASSERT_EQ_UINT(0x00020000U, rt_secs[1].offset);
+  TEST_ASSERT_EQ_UINT(IWL_FW_PAGING_SEPARATOR, rt_secs[2].offset);
+
+  /* INIT loader sees only INIT entries, so RT separator does not stop it;
+   * it stops at INIT paging separator and never loads paging data. */
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_LOAD,
+                     iwl_fw_classify_cpu_section(init_secs[0].offset,
+                                                 init_secs[0].type,
+                                                 IWL_UCODE_TLV_SEC_INIT, true));
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_STOP_CPU1_CPU2,
+                     iwl_fw_classify_cpu_section(init_secs[1].offset,
+                                                 init_secs[1].type,
+                                                 IWL_UCODE_TLV_SEC_INIT, true));
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_LOAD,
+                     iwl_fw_classify_cpu_section(init_secs[2].offset,
+                                                 init_secs[2].type,
+                                                 IWL_UCODE_TLV_SEC_INIT, true));
+  TEST_ASSERT_EQ_INT(IWL_FW_SECTION_STOP_PAGING,
+                     iwl_fw_classify_cpu_section(init_secs[3].offset,
+                                                 init_secs[3].type,
+                                                 IWL_UCODE_TLV_SEC_INIT, true));
 }
