@@ -18,6 +18,7 @@
 
 #include "hid.h"
 #include "usb_cdc.h"
+#include "usb_nic.h"
 #include "usb_rndis.h"
 
 #include <stdbool.h>
@@ -320,6 +321,48 @@ struct xhci_cdc_net {
 
 static struct xhci_cdc_net *g_cdc_net;
 
+struct xhci_usb_nic {
+  struct xhci_controller *ctrl;
+  uint8_t slot_id;
+  uint8_t port_id;
+  uint8_t speed;
+  uint16_t max_packet0;
+
+  uint8_t *input_ctx;
+  uint64_t input_ctx_phys;
+  uint8_t *device_ctx;
+  uint64_t device_ctx_phys;
+
+  struct xhci_ring ep0;
+  struct xhci_ring bulk_in;
+  struct xhci_ring bulk_out;
+  uint8_t bulk_in_dci;
+  uint8_t bulk_out_dci;
+  uint8_t bulk_in_ep;
+  uint8_t bulk_out_ep;
+  uint16_t bulk_in_mps;
+  uint16_t bulk_out_mps;
+
+  uint8_t *ctrl_buf;
+  uint64_t ctrl_buf_phys;
+  uint8_t *rx_buf;
+  uint64_t rx_buf_phys;
+  uint8_t *tx_buf;
+  uint64_t tx_buf_phys;
+
+  bool rx_armed;
+  bool tx_inflight;
+  uint32_t rx_packets;
+  uint32_t tx_packets;
+  uint32_t rx_errors;
+  uint32_t tx_errors;
+
+  struct usb_nic nic;
+  struct net_device netdev;
+};
+
+static struct xhci_usb_nic *g_usb_nic;
+
 static struct xhci_controller g_ctrl;
 static bool g_ctrl_ready;
 
@@ -328,7 +371,8 @@ enum xhci_slot_kind {
   XHCI_SLOT_MSD,
   XHCI_SLOT_HID,
   XHCI_SLOT_CDC,
-  XHCI_SLOT_HUB
+  XHCI_SLOT_HUB,
+  XHCI_SLOT_USB_NIC
 };
 
 struct xhci_slot_info {
@@ -2011,6 +2055,9 @@ static void xhci_handle_keyboard_report(void);
 static void xhci_scan_root_ports(void);
 static void xhci_scan_hubs(void);
 
+static void usb_nic_handle_event(struct xhci_usb_nic *net,
+                                 const struct xhci_trb *event);
+
 static void xhci_drain_events(void) {
   struct xhci_controller *ctrl = &g_ctrl;
   bool port_change = false;
@@ -2047,6 +2094,13 @@ static void xhci_drain_events(void) {
           (ep_id == g_cdc_net->bulk_in_dci ||
            ep_id == g_cdc_net->bulk_out_dci)) {
         cdc_net_handle_event(g_cdc_net, &ctrl->last_event);
+        continue;
+      }
+
+      if (g_usb_nic != NULL && slot == g_usb_nic->slot_id &&
+          (ep_id == g_usb_nic->bulk_in_dci ||
+           ep_id == g_usb_nic->bulk_out_dci)) {
+        usb_nic_handle_event(g_usb_nic, &ctrl->last_event);
         continue;
       }
     }
@@ -2152,6 +2206,523 @@ static const struct net_ops cdc_net_ops = {
     .transmit = cdc_net_transmit,
     .poll = cdc_net_poll,
 };
+
+#define USB_NIC_MAX_XFER 16384U
+
+static bool usb_nic_ep0_transfer(struct xhci_usb_nic *net, uint8_t request_type,
+                                 uint8_t request, uint16_t value,
+                                 uint16_t index, void *data, uint16_t length,
+                                 bool in) {
+  struct xhci_controller *ctrl = net->ctrl;
+  struct xhci_trb trb;
+  uint64_t data_phys = net->ctrl_buf_phys;
+  uint32_t setup0;
+  uint32_t setup1;
+
+  if (length > 4096)
+    return false;
+
+  setup0 = (uint32_t)request_type | ((uint32_t)request << 8) |
+           ((uint32_t)value << 16);
+  setup1 = (uint32_t)index | ((uint32_t)length << 16);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = setup0;
+  trb.param_hi = setup1;
+  trb.status = 8;
+  if (length == 0)
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1);
+  else
+    trb.control = (TRB_SETUP_STAGE << 10) | (1U << 6) | (1U << 1) |
+                  ((in ? 3U : 2U) << 16);
+  ring_push(&net->ep0, &trb);
+
+  if (length > 0) {
+    if (in)
+      memset(net->ctrl_buf, 0, length);
+    else
+      memcpy(net->ctrl_buf, data, length);
+
+    memset(&trb, 0, sizeof(trb));
+    trb.param_lo = (uint32_t)data_phys;
+    trb.param_hi = (uint32_t)(data_phys >> 32);
+    trb.status = length;
+    trb.control = (TRB_DATA_STAGE << 10) | (1U << 1) | (in ? (1U << 16) : 0);
+    ring_push(&net->ep0, &trb);
+  }
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = 0;
+  trb.param_hi = 0;
+  trb.status = 0;
+  trb.control = (TRB_STATUS_STAGE << 10) | (1U << 5);
+  if (length == 0 || !in)
+    trb.control |= (1U << 16);
+  ring_push(&net->ep0, &trb);
+
+  cpu_memory_barrier();
+  ring_doorbell(ctrl, net->slot_id, 1);
+
+  if (!wait_for_event(ctrl, TRB_TRANSFER_EVENT, XHCI_TRANSFER_TIMEOUT)) {
+    printk("atto: usb nic ep0 timeout req=%02x\n", (unsigned int)request);
+    return false;
+  }
+  if (trb_completion(&ctrl->last_event) != CC_SUCCESS &&
+      trb_completion(&ctrl->last_event) != CC_SHORT_PACKET) {
+    printk("atto: usb nic ep0 cc=%u req=%02x\n",
+           (unsigned int)trb_completion(&ctrl->last_event),
+           (unsigned int)request);
+    return false;
+  }
+
+  if (length > 0 && in)
+    memcpy(data, net->ctrl_buf, length);
+  return true;
+}
+
+static bool usb_nic_ctrl_cb(struct usb_nic *nic, uint8_t request_type,
+                            uint8_t request, uint16_t value, uint16_t index,
+                            void *data, uint16_t length, bool in) {
+  struct xhci_usb_nic *dev = (struct xhci_usb_nic *)nic->xfer_ctx;
+
+  if (dev == NULL)
+    return false;
+  return usb_nic_ep0_transfer(dev, request_type, request, value, index, data,
+                              length, in);
+}
+
+static void usb_nic_free(struct xhci_usb_nic *net) {
+  if (net == NULL)
+    return;
+  if (net->input_ctx != NULL)
+    dma_free(net->input_ctx, net->ctrl->context_size * 33);
+  if (net->device_ctx != NULL)
+    dma_free(net->device_ctx, net->ctrl->context_size * 32);
+  if (net->ep0.trbs != NULL)
+    dma_free(net->ep0.trbs, net->ep0.size * sizeof(struct xhci_trb));
+  if (net->bulk_in.trbs != NULL)
+    dma_free(net->bulk_in.trbs, net->bulk_in.size * sizeof(struct xhci_trb));
+  if (net->bulk_out.trbs != NULL)
+    dma_free(net->bulk_out.trbs, net->bulk_out.size * sizeof(struct xhci_trb));
+  if (net->ctrl_buf != NULL)
+    dma_free(net->ctrl_buf, 4096);
+  if (net->rx_buf != NULL)
+    dma_free(net->rx_buf, USB_NIC_MAX_XFER);
+  if (net->tx_buf != NULL)
+    dma_free(net->tx_buf, USB_NIC_MAX_XFER);
+  kfree(net);
+}
+
+static bool usb_nic_arm_rx(struct xhci_usb_nic *net) {
+  struct xhci_trb trb;
+
+  if (net == NULL || net->rx_armed)
+    return true;
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)net->rx_buf_phys;
+  trb.param_hi = (uint32_t)(net->rx_buf_phys >> 32);
+  trb.status = USB_NIC_MAX_XFER;
+  trb.control = (TRB_NORMAL << 10) | (1U << 5);
+  ring_push(&net->bulk_in, &trb);
+  cpu_memory_barrier();
+  ring_doorbell(net->ctrl, net->slot_id, net->bulk_in_dci);
+  net->rx_armed = true;
+  return true;
+}
+
+static void usb_nic_handle_rx(struct xhci_usb_nic *net, uint32_t residual) {
+  uint32_t len = USB_NIC_MAX_XFER;
+  const uint8_t *frame = NULL;
+  size_t frame_len = 0;
+
+  net->rx_armed = false;
+  if (residual < len)
+    len -= residual;
+  if (len == 0) {
+    net->rx_errors++;
+    (void)usb_nic_arm_rx(net);
+    return;
+  }
+
+  if (net->nic.ops != NULL && net->nic.ops->rx_fixup != NULL) {
+    if (!net->nic.ops->rx_fixup(&net->nic, net->rx_buf, len, &frame,
+                                &frame_len)) {
+      net->rx_errors++;
+      (void)usb_nic_arm_rx(net);
+      return;
+    }
+  } else {
+    frame = net->rx_buf;
+    frame_len = len;
+  }
+
+  if (frame_len >= NET_ETHERNET_HEADER && frame_len <= NET_MAX_FRAME) {
+    net_receive(&net->netdev, frame, frame_len);
+    net->rx_packets++;
+  } else {
+    net->rx_errors++;
+  }
+
+  (void)usb_nic_arm_rx(net);
+}
+
+static void usb_nic_handle_event(struct xhci_usb_nic *net,
+                                 const struct xhci_trb *event) {
+  uint32_t type = trb_type(event);
+  uint8_t slot;
+  uint8_t ep_id;
+  uint32_t cc;
+
+  if (net == NULL || type != TRB_TRANSFER_EVENT)
+    return;
+
+  slot = trb_slot_id(event);
+  ep_id = (uint8_t)((event->control >> 16) & 0x1fU);
+  if (slot != net->slot_id)
+    return;
+
+  cc = trb_completion(event);
+  if (ep_id == net->bulk_in_dci) {
+    net->rx_armed = false;
+    if (cc == CC_SUCCESS || cc == CC_SHORT_PACKET) {
+      usb_nic_handle_rx(net, event->status & 0xffffffU);
+    } else {
+      net->rx_errors++;
+      (void)usb_nic_arm_rx(net);
+    }
+  } else if (ep_id == net->bulk_out_dci) {
+    net->tx_inflight = false;
+    if (cc != CC_SUCCESS && cc != CC_SHORT_PACKET)
+      net->tx_errors++;
+  }
+}
+
+static void usb_nic_poll_events(struct xhci_usb_nic *net) {
+  (void)net;
+  xhci_drain_events();
+}
+
+static int usb_nic_transmit(struct net_device *device, const void *frame,
+                            size_t length) {
+  struct xhci_usb_nic *net = device->private_data;
+  struct xhci_trb trb;
+  size_t tx_len = 0;
+  uint32_t timeout;
+
+  if (net == NULL || frame == NULL || length == 0 || length > NET_MAX_FRAME)
+    return -1;
+
+  usb_nic_poll_events(net);
+  if (net->tx_inflight) {
+    net->tx_errors++;
+    return -1;
+  }
+
+  if (net->nic.ops != NULL && net->nic.ops->tx_wrap != NULL) {
+    tx_len = net->nic.ops->tx_wrap(&net->nic, (const uint8_t *)frame, length,
+                                   net->tx_buf, USB_NIC_MAX_XFER);
+  } else {
+    memcpy(net->tx_buf, frame, length);
+    tx_len = length;
+  }
+  if (tx_len == 0 || tx_len > USB_NIC_MAX_XFER) {
+    net->tx_errors++;
+    return -1;
+  }
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)net->tx_buf_phys;
+  trb.param_hi = (uint32_t)(net->tx_buf_phys >> 32);
+  trb.status = (uint32_t)tx_len;
+  trb.control = (TRB_NORMAL << 10) | (1U << 5);
+  ring_push(&net->bulk_out, &trb);
+  cpu_memory_barrier();
+  ring_doorbell(net->ctrl, net->slot_id, net->bulk_out_dci);
+  net->tx_inflight = true;
+
+  timeout = XHCI_TRANSFER_TIMEOUT;
+  while (timeout-- > 0) {
+    usb_nic_poll_events(net);
+    if (!net->tx_inflight)
+      break;
+    cpu_relax();
+  }
+
+  if (net->tx_inflight) {
+    net->tx_errors++;
+    net->tx_inflight = false;
+    return -1;
+  }
+
+  net->tx_packets++;
+  return 0;
+}
+
+static void usb_nic_poll(struct net_device *device) {
+  struct xhci_usb_nic *net = device->private_data;
+
+  if (net == NULL)
+    return;
+  usb_nic_poll_events(net);
+  if (!net->rx_armed)
+    (void)usb_nic_arm_rx(net);
+}
+
+static const struct net_ops usb_nic_net_ops = {
+    .transmit = usb_nic_transmit,
+    .poll = usb_nic_poll,
+};
+
+static bool usb_nic_cmd_configure_endpoints(struct xhci_usb_nic *net) {
+  struct xhci_controller *ctrl = net->ctrl;
+  struct xhci_trb trb;
+  uint32_t ctx_size = ctrl->context_size;
+  uint8_t *ictl;
+  uint8_t *slot;
+  uint8_t *ep_out;
+  uint8_t *ep_in;
+  uint32_t max_dci = net->bulk_in_dci;
+
+  if (net->bulk_out_dci > max_dci)
+    max_dci = net->bulk_out_dci;
+
+  memset(net->input_ctx, 0, ctx_size * 33);
+  ictl = ctx_ptr(net->input_ctx, 0, ctx_size);
+  slot = ctx_ptr(net->input_ctx, 1, ctx_size);
+  ep_out = ctx_ptr(net->input_ctx, 1 + net->bulk_out_dci, ctx_size);
+  ep_in = ctx_ptr(net->input_ctx, 1 + net->bulk_in_dci, ctx_size);
+
+  ctx_set32(ictl, 0, 0);
+  ctx_set32(ictl, 4,
+            (1U << 0) | (1U << net->bulk_out_dci) | (1U << net->bulk_in_dci));
+
+  ctx_set32(slot, 0,
+            ((uint32_t)(max_dci) << 27) | ((uint32_t)net->speed << 20));
+  ctx_set32(slot, 4, ((uint32_t)net->port_id << 16));
+
+  ctx_set32(ep_out, 0, 0);
+  ctx_set32(ep_out, 4,
+            ((uint32_t)net->bulk_out_mps << 16) | (2U << 3) | (6U << 1));
+  ctx_set32(ep_out, 8, (uint32_t)net->bulk_out.phys | 1U);
+  ctx_set32(ep_out, 12, (uint32_t)(net->bulk_out.phys >> 32));
+  ctx_set32(ep_out, 16, net->bulk_out_mps);
+
+  ctx_set32(ep_in, 0, 0);
+  ctx_set32(ep_in, 4,
+            ((uint32_t)net->bulk_in_mps << 16) | (6U << 3) | (6U << 1));
+  ctx_set32(ep_in, 8, (uint32_t)net->bulk_in.phys | 1U);
+  ctx_set32(ep_in, 12, (uint32_t)(net->bulk_in.phys >> 32));
+  ctx_set32(ep_in, 16, net->bulk_in_mps);
+
+  memset(&trb, 0, sizeof(trb));
+  trb.param_lo = (uint32_t)net->input_ctx_phys;
+  trb.param_hi = (uint32_t)(net->input_ctx_phys >> 32);
+  trb.control = (TRB_CONFIGURE_ENDPOINT << 10) | ((uint32_t)net->slot_id << 24);
+  return submit_command(ctrl, &trb, XHCI_TIMEOUT);
+}
+
+static bool parse_usb_nic_config(const uint8_t *cfg, uint16_t len,
+                                 uint8_t *bulk_in_ep, uint16_t *bulk_in_mps,
+                                 uint8_t *bulk_out_ep, uint16_t *bulk_out_mps) {
+  uint16_t offset = 0;
+  bool have_in = false;
+  bool have_out = false;
+
+  if (cfg == NULL || bulk_in_ep == NULL || bulk_in_mps == NULL ||
+      bulk_out_ep == NULL || bulk_out_mps == NULL)
+    return false;
+
+  while (offset + 2 <= len) {
+    uint8_t dlen = cfg[offset];
+    uint8_t dtype = cfg[offset + 1];
+
+    if (dlen < 2 || (uint16_t)(offset + dlen) > len)
+      break;
+    if (dtype == 0x05 && dlen >= 7) {
+      uint8_t addr = cfg[offset + 2];
+      uint8_t attr = cfg[offset + 3];
+      uint16_t mps =
+          (uint16_t)cfg[offset + 4] | ((uint16_t)cfg[offset + 5] << 8);
+
+      if ((attr & 0x3U) == 0x2U) {
+        if ((addr & 0x80U) != 0 && !have_in) {
+          *bulk_in_ep = (uint8_t)(addr & 0x0fU);
+          *bulk_in_mps = mps;
+          have_in = (*bulk_in_ep != 0 && mps != 0);
+        } else if ((addr & 0x80U) == 0 && !have_out) {
+          *bulk_out_ep = (uint8_t)(addr & 0x0fU);
+          *bulk_out_mps = mps;
+          have_out = (*bulk_out_ep != 0 && mps != 0);
+        }
+      }
+    }
+    offset = (uint16_t)(offset + dlen);
+  }
+
+  return have_in && have_out;
+}
+
+static void usb_nic_detach(struct xhci_usb_nic *net) {
+  if (net == NULL)
+    return;
+  (void)net_unregister(&net->netdev);
+  if (net->ctrl != NULL && net->slot_id != 0) {
+    net->ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(net->ctrl, net->slot_id);
+    xhci_clear_slot_record(net->slot_id);
+  }
+  usb_nic_free(net);
+  if (g_usb_nic == net)
+    g_usb_nic = NULL;
+}
+
+static bool setup_usb_nic_device(struct xhci_controller *ctrl, uint8_t port,
+                                 uint8_t config_value, const uint8_t *cfg,
+                                 uint16_t cfg_len,
+                                 const struct usb_nic_ops *ops, uint16_t vid,
+                                 uint16_t pid, struct xhci_device *dev_template,
+                                 uint8_t parent_slot, uint8_t parent_port) {
+  struct xhci_usb_nic *net;
+  uint8_t bulk_in_ep = 0;
+  uint8_t bulk_out_ep = 0;
+  uint16_t bulk_in_mps = 0;
+  uint16_t bulk_out_mps = 0;
+  uint8_t mac[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x02};
+
+  (void)port;
+  (void)cfg_len;
+
+  if (g_usb_nic != NULL || ops == NULL)
+    return false;
+  if (!parse_usb_nic_config(cfg, cfg_len, &bulk_in_ep, &bulk_in_mps,
+                            &bulk_out_ep, &bulk_out_mps)) {
+    printk("atto: usb nic %s no bulk endpoints\n", ops->name);
+    return false;
+  }
+
+  net = kmalloc(sizeof(*net));
+  if (net == NULL)
+    return false;
+  memset(net, 0, sizeof(*net));
+  net->ctrl = ctrl;
+  net->slot_id = dev_template->slot_id;
+  net->port_id = dev_template->port_id;
+  net->speed = dev_template->speed;
+  net->max_packet0 = dev_template->max_packet0;
+  net->input_ctx = dev_template->input_ctx;
+  net->input_ctx_phys = dev_template->input_ctx_phys;
+  net->device_ctx = dev_template->device_ctx;
+  net->device_ctx_phys = dev_template->device_ctx_phys;
+  net->ep0 = dev_template->ep0;
+  net->bulk_in_ep = bulk_in_ep;
+  net->bulk_out_ep = bulk_out_ep;
+  net->bulk_in_dci = (uint8_t)(bulk_in_ep * 2 + 1);
+  net->bulk_out_dci = (uint8_t)(bulk_out_ep * 2);
+  net->bulk_in_mps = bulk_in_mps;
+  net->bulk_out_mps = bulk_out_mps;
+  net->nic.xfer_ctx = net;
+  net->nic.ctrl = usb_nic_ctrl_cb;
+  net->nic.ops = ops;
+  net->nic.vid = vid;
+  net->nic.pid = pid;
+  net->nic.rx_buf_size = USB_NIC_MAX_XFER;
+  net->nic.tx_buf_size = USB_NIC_MAX_XFER;
+
+  dev_template->input_ctx = NULL;
+  dev_template->device_ctx = NULL;
+  dev_template->ep0.trbs = NULL;
+
+  net->ctrl_buf = dma_alloc(4096, &net->ctrl_buf_phys);
+  net->rx_buf = dma_alloc(USB_NIC_MAX_XFER, &net->rx_buf_phys);
+  net->tx_buf = dma_alloc(USB_NIC_MAX_XFER, &net->tx_buf_phys);
+  if (net->ctrl_buf == NULL || net->rx_buf == NULL || net->tx_buf == NULL) {
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    usb_nic_free(net);
+    return false;
+  }
+
+  if (!ring_init(&net->bulk_in, 64) || !ring_init(&net->bulk_out, 64)) {
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    usb_nic_free(net);
+    return false;
+  }
+
+  if (!usb_nic_ep0_transfer(net, 0x00, USB_REQ_SET_CONFIGURATION, config_value,
+                            0, NULL, 0, true)) {
+    printk("atto: usb nic %s set configuration failed\n", ops->name);
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    usb_nic_free(net);
+    return false;
+  }
+
+  if (ops->init != NULL && !ops->init(&net->nic)) {
+    printk("atto: usb nic %s init failed (hw-unverified)\n", ops->name);
+    /* Continue with best effort so we still register for diagnostics. */
+  }
+
+  if (ops->get_mac != NULL) {
+    uint8_t tmp[6];
+
+    if (ops->get_mac(&net->nic, tmp))
+      memcpy(mac, tmp, sizeof(mac));
+  }
+
+  if (ops->diag != NULL)
+    ops->diag(&net->nic);
+
+  if (!usb_nic_cmd_configure_endpoints(net)) {
+    printk("atto: usb nic %s configure endpoints failed\n", ops->name);
+    ctrl->dcbaa[net->slot_id] = 0;
+    (void)cmd_disable_slot(ctrl, net->slot_id);
+    usb_nic_free(net);
+    return false;
+  }
+
+  memset(&net->netdev, 0, sizeof(net->netdev));
+  memcpy(net->netdev.mac, mac, 6);
+  net->netdev.mtu = 1500;
+  net->netdev.ops = &usb_nic_net_ops;
+  net->netdev.private_data = net;
+
+  {
+    uint32_t n;
+
+    for (n = 0; n < 10; n++) {
+      net->netdev.name[0] = 'u';
+      net->netdev.name[1] = 's';
+      net->netdev.name[2] = 'b';
+      net->netdev.name[3] = (char)('0' + n);
+      net->netdev.name[4] = '\0';
+      if (net_register(&net->netdev))
+        break;
+    }
+    if (n >= 10) {
+      printk("atto: usb nic %s net_register failed\n", ops->name);
+      ctrl->dcbaa[net->slot_id] = 0;
+      (void)cmd_disable_slot(ctrl, net->slot_id);
+      usb_nic_free(net);
+      return false;
+    }
+  }
+
+  g_usb_nic = net;
+  xhci_record_slot(net->slot_id, XHCI_SLOT_USB_NIC, net, port, parent_slot,
+                   parent_port);
+  (void)usb_nic_arm_rx(net);
+  printk("atto: usb nic %s %04x:%04x %s mac=%02x:%02x:%02x:%02x:%02x:%02x "
+         "(hw-unverified)\n",
+         ops->name, (unsigned int)vid, (unsigned int)pid, net->netdev.name,
+         (unsigned int)mac[0], (unsigned int)mac[1], (unsigned int)mac[2],
+         (unsigned int)mac[3], (unsigned int)mac[4], (unsigned int)mac[5]);
+  printk("atto: usb nic %s bulk in=%02x mps=%u out=%02x mps=%u\n", ops->name,
+         (unsigned int)bulk_in_ep, (unsigned int)bulk_in_mps,
+         (unsigned int)bulk_out_ep, (unsigned int)bulk_out_mps);
+  return true;
+}
 
 static bool setup_cdc_net_device(struct xhci_controller *ctrl, uint8_t port,
                                  uint8_t config_value, const uint8_t *cfg,
@@ -2552,6 +3123,9 @@ static void xhci_teardown_slot(uint8_t slot_id) {
   switch (info->kind) {
   case XHCI_SLOT_CDC:
     cdc_net_detach((struct xhci_cdc_net *)info->ptr);
+    break;
+  case XHCI_SLOT_USB_NIC:
+    usb_nic_detach((struct xhci_usb_nic *)info->ptr);
     break;
   case XHCI_SLOT_HID:
     hid_detach((struct xhci_hid_keyboard *)info->ptr);
@@ -2972,6 +3546,29 @@ static bool setup_mass_storage_device(struct xhci_controller *ctrl,
     uint8_t intr_ep = 0;
     uint16_t intr_mps = 0;
     uint8_t intr_interval = 10;
+
+    {
+      uint16_t vid = (uint16_t)dev_desc[8] | ((uint16_t)dev_desc[9] << 8);
+      uint16_t pid = (uint16_t)dev_desc[10] | ((uint16_t)dev_desc[11] << 8);
+      const struct usb_nic_ops *nic_ops = usb_nic_ops_for_vidpid(vid, pid);
+
+      if (nic_ops != NULL && g_usb_nic == NULL) {
+        if (setup_usb_nic_device(ctrl, root_port, config_value, cfg, total_len,
+                                 nic_ops, vid, pid, dev, parent_slot,
+                                 parent_port)) {
+          dma_free(dev->dma_buf, USB_DMA_SIZE);
+          dev->dma_buf = NULL;
+          free_device(dev);
+          return true;
+        }
+        if (dev->input_ctx == NULL) {
+          dma_free(dev->dma_buf, USB_DMA_SIZE);
+          dev->dma_buf = NULL;
+          free_device(dev);
+          return false;
+        }
+      }
+    }
 
     memset(&cdc_info, 0, sizeof(cdc_info));
     if (usb_cdc_parse_config(cfg, total_len, &cdc_info) && g_cdc_net == NULL) {
