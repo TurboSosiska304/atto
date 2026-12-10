@@ -47,12 +47,13 @@ struct bus_dma_segment {
 };
 typedef struct bus_dma_segment bus_dma_segment_t;
 
-typedef struct {
-  void *map;
-  bus_dma_segment_t seg;
-  int nsegs;
-  size_t size;
-} bus_dmamap_t;
+typedef struct bus_dmamap {
+  bus_dma_segment_t *dm_segs;
+  int dm_nsegs;
+  size_t dm_mapsize;
+  void *_dm_vaddr;
+  bus_dma_segment_t _dm_seg_store;
+} *bus_dmamap_t;
 
 typedef int pcireg_t;
 typedef uint32_t pcitag_t;
@@ -129,6 +130,40 @@ static inline void iwm_atto_bus_write_1(bus_space_tag_t t, bus_space_handle_t h,
 void *iwm_atto_dma_alloc(size_t size, size_t align, bus_dmamap_t *map);
 void iwm_atto_dma_free(void *ptr, size_t size, bus_dmamap_t *map);
 void iwm_atto_delay_us(uint32_t us);
+
+int iwm_bus_dmamap_create(bus_dma_tag_t tag, bus_size_t size, int nsegments,
+                          bus_size_t maxsegsz, bus_size_t boundary, int flags,
+                          bus_dmamap_t *dmamp);
+void iwm_bus_dmamap_destroy(bus_dma_tag_t tag, bus_dmamap_t map);
+int iwm_bus_dmamap_load(bus_dma_tag_t tag, bus_dmamap_t map, void *buf,
+                        bus_size_t buflen, void *p, int flags);
+void iwm_bus_dmamap_unload(bus_dma_tag_t tag, bus_dmamap_t map);
+void iwm_bus_dmamap_sync(bus_dma_tag_t tag, bus_dmamap_t map, bus_addr_t offset,
+                         bus_size_t len, int ops);
+#define bus_dmamap_create iwm_bus_dmamap_create
+#define bus_dmamap_destroy iwm_bus_dmamap_destroy
+#define bus_dmamap_load iwm_bus_dmamap_load
+#define bus_dmamap_unload iwm_bus_dmamap_unload
+#define bus_dmamap_sync iwm_bus_dmamap_sync
+
+/* bus_dmamem_* stubs are hardware-critical: implemented in compat.c. */
+int iwm_bus_dmamem_alloc(bus_dma_tag_t tag, bus_size_t size,
+                         bus_size_t alignment, bus_size_t boundary,
+                         bus_dma_segment_t *segs, int nsegs, int *rsegs,
+                         int flags);
+void iwm_bus_dmamem_free(bus_dma_tag_t tag, bus_dma_segment_t *segs, int nsegs);
+int iwm_bus_dmamem_map(bus_dma_tag_t tag, bus_dma_segment_t *segs, int nsegs,
+                       size_t size, void **kvap, int flags);
+void iwm_bus_dmamem_unmap(bus_dma_tag_t tag, void *kva, size_t size);
+#define bus_dmamem_alloc iwm_bus_dmamem_alloc
+#define bus_dmamem_free iwm_bus_dmamem_free
+#define bus_dmamem_map iwm_bus_dmamem_map
+#define bus_dmamem_unmap iwm_bus_dmamem_unmap
+
+#define BUS_DMASYNC_PREWRITE 1
+#define BUS_DMASYNC_POSTREAD 2
+#define BUS_DMASYNC_POSTWRITE 4
+#define BUS_DMASYNC_PREREAD 8
 
 #define DELAY(us) iwm_atto_delay_us((uint32_t)(us))
 #define delay(us) iwm_atto_delay_us((uint32_t)(us))
