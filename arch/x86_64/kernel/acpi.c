@@ -343,6 +343,7 @@ static void acpi_record_aml_table(const struct acpi_sdt_header *header,
   slot->phys = phys;
   slot->aml = (const uint8_t *)(header + 1);
   slot->aml_len = header->length - (uint32_t)sizeof(*header);
+#ifdef CONFIG_ATTO_ACPI_AML_WALK
   printk("atto: acpi aml %s len=%u rev=%u aml=%p\n", slot->signature,
          (unsigned int)slot->aml_len, (unsigned int)header->revision,
          (const void *)slot->aml);
@@ -356,6 +357,10 @@ static void acpi_record_aml_table(const struct acpi_sdt_header *header,
   if (dump_len == 0)
     printk("(none)");
   printk("\n");
+#else
+  (void)b;
+  (void)dump_len;
+#endif
 }
 
 static bool acpi_sig_eq(const struct acpi_sdt_header *header, const char *sig) {
