@@ -370,3 +370,18 @@ uint32_t iwl_hw_if_config_value(uint32_t hw_rev, uint32_t phy_sku) {
              IWL_HW_IF_PHY_DASH_MSK;
   return reg_val;
 }
+
+enum iwl_fw_section_action iwl_fw_classify_cpu_section(uint32_t offset,
+                                                       uint32_t type,
+                                                       uint32_t want_type,
+                                                       bool has_data) {
+  if (offset == IWL_FW_CPU1_CPU2_SEPARATOR)
+    return IWL_FW_SECTION_STOP_CPU1_CPU2;
+  if (offset == IWL_FW_PAGING_SEPARATOR)
+    return IWL_FW_SECTION_STOP_PAGING;
+  if (!iwl_fw_section_matches(type, want_type))
+    return IWL_FW_SECTION_SKIP;
+  if (!has_data)
+    return IWL_FW_SECTION_STOP_NULL;
+  return IWL_FW_SECTION_LOAD;
+}
