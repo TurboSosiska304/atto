@@ -344,6 +344,88 @@ static void test_varpackage_skipped_and_device_found(void) {
   TEST_ASSERT(strcmp(cap.devs[0].hid, "ACPI0005") == 0);
 }
 
+static void test_crs_decode_resources(void) {
+  static const uint8_t crs[] = {/* Memory32Fixed: base 0xFE100000, len 0x1000 */
+                                0x86, 0x09, 0x00,       /* tag, length */
+                                0x01,                   /* read-write */
+                                0x00, 0x00, 0x10, 0xfe, /* base */
+                                0x00, 0x10, 0x00, 0x00, /* length */
+                                /* Extended Interrupt: one IRQ 0x2d */
+                                0x89, 0x06, 0x00, /* tag, length */
+                                0x09, /* flags: consumer, level, active-high */
+                                0x01, /* count */
+                                0x2d, 0x00, 0x00, 0x00, /* interrupt */
+                                /* I2CSerialBusV2: addr 0x2c, speed 400000 */
+                                0x8e, 0x0f, 0x00, /* tag, length 15 */
+                                0x02,             /* rev */
+                                0x00,             /* resource source index */
+                                0x01,             /* serial bus type = I2C */
+                                0x02,             /* general flags: slave */
+                                0x00, 0x00,       /* type-specific flags */
+                                0x01,             /* type-specific revision */
+                                0x06, 0x00,       /* type data length */
+                                0x2c, 0x00,       /* slave address */
+                                0x80, 0x1a, 0x06,
+                                0x00, /* connection speed 400000 */
+                                /* End tag */
+                                0x79, 0x00};
+  struct acpi_aml_crs res;
+  bool ok;
+
+  ok = acpi_aml_decode_crs(crs, sizeof(crs), &res);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(res.has_mem32);
+  TEST_ASSERT(res.mem32_base == 0xfe100000U);
+  TEST_ASSERT(res.mem32_len == 0x1000U);
+  TEST_ASSERT(res.has_irq);
+  TEST_ASSERT(res.irq == 0x2dU);
+  TEST_ASSERT(res.has_i2c);
+  TEST_ASSERT(res.i2c_address == 0x002cU);
+  TEST_ASSERT(res.i2c_speed == 400000U);
+}
+
+static void test_crs_in_device_name(void) {
+  /*
+   * Device(TPD0) {
+   *   Name(_HID, "PNP0C50")
+   *   Name(_CRS, Buffer(32) { Memory32Fixed + I2CSerialBusV2 + End })
+   * }
+   *
+   * Device pkglen = 1 (pkglen byte) + 4 (name) + 14 (HID) + 5 (CRS name)
+   *               + 4 (buffer hdr) + 32 (buffer data) = 60 => 0x3C.
+   * Buffer pkglen = 1 (pkglen) + 2 (size int) + 32 (data) = 35 => 0x23.
+   */
+  static const uint8_t aml[] = {
+      0x5b, 0x82, 0x3c,             /* DeviceOp, pkglen 60 */
+      0x54, 0x50, 0x44, 0x30,       /* TPD0 */
+      0x08, 0x5f, 0x48, 0x49, 0x44, /* Name(_HID) */
+      0x0d, 'P', 'N', 'P', '0', 'C', '5', '0', 0x00, 0x08, 0x5f, 0x43, 0x52,
+      0x53,                   /* Name(_CRS) */
+      0x11, 0x23, 0x0a, 0x20, /* Buffer, pkglen 35, size=32 */
+      /* Memory32Fixed (12 bytes) */
+      0x86, 0x09, 0x00, 0x01, 0x00, 0x00, 0x10, 0xfe, 0x00, 0x10, 0x00, 0x00,
+      /* I2CSerialBusV2 (18 bytes) */
+      0x8e, 0x0f, 0x00, 0x02, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01, 0x06, 0x00,
+      0x2c, 0x00, 0x80, 0x1a, 0x06, 0x00,
+      /* End tag (2 bytes) */
+      0x79, 0x00};
+  struct acpi_aml_walk_stats stats;
+  struct dev_capture cap;
+  bool ok;
+
+  memset(&cap, 0, sizeof(cap));
+  ok = acpi_aml_walk(aml, sizeof(aml), capture_dev, &cap, &stats);
+  TEST_ASSERT(ok);
+  TEST_ASSERT(cap.count == 1);
+  TEST_ASSERT(strcmp(cap.devs[0].hid, "PNP0C50") == 0);
+  TEST_ASSERT(strcmp(cap.devs[0].crs, "static") == 0);
+  TEST_ASSERT(cap.devs[0].crs_res.has_mem32);
+  TEST_ASSERT(cap.devs[0].crs_res.mem32_base == 0xfe100000U);
+  TEST_ASSERT(cap.devs[0].crs_res.has_i2c);
+  TEST_ASSERT(cap.devs[0].crs_res.i2c_address == 0x2cU);
+  TEST_ASSERT(cap.devs[0].crs_res.i2c_speed == 400000U);
+}
+
 void test_acpi_aml(void) {
   test_nested_scope_device_static_hid();
   test_method_backed_crs_reported();
@@ -359,4 +441,6 @@ void test_acpi_aml(void) {
   test_truncated_package_fails_safely();
   test_package_length_past_blob_fails_safely();
   test_varpackage_skipped_and_device_found();
+  test_crs_decode_resources();
+  test_crs_in_device_name();
 }

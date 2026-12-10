@@ -402,6 +402,241 @@ static void acpi_power_record(const struct acpi_aml_device_info *info,
     g_power.sleep_button_count++;
 }
 
+#define ACPI_MAX_I2C_CANDIDATES 8
+
+struct acpi_i2c_candidate {
+  char path[96];
+  char hid[16];
+  struct acpi_aml_crs crs;
+  bool has_crs;
+  bool method_backed;
+};
+
+static struct acpi_i2c_candidate g_i2c_candidates[ACPI_MAX_I2C_CANDIDATES];
+static size_t g_i2c_candidate_count;
+static struct acpi_i2c_hid_info g_i2c_touchpad;
+static bool g_i2c_touchpad_resolved;
+
+static bool acpi_name_eq(const char *a, const char *b) {
+  size_t i = 0;
+
+  if (a == NULL || b == NULL)
+    return false;
+  while (a[i] != '\0' && b[i] != '\0') {
+    if (a[i] != b[i])
+      return false;
+    i++;
+  }
+  return a[i] == b[i];
+}
+
+static void acpi_copy_str(char *dst, size_t dst_len, const char *src) {
+  size_t i = 0;
+
+  if (dst == NULL || dst_len == 0)
+    return;
+  if (src == NULL) {
+    dst[0] = '\0';
+    return;
+  }
+  while (src[i] != '\0' && i + 1 < dst_len) {
+    dst[i] = src[i];
+    i++;
+  }
+  dst[i] = '\0';
+}
+
+static bool acpi_dev_has_hid(const struct acpi_aml_device_info *info,
+                             const char *hid) {
+  uint8_t i;
+
+  if (info == NULL || hid == NULL)
+    return false;
+  if (acpi_name_eq(info->hid, hid))
+    return true;
+  if (acpi_name_eq(info->cid, hid))
+    return true;
+  for (i = 0; i < info->cid_count && i < ACPI_AML_MAX_CIDS; i++) {
+    if (acpi_name_eq(info->cids[i], hid))
+      return true;
+  }
+  return false;
+}
+
+static bool acpi_path_is_parent(const char *parent, const char *child) {
+  size_t i = 0;
+  size_t last_dot = 0;
+  bool has_dot = false;
+
+  if (parent == NULL || child == NULL)
+    return false;
+  while (child[i] != '\0') {
+    if (child[i] == '.')
+      last_dot = i, has_dot = true;
+    i++;
+  }
+  if (!has_dot)
+    return false;
+  if (last_dot + 1 >= sizeof(((struct acpi_i2c_candidate *)0)->path))
+    return false;
+  /* parent path must match child prefix up to last dot */
+  for (i = 0; i < last_dot; i++) {
+    if (parent[i] == '\0' || parent[i] != child[i])
+      return false;
+  }
+  return parent[last_dot] == '\0';
+}
+
+static void acpi_record_i2c_candidate(const struct acpi_aml_device_info *info) {
+  struct acpi_i2c_candidate *c;
+  bool interesting = false;
+
+  if (info == NULL)
+    return;
+  interesting =
+      acpi_dev_has_hid(info, "PNP0C50") || acpi_dev_has_hid(info, "INT344B") ||
+      acpi_dev_has_hid(info, "INT3442") || acpi_dev_has_hid(info, "INT3443") ||
+      acpi_dev_has_hid(info, "INT3444");
+  if (!interesting)
+    return;
+  if (g_i2c_candidate_count >= ACPI_MAX_I2C_CANDIDATES) {
+    printk("atto: acpi i2c candidate limit reached\n");
+    return;
+  }
+  c = &g_i2c_candidates[g_i2c_candidate_count++];
+  memset(c, 0, sizeof(*c));
+  acpi_copy_str(c->path, sizeof(c->path), info->path);
+  if (acpi_dev_has_hid(info, "PNP0C50"))
+    acpi_copy_str(c->hid, sizeof(c->hid), "PNP0C50");
+  else if (acpi_dev_has_hid(info, "INT344B"))
+    acpi_copy_str(c->hid, sizeof(c->hid), "INT344B");
+  else if (acpi_dev_has_hid(info, "INT3442"))
+    acpi_copy_str(c->hid, sizeof(c->hid), "INT3442");
+  else if (acpi_dev_has_hid(info, "INT3443"))
+    acpi_copy_str(c->hid, sizeof(c->hid), "INT3443");
+  else if (acpi_dev_has_hid(info, "INT3444"))
+    acpi_copy_str(c->hid, sizeof(c->hid), "INT3444");
+  else
+    acpi_copy_str(c->hid, sizeof(c->hid),
+                  info->hid[0] != '\0' ? info->hid : info->cid);
+  c->crs = info->crs_res;
+  c->has_crs = (info->crs != NULL && acpi_name_eq(info->crs, "static"));
+  c->method_backed = (info->crs != NULL && acpi_name_eq(info->crs, "method"));
+}
+
+static void acpi_resolve_i2c_touchpad(void) {
+  size_t i;
+  struct acpi_i2c_candidate *touch = NULL;
+  struct acpi_i2c_candidate *ctrl = NULL;
+
+  if (g_i2c_touchpad_resolved)
+    return;
+
+  for (i = 0; i < g_i2c_candidate_count; i++) {
+    struct acpi_i2c_candidate *c = &g_i2c_candidates[i];
+
+    if (acpi_name_eq(c->hid, "PNP0C50")) {
+      touch = c;
+      break;
+    }
+  }
+
+  if (touch == NULL) {
+    printk("atto: acpi touchpad PNP0C50 not found\n");
+    return;
+  }
+
+  if (touch->method_backed) {
+    printk("atto: acpi touchpad %s _CRS is method-backed (not evaluated)\n",
+           touch->path);
+    g_i2c_touchpad.method_backed = true;
+    acpi_copy_str(g_i2c_touchpad.acpi_path, sizeof(g_i2c_touchpad.acpi_path),
+                  touch->path);
+    acpi_copy_str(g_i2c_touchpad.hid, sizeof(g_i2c_touchpad.hid), touch->hid);
+    g_i2c_touchpad_resolved = true;
+    return;
+  }
+
+  if (!touch->has_crs || !touch->crs.has_i2c) {
+    printk("atto: acpi touchpad %s missing static I2C _CRS (addr unknown)\n",
+           touch->path);
+    g_i2c_touchpad.method_backed = false;
+    acpi_copy_str(g_i2c_touchpad.acpi_path, sizeof(g_i2c_touchpad.acpi_path),
+                  touch->path);
+    acpi_copy_str(g_i2c_touchpad.hid, sizeof(g_i2c_touchpad.hid), touch->hid);
+    g_i2c_touchpad_resolved = true;
+    return;
+  }
+
+  for (i = 0; i < g_i2c_candidate_count; i++) {
+    struct acpi_i2c_candidate *c = &g_i2c_candidates[i];
+
+    if (c == touch)
+      continue;
+    if (acpi_path_is_parent(c->path, touch->path)) {
+      ctrl = c;
+      break;
+    }
+  }
+
+  if (ctrl == NULL) {
+    printk("atto: acpi touchpad %s parent controller not found\n", touch->path);
+    return;
+  }
+
+  acpi_copy_str(g_i2c_touchpad.controller_path,
+                sizeof(g_i2c_touchpad.controller_path), ctrl->path);
+
+  if (ctrl->method_backed) {
+    printk(
+        "atto: acpi i2c controller %s _CRS is method-backed (not evaluated)\n",
+        ctrl->path);
+    g_i2c_touchpad.method_backed = true;
+    acpi_copy_str(g_i2c_touchpad.acpi_path, sizeof(g_i2c_touchpad.acpi_path),
+                  touch->path);
+    acpi_copy_str(g_i2c_touchpad.hid, sizeof(g_i2c_touchpad.hid), touch->hid);
+    g_i2c_touchpad.i2c_address = touch->crs.i2c_address;
+    g_i2c_touchpad.i2c_speed = touch->crs.i2c_speed;
+    g_i2c_touchpad_resolved = true;
+    return;
+  }
+
+  if (!ctrl->has_crs || !ctrl->crs.has_mem32) {
+    printk("atto: acpi i2c controller %s missing static MMIO _CRS\n",
+           ctrl->path);
+    acpi_copy_str(g_i2c_touchpad.acpi_path, sizeof(g_i2c_touchpad.acpi_path),
+                  touch->path);
+    acpi_copy_str(g_i2c_touchpad.hid, sizeof(g_i2c_touchpad.hid), touch->hid);
+    g_i2c_touchpad.i2c_address = touch->crs.i2c_address;
+    g_i2c_touchpad.i2c_speed = touch->crs.i2c_speed;
+    g_i2c_touchpad_resolved = true;
+    return;
+  }
+
+  g_i2c_touchpad.found = true;
+  g_i2c_touchpad.method_backed = false;
+  acpi_copy_str(g_i2c_touchpad.acpi_path, sizeof(g_i2c_touchpad.acpi_path),
+                touch->path);
+  acpi_copy_str(g_i2c_touchpad.hid, sizeof(g_i2c_touchpad.hid), touch->hid);
+  g_i2c_touchpad.i2c_address = touch->crs.i2c_address;
+  g_i2c_touchpad.i2c_speed = touch->crs.i2c_speed;
+  g_i2c_touchpad.hid_desc_reg = 0x0020U; /* common default */
+  g_i2c_touchpad.controller_mmio = ctrl->crs.mem32_base;
+  g_i2c_touchpad.controller_mmio_len = ctrl->crs.mem32_len;
+  g_i2c_touchpad.controller_irq = ctrl->crs.irq;
+  g_i2c_touchpad.controller_has_irq = ctrl->crs.has_irq;
+  g_i2c_touchpad_resolved = true;
+
+  printk("atto: acpi touchpad resolved path=%s addr=0x%x speed=%u\n",
+         g_i2c_touchpad.acpi_path, (unsigned int)g_i2c_touchpad.i2c_address,
+         (unsigned int)g_i2c_touchpad.i2c_speed);
+  printk("atto: acpi touchpad controller=%s mmio=0x%lx len=0x%lx irq=%u\n",
+         g_i2c_touchpad.controller_path,
+         (unsigned long)g_i2c_touchpad.controller_mmio,
+         (unsigned long)g_i2c_touchpad.controller_mmio_len,
+         (unsigned int)g_i2c_touchpad.controller_irq);
+}
+
 static void acpi_print_aml_dev(void *ctx,
                                const struct acpi_aml_device_info *info) {
   const char *kind;
@@ -409,15 +644,9 @@ static void acpi_print_aml_dev(void *ctx,
   (void)ctx;
   if (info == NULL)
     return;
-  if (info->has_adr) {
-    printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
-           info->hid[0] != '\0' ? info->hid : "-",
-           info->cid[0] != '\0' ? info->cid : "-");
-  } else {
-    printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
-           info->hid[0] != '\0' ? info->hid : "-",
-           info->cid[0] != '\0' ? info->cid : "-");
-  }
+  printk("atto: acpi dev path=%s HID=%s CID=%s", info->path,
+         info->hid[0] != '\0' ? info->hid : "-",
+         info->cid[0] != '\0' ? info->cid : "-");
   if (info->cid_count > 1) {
     uint8_t i;
 
@@ -434,20 +663,47 @@ static void acpi_print_aml_dev(void *ctx,
     printk(" ADR=- CRS=%s\n", info->crs);
 
   kind = power_kind_for(info);
-  if (kind == NULL)
-    return;
+  if (kind != NULL) {
+    acpi_power_record(info, kind);
+    printk("atto: power dev path=%s hid=%s kind=%s sta=%s crs=%s\n", info->path,
+           info->hid[0] != '\0' ? info->hid : "-", kind,
+           info->has_sta
+               ? (info->sta != 0 ? "present-static" : "absent-static")
+               : (info->sta_method ? "method-backed, not executed" : "unknown"),
+           info->crs);
+    if (info->hid_method || info->cid_method || info->uid_method ||
+        info->adr_method || info->sta_method) {
+      printk("atto: power dev path=%s fields method-backed, not executed\n",
+             info->path);
+    }
+  }
 
-  acpi_power_record(info, kind);
-  printk("atto: power dev path=%s hid=%s kind=%s sta=%s crs=%s\n", info->path,
-         info->hid[0] != '\0' ? info->hid : "-", kind,
-         info->has_sta
-             ? (info->sta != 0 ? "present-static" : "absent-static")
-             : (info->sta_method ? "method-backed, not executed" : "unknown"),
-         info->crs);
-  if (info->hid_method || info->cid_method || info->uid_method ||
-      info->adr_method || info->sta_method) {
-    printk("atto: power dev path=%s fields method-backed, not executed\n",
-           info->path);
+  acpi_record_i2c_candidate(info);
+
+  if (info->crs_res.has_mem32 || info->crs_res.has_irq ||
+      info->crs_res.has_gpio_int || info->crs_res.has_gpio_io ||
+      info->crs_res.has_i2c) {
+    printk("atto: acpi crs path=%s mem32=%s", info->path,
+           info->crs_res.has_mem32 ? "yes" : "no");
+    if (info->crs_res.has_mem32)
+      printk(" base=0x%lx len=0x%lx", (unsigned long)info->crs_res.mem32_base,
+             (unsigned long)info->crs_res.mem32_len);
+    printk(" irq=%s", info->crs_res.has_irq ? "yes" : "no");
+    if (info->crs_res.has_irq)
+      printk(" irq_num=%u", (unsigned int)info->crs_res.irq);
+    printk(" gpio=%s", (info->crs_res.has_gpio_int || info->crs_res.has_gpio_io)
+                           ? "yes"
+                           : "no");
+    if (info->crs_res.has_gpio_int)
+      printk(" gpio_int=%u", (unsigned int)info->crs_res.gpio_int_pin);
+    if (info->crs_res.has_gpio_io)
+      printk(" gpio_io=%u", (unsigned int)info->crs_res.gpio_io_pin);
+    if (info->crs_res.has_i2c)
+      printk(" i2c=0x%x speed=%u", (unsigned int)info->crs_res.i2c_address,
+             (unsigned int)info->crs_res.i2c_speed);
+    else
+      printk(" i2c=-");
+    printk("\n");
   }
 }
 
@@ -457,6 +713,11 @@ static void acpi_walk_aml_tables(void) {
   if (g_aml_walked)
     return;
   g_aml_walked = true;
+  memset(g_i2c_candidates, 0, sizeof(g_i2c_candidates));
+  g_i2c_candidate_count = 0;
+  memset(&g_i2c_touchpad, 0, sizeof(g_i2c_touchpad));
+  g_i2c_touchpad_resolved = false;
+  g_i2c_touchpad.hid_desc_reg = 0x0020U;
 
   for (i = 0; i < g_aml_table_count; i++) {
     struct acpi_aml_walk_stats stats;
@@ -479,6 +740,8 @@ static void acpi_walk_aml_tables(void) {
       printk("\n");
     }
   }
+
+  acpi_resolve_i2c_touchpad();
 }
 
 static bool parse_madt(const struct madt *madt, struct acpi_info *out) {
@@ -754,4 +1017,11 @@ void acpi_power_diag(void) {
                : (d->sta_method ? "method-backed, not executed" : "unknown"),
            d->crs != NULL ? d->crs : "none");
   }
+}
+
+bool acpi_get_i2c_hid_touchpad(struct acpi_i2c_hid_info *out) {
+  if (out == NULL)
+    return false;
+  *out = g_i2c_touchpad;
+  return g_i2c_touchpad.found;
 }
