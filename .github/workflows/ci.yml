@@ -61,7 +61,7 @@ jobs:
             files=$(git diff --name-only --diff-filter=ACMR "$base" "$head" -- '*.c' '*.h')
           fi
           # Vendored third-party trees keep their upstream formatting.
-          files=$(printf '%s\n' "$files" | grep -v -E '^(userland/(musl|dash)/|external/|third_party/)' || true)
+          files=$(printf '%s\n' "$files" | grep -v -E '^(userland/(musl|dash)/|external/|third_party/|drivers/third_party/)' || true)
           if [ -z "$files" ]; then
             echo "No changed C/H files to check."
             exit 0
