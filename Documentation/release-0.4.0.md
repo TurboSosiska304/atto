@@ -135,8 +135,6 @@ X11 is not implemented.
       signature verification, trust store, `off`/`warn`/`enforce` (enforce
       default for signed builds), and `atto-ld`/`atto-sign`/`atto-inspect`.
 - [ ] TCPv6, DNS AAAA and SLAAC working through the open Wi-Fi path.
-- [ ] Bluetooth: scope to confirm before 0.4.0 starts (transport, profiles).
-- [ ] Package manager: scope to confirm (format, signatures, dependencies).
 - [ ] Unit tests: Ed25519, ELF loader and relocations, Wayland protocol,
       Wi-Fi scan/assoc state machines, crypto known-answer vectors.
 - [ ] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
@@ -169,3 +167,5 @@ X11 is not implemented.
 - PSR/DC states, non-Intel GPUs, X11.
 - S3 suspend/resume completion.
 - Architectures other than x86_64.
+- Bluetooth and a package manager: done opportunistically or on demand, not
+  gate items. No scope is committed for either.
