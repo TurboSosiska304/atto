@@ -138,6 +138,24 @@ int net80211_scan_feed(struct net80211_scan_state *state, const uint8_t *frame,
 #define NET80211_REASON_ASSOC_REJECT 3
 #define NET80211_REASON_BAD_FRAME 4
 #define NET80211_REASON_NO_SELECTION 5
+#define NET80211_REASON_DEAUTH 6
+#define NET80211_REASON_DISASSOC 7
+#define NET80211_REASON_BAD_RSN 8
+
+#define NET80211_STA_EVENT_NONE 0U
+#define NET80211_STA_EVENT_SCAN_RESULT 1U
+#define NET80211_STA_EVENT_SCAN_DONE 2U
+#define NET80211_STA_EVENT_AUTH_OK 3U
+#define NET80211_STA_EVENT_ASSOC_OK 4U
+#define NET80211_STA_EVENT_DEAUTH 5U
+#define NET80211_STA_EVENT_DISASSOC 6U
+#define NET80211_STA_EVENT_TIMEOUT 7U
+#define NET80211_STA_EVENT_RETRY 8U
+
+#define NET80211_FC_SUBTYPE_DEAUTH 0x00c0U
+#define NET80211_FC_SUBTYPE_DISASSOC 0x00a0U
+#define NET80211_FC_SUBTYPE_REASSOC_REQ 0x0020U
+#define NET80211_FC_SUBTYPE_REASSOC_RESP 0x0030U
 
 struct net80211_scan_result {
   uint8_t bssid[NET80211_ADDR_LEN];
@@ -145,7 +163,7 @@ struct net80211_scan_result {
   uint8_t ssid_len;
   uint8_t channel;
   uint8_t has_rsn;
-  uint8_t _pad;
+  int8_t rssi;
   uint16_t capability;
   uint8_t used;
   uint8_t _pad2[3];
@@ -171,6 +189,12 @@ struct net80211_sta {
   uint16_t last_seq_ctrl;
   uint16_t _pad3;
   struct net80211_scan_result results[NET80211_SCAN_MAX_RESULTS];
+  uint32_t event;
+  uint8_t retry_count;
+  uint8_t retry_limit;
+  uint16_t dwell_ms;
+  int8_t last_rssi;
+  uint8_t _pad4[3];
 };
 
 struct net80211_auth_resp {
@@ -207,6 +231,48 @@ int net80211_sta_feed_auth(struct net80211_sta *sta, const uint8_t *frame,
 int net80211_sta_feed_assoc(struct net80211_sta *sta, const uint8_t *frame,
                             size_t len);
 int net80211_sta_tick(struct net80211_sta *sta, uint32_t delta_ms);
+int net80211_sta_scan_feed_rssi(struct net80211_sta *sta, const uint8_t *frame,
+                                size_t len, int8_t rssi);
+int net80211_sta_set_retry_limit(struct net80211_sta *sta, uint8_t limit);
+uint32_t net80211_sta_event(const struct net80211_sta *sta);
+int net80211_sta_clear_event(struct net80211_sta *sta);
+int net80211_sta_set_local(struct net80211_sta *sta, const uint8_t *local);
+int net80211_sta_set_ssid(struct net80211_sta *sta, const uint8_t *ssid,
+                          size_t ssid_len);
+int net80211_sta_scan_done(struct net80211_sta *sta);
+int net80211_sta_build_probe_req(const struct net80211_sta *sta, uint8_t *buf,
+                                 size_t cap, uint16_t seq_ctrl);
+int net80211_sta_build_auth(const struct net80211_sta *sta, uint8_t *buf,
+                            size_t cap, uint16_t seq_ctrl);
+int net80211_sta_build_assoc(const struct net80211_sta *sta, uint8_t *buf,
+                             size_t cap, uint16_t seq_ctrl,
+                             const uint8_t *rsn, size_t rsn_len);
+int net80211_build_reassoc_request(uint8_t *buf, size_t cap, const uint8_t *dst,
+                                   const uint8_t *src, const uint8_t *bssid,
+                                   uint16_t seq_ctrl, uint16_t capability,
+                                   uint16_t listen_interval,
+                                   const uint8_t *current_ap,
+                                   const uint8_t *ssid, size_t ssid_len,
+                                   const uint8_t *rates, size_t rates_len,
+                                   const uint8_t *rsn, size_t rsn_len);
+int net80211_sta_build_reassoc(const struct net80211_sta *sta, uint8_t *buf,
+                               size_t cap, uint16_t seq_ctrl,
+                               const uint8_t *current_ap, const uint8_t *rsn,
+                               size_t rsn_len);
+struct net80211_deauth_info {
+  uint16_t reason_code;
+};
+int net80211_parse_deauth(const uint8_t *frame, size_t len,
+                          struct net80211_deauth_info *out);
+int net80211_sta_feed_deauth(struct net80211_sta *sta, const uint8_t *frame,
+                             size_t len);
+int net80211_sta_feed_disassoc(struct net80211_sta *sta, const uint8_t *frame,
+                               size_t len);
+int net80211_sta_feed_reassoc_resp(struct net80211_sta *sta,
+                                   const uint8_t *frame, size_t len);
+int net80211_validate_rsn_ie(const uint8_t *data, size_t len);
+int net80211_validate_ht_ie(const uint8_t *data, size_t len);
+int net80211_validate_qos_ie(uint8_t id, const uint8_t *data, size_t len);
 
 /* --- Stage 2: EAPOL/WPA2 4-way handshake leaf --- */
 
@@ -272,6 +338,21 @@ int net80211_wpa_rx_msg3(struct net80211_wpa_state *state, const uint8_t *frame,
                          size_t len, net80211_mic_verify_fn verify_mic,
                          net80211_key_install_fn install_keys, void *ctx,
                          uint8_t *scratch, size_t scratch_cap);
+int net80211_wpa_build_msg2(const struct net80211_wpa_state *state,
+                            uint8_t *buf, size_t cap, const uint8_t *snonce,
+                            const uint8_t *mic, const uint8_t *rsn_ie,
+                            size_t rsn_ie_len);
+int net80211_wpa_build_msg4(const struct net80211_wpa_state *state,
+                            uint8_t *buf, size_t cap, const uint8_t *mic);
+int net80211_wpa_rx_group_msg1(struct net80211_wpa_state *state,
+                               const uint8_t *frame, size_t len,
+                               net80211_mic_verify_fn verify_mic,
+                               net80211_key_install_fn install_gtk,
+                               void *ctx, uint8_t *scratch,
+                               size_t scratch_cap);
+int net80211_wpa_build_group_msg2(const struct net80211_wpa_state *state,
+                                  uint8_t *buf, size_t cap,
+                                  const uint8_t *mic);
 
 /* --- Stage 2: CCMP helpers --- */
 

@@ -752,6 +752,24 @@ pub const NET80211_REASON_AUTH_REJECT: i32 = 2;
 pub const NET80211_REASON_ASSOC_REJECT: i32 = 3;
 pub const NET80211_REASON_BAD_FRAME: i32 = 4;
 pub const NET80211_REASON_NO_SELECTION: i32 = 5;
+pub const NET80211_REASON_DEAUTH: i32 = 6;
+pub const NET80211_REASON_DISASSOC: i32 = 7;
+pub const NET80211_REASON_BAD_RSN: i32 = 8;
+
+pub const NET80211_STA_EVENT_NONE: u32 = 0;
+pub const NET80211_STA_EVENT_SCAN_RESULT: u32 = 1;
+pub const NET80211_STA_EVENT_SCAN_DONE: u32 = 2;
+pub const NET80211_STA_EVENT_AUTH_OK: u32 = 3;
+pub const NET80211_STA_EVENT_ASSOC_OK: u32 = 4;
+pub const NET80211_STA_EVENT_DEAUTH: u32 = 5;
+pub const NET80211_STA_EVENT_DISASSOC: u32 = 6;
+pub const NET80211_STA_EVENT_TIMEOUT: u32 = 7;
+pub const NET80211_STA_EVENT_RETRY: u32 = 8;
+
+pub const NET80211_FC_SUBTYPE_DEAUTH: u16 = 0x00c0;
+pub const NET80211_FC_SUBTYPE_DISASSOC: u16 = 0x00a0;
+pub const NET80211_FC_SUBTYPE_REASSOC_REQ: u16 = 0x0020;
+pub const NET80211_FC_SUBTYPE_REASSOC_RESP: u16 = 0x0030;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -761,7 +779,7 @@ pub struct Net80211ScanResult {
     pub ssid_len: u8,
     pub channel: u8,
     pub has_rsn: u8,
-    pub _pad: u8,
+    pub rssi: i8,
     pub capability: u16,
     pub used: u8,
     pub _pad2: [u8; 3],
@@ -775,7 +793,7 @@ impl Default for Net80211ScanResult {
             ssid_len: 0,
             channel: 0,
             has_rsn: 0,
-            _pad: 0,
+            rssi: 0,
             capability: 0,
             used: 0,
             _pad2: [0; 3],
@@ -805,6 +823,12 @@ pub struct Net80211Sta {
     pub last_seq_ctrl: u16,
     pub _pad3: u16,
     pub results: [Net80211ScanResult; NET80211_SCAN_MAX_RESULTS],
+    pub event: u32,
+    pub retry_count: u8,
+    pub retry_limit: u8,
+    pub dwell_ms: u16,
+    pub last_rssi: i8,
+    pub _pad4: [u8; 3],
 }
 
 impl Default for Net80211Sta {
@@ -829,6 +853,12 @@ impl Default for Net80211Sta {
             last_seq_ctrl: 0,
             _pad3: 0,
             results: [Net80211ScanResult::default(); NET80211_SCAN_MAX_RESULTS],
+            event: NET80211_STA_EVENT_NONE,
+            retry_count: 0,
+            retry_limit: 0,
+            dwell_ms: 0,
+            last_rssi: 0,
+            _pad4: [0; 3],
         }
     }
 }
@@ -876,7 +906,41 @@ pub extern "C" fn net80211_sta_scan_start(sta: *mut Net80211Sta, timeout_ms: u32
     st.scan_count = 0;
     st.timeout_ms = timeout_ms;
     st.elapsed_ms = 0;
+    st.event = NET80211_STA_EVENT_NONE;
+    st.retry_count = 0;
+    st.dwell_ms = 0;
+    st.last_rssi = 0;
     st.results = [Net80211ScanResult::default(); NET80211_SCAN_MAX_RESULTS];
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_set_retry_limit(sta: *mut Net80211Sta, limit: u8) -> i32 {
+    if sta.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    unsafe {
+        (*sta).retry_limit = limit;
+    }
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_event(sta: *const Net80211Sta) -> u32 {
+    if sta.is_null() {
+        return NET80211_STA_EVENT_NONE;
+    }
+    unsafe { (*sta).event }
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_clear_event(sta: *mut Net80211Sta) -> i32 {
+    if sta.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    unsafe {
+        (*sta).event = NET80211_STA_EVENT_NONE;
+    }
     NET80211_OK
 }
 
@@ -885,6 +949,7 @@ fn sta_add_result(
     hdr: &Net80211Hdr,
     info: &Net80211BeaconInfo,
     frame: &[u8],
+    rssi: i8,
 ) {
     let mut idx: Option<usize> = None;
     let mut i = 0usize;
@@ -915,6 +980,7 @@ fn sta_add_result(
     r.capability = info.capability;
     r.has_rsn = info.has_rsn;
     r.channel = info.ds_channel;
+    r.rssi = rssi;
     r.ssid_len = 0;
     r.ssid = [0; 32];
     if info.has_ssid != 0 {
@@ -940,6 +1006,34 @@ fn sta_add_result(
     st.scan_count = count;
 }
 
+fn sta_scan_feed_inner(st: &mut Net80211Sta, frame: &[u8], rssi: i8) -> i32 {
+    if st.state != NET80211_STA_SCANNING && st.state != NET80211_STA_FOUND {
+        return NET80211_ERR_STATE;
+    }
+    let mut hdr = Net80211Hdr::default();
+    let rc = net80211_parse_header(frame.as_ptr(), frame.len(), &mut hdr as *mut Net80211Hdr);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    if !is_beacon_or_probe_resp(hdr.frame_control) {
+        return NET80211_OK;
+    }
+    let mut info = Net80211BeaconInfo::default();
+    let rc = net80211_parse_beacon(
+        frame.as_ptr(),
+        frame.len(),
+        &mut info as *mut Net80211BeaconInfo,
+    );
+    if rc != NET80211_OK {
+        return rc;
+    }
+    sta_add_result(st, &hdr, &info, frame, rssi);
+    st.last_rssi = rssi;
+    st.state = NET80211_STA_FOUND;
+    st.event = NET80211_STA_EVENT_SCAN_RESULT;
+    NET80211_OK
+}
+
 #[no_mangle]
 pub extern "C" fn net80211_sta_scan_feed(
     sta: *mut Net80211Sta,
@@ -949,28 +1043,24 @@ pub extern "C" fn net80211_sta_scan_feed(
     if sta.is_null() || frame.is_null() {
         return NET80211_ERR_INVAL;
     }
-    /* SAFETY: caller provides valid pointers. */
     let st = unsafe { &mut *sta };
-    if st.state != NET80211_STA_SCANNING && st.state != NET80211_STA_FOUND {
-        return NET80211_ERR_STATE;
-    }
     let buf = unsafe { core::slice::from_raw_parts(frame, len) };
-    let mut hdr = Net80211Hdr::default();
-    let rc = net80211_parse_header(frame, len, &mut hdr as *mut Net80211Hdr);
-    if rc != NET80211_OK {
-        return rc;
+    sta_scan_feed_inner(st, buf, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_scan_feed_rssi(
+    sta: *mut Net80211Sta,
+    frame: *const u8,
+    len: usize,
+    rssi: i8,
+) -> i32 {
+    if sta.is_null() || frame.is_null() {
+        return NET80211_ERR_INVAL;
     }
-    if !is_beacon_or_probe_resp(hdr.frame_control) {
-        return NET80211_OK;
-    }
-    let mut info = Net80211BeaconInfo::default();
-    let rc = net80211_parse_beacon(frame, len, &mut info as *mut Net80211BeaconInfo);
-    if rc != NET80211_OK {
-        return rc;
-    }
-    sta_add_result(st, &hdr, &info, buf);
-    st.state = NET80211_STA_FOUND;
-    NET80211_OK
+    let st = unsafe { &mut *sta };
+    let buf = unsafe { core::slice::from_raw_parts(frame, len) };
+    sta_scan_feed_inner(st, buf, rssi)
 }
 
 #[no_mangle]
@@ -1193,10 +1283,12 @@ pub extern "C" fn net80211_sta_feed_auth(
     if resp.status_code != 0 || resp.seq_num != 2 {
         st.state = NET80211_STA_FAILED;
         st.reason = NET80211_REASON_AUTH_REJECT;
+        st.event = NET80211_STA_EVENT_NONE;
         return NET80211_OK;
     }
     st.state = NET80211_STA_AUTHENTICATED;
     st.reason = NET80211_REASON_NONE;
+    st.event = NET80211_STA_EVENT_AUTH_OK;
     NET80211_OK
 }
 
@@ -1232,10 +1324,12 @@ pub extern "C" fn net80211_sta_feed_assoc(
     if resp.status_code != 0 {
         st.state = NET80211_STA_FAILED;
         st.reason = NET80211_REASON_ASSOC_REJECT;
+        st.event = NET80211_STA_EVENT_NONE;
         return NET80211_OK;
     }
     st.state = NET80211_STA_ASSOCIATED;
     st.reason = NET80211_REASON_NONE;
+    st.event = NET80211_STA_EVENT_ASSOC_OK;
     NET80211_OK
 }
 
@@ -1246,19 +1340,541 @@ pub extern "C" fn net80211_sta_tick(sta: *mut Net80211Sta, delta_ms: u32) -> i32
     }
     /* SAFETY: caller provides valid writable STA state. */
     let st = unsafe { &mut *sta };
+    st.event = NET80211_STA_EVENT_NONE;
     if st.state == NET80211_STA_SCANNING
         || st.state == NET80211_STA_AUTHENTICATING
         || st.state == NET80211_STA_ASSOCIATING
     {
         st.elapsed_ms = st.elapsed_ms.saturating_add(delta_ms);
         if st.timeout_ms != 0 && st.elapsed_ms >= st.timeout_ms {
-            st.state = NET80211_STA_FAILED;
-            st.reason = NET80211_REASON_TIMEOUT;
+            if st.retry_count < st.retry_limit {
+                st.retry_count += 1;
+                st.elapsed_ms = 0;
+                st.event = NET80211_STA_EVENT_RETRY;
+            } else {
+                st.state = NET80211_STA_FAILED;
+                st.reason = NET80211_REASON_TIMEOUT;
+                st.event = NET80211_STA_EVENT_TIMEOUT;
+            }
         }
     }
     NET80211_OK
 }
 
+#[no_mangle]
+pub extern "C" fn net80211_sta_scan_done(sta: *mut Net80211Sta) -> i32 {
+    if sta.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &mut *sta };
+    if st.state != NET80211_STA_SCANNING && st.state != NET80211_STA_FOUND {
+        return NET80211_ERR_STATE;
+    }
+    if st.scan_count == 0 {
+        /* No results yet; keep scanning state but signal done event. */
+        st.event = NET80211_STA_EVENT_SCAN_DONE;
+        return NET80211_OK;
+    }
+    st.state = NET80211_STA_FOUND;
+    st.event = NET80211_STA_EVENT_SCAN_DONE;
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_build_probe_req(
+    sta: *const Net80211Sta,
+    buf: *mut u8,
+    cap: usize,
+    seq_ctrl: u16,
+) -> i32 {
+    if sta.is_null() || buf.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*sta };
+    let bcast = [0xffu8; 6];
+    let rates: [u8; 4] = [0x82, 0x84, 0x8b, 0x96];
+    let ssid_ptr = if st.ssid_len == 0 {
+        core::ptr::null()
+    } else {
+        st.ssid.as_ptr()
+    };
+    net80211_build_probe_request(
+        buf,
+        cap,
+        bcast.as_ptr(),
+        st.local.as_ptr(),
+        bcast.as_ptr(),
+        seq_ctrl,
+        ssid_ptr,
+        st.ssid_len as usize,
+        rates.as_ptr(),
+        rates.len(),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_build_auth(
+    sta: *const Net80211Sta,
+    buf: *mut u8,
+    cap: usize,
+    seq_ctrl: u16,
+) -> i32 {
+    if sta.is_null() || buf.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*sta };
+    if st.selected < 0 {
+        return NET80211_ERR_STATE;
+    }
+    net80211_build_auth_request(
+        buf,
+        cap,
+        st.bssid.as_ptr(),
+        st.local.as_ptr(),
+        st.bssid.as_ptr(),
+        seq_ctrl,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_build_assoc(
+    sta: *const Net80211Sta,
+    buf: *mut u8,
+    cap: usize,
+    seq_ctrl: u16,
+    rsn: *const u8,
+    rsn_len: usize,
+) -> i32 {
+    if sta.is_null() || buf.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*sta };
+    if st.selected < 0 {
+        return NET80211_ERR_STATE;
+    }
+    let rates: [u8; 4] = [0x82, 0x84, 0x8b, 0x96];
+    net80211_build_assoc_request(
+        buf,
+        cap,
+        st.bssid.as_ptr(),
+        st.local.as_ptr(),
+        st.bssid.as_ptr(),
+        seq_ctrl,
+        st.capability,
+        st.listen_interval,
+        st.ssid.as_ptr(),
+        st.ssid_len as usize,
+        rates.as_ptr(),
+        rates.len(),
+        rsn,
+        rsn_len,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_build_reassoc_request(
+    buf: *mut u8,
+    cap: usize,
+    dst: *const u8,
+    src: *const u8,
+    bssid: *const u8,
+    seq_ctrl: u16,
+    capability: u16,
+    listen_interval: u16,
+    current_ap: *const u8,
+    ssid: *const u8,
+    ssid_len: usize,
+    rates: *const u8,
+    rates_len: usize,
+    rsn: *const u8,
+    rsn_len: usize,
+) -> i32 {
+    if buf.is_null() || dst.is_null() || src.is_null() || bssid.is_null() || current_ap.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    if ssid_len > 32 {
+        return NET80211_ERR_INVAL;
+    }
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, cap) };
+    let dst_bytes: [u8; 6] =
+        match unsafe { copy_fixed::<6>(core::slice::from_raw_parts(dst, 6), 0) } {
+            Some(v) => v,
+            None => return NET80211_ERR_INVAL,
+        };
+    let src_bytes: [u8; 6] =
+        match unsafe { copy_fixed::<6>(core::slice::from_raw_parts(src, 6), 0) } {
+            Some(v) => v,
+            None => return NET80211_ERR_INVAL,
+        };
+    let bssid_bytes: [u8; 6] =
+        match unsafe { copy_fixed::<6>(core::slice::from_raw_parts(bssid, 6), 0) } {
+            Some(v) => v,
+            None => return NET80211_ERR_INVAL,
+        };
+    let cur_bytes: [u8; 6] =
+        match unsafe { copy_fixed::<6>(core::slice::from_raw_parts(current_ap, 6), 0) } {
+            Some(v) => v,
+            None => return NET80211_ERR_INVAL,
+        };
+    let ssid_bytes = match unsafe { slice_from_raw(ssid, ssid_len) } {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let rates_bytes = match unsafe { slice_from_raw(rates, rates_len) } {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let rsn_bytes = match unsafe { slice_from_raw(rsn, rsn_len) } {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    let rc = build_mgmt_header(
+        out,
+        NET80211_FC_SUBTYPE_REASSOC_REQ,
+        &dst_bytes,
+        &src_bytes,
+        &bssid_bytes,
+        seq_ctrl,
+    );
+    if rc != NET80211_OK {
+        return rc;
+    }
+    let mut pos = NET80211_HDR_LEN;
+    let rc = write_u16_le(out, pos, capability);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    pos += 2;
+    let rc = write_u16_le(out, pos, listen_interval);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    pos += 2;
+    if pos + 6 > out.len() {
+        return NET80211_ERR_TRUNC;
+    }
+    out[pos..pos + 6].copy_from_slice(&cur_bytes);
+    pos += 6;
+    let n = put_ie(out, pos, NET80211_IE_SSID, ssid_bytes);
+    if n < 0 {
+        return n;
+    }
+    pos += n as usize;
+    let n = put_ie(out, pos, NET80211_IE_RATES, rates_bytes);
+    if n < 0 {
+        return n;
+    }
+    pos += n as usize;
+    if rsn_len > 0 {
+        let n = put_ie(out, pos, NET80211_IE_RSN, rsn_bytes);
+        if n < 0 {
+            return n;
+        }
+        pos += n as usize;
+    }
+    pos as i32
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_build_reassoc(
+    sta: *const Net80211Sta,
+    buf: *mut u8,
+    cap: usize,
+    seq_ctrl: u16,
+    current_ap: *const u8,
+    rsn: *const u8,
+    rsn_len: usize,
+) -> i32 {
+    if sta.is_null() || buf.is_null() || current_ap.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*sta };
+    if st.selected < 0 {
+        return NET80211_ERR_STATE;
+    }
+    let rates: [u8; 4] = [0x82, 0x84, 0x8b, 0x96];
+    net80211_build_reassoc_request(
+        buf,
+        cap,
+        st.bssid.as_ptr(),
+        st.local.as_ptr(),
+        st.bssid.as_ptr(),
+        seq_ctrl,
+        st.capability,
+        st.listen_interval,
+        current_ap,
+        st.ssid.as_ptr(),
+        st.ssid_len as usize,
+        rates.as_ptr(),
+        rates.len(),
+        rsn,
+        rsn_len,
+    )
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Net80211DeauthInfo {
+    pub reason_code: u16,
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_parse_deauth(
+    frame: *const u8,
+    len: usize,
+    out: *mut Net80211DeauthInfo,
+) -> i32 {
+    if frame.is_null() || out.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    if len < NET80211_HDR_LEN + 2 {
+        return NET80211_ERR_TRUNC;
+    }
+    let buf = unsafe { core::slice::from_raw_parts(frame, len) };
+    let reason_code = match read_u16_le(buf, NET80211_HDR_LEN) {
+        Some(v) => v,
+        None => return NET80211_ERR_TRUNC,
+    };
+    unsafe {
+        *out = Net80211DeauthInfo { reason_code };
+    }
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_feed_deauth(
+    sta: *mut Net80211Sta,
+    frame: *const u8,
+    len: usize,
+) -> i32 {
+    if sta.is_null() || frame.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &mut *sta };
+    let mut hdr = Net80211Hdr::default();
+    let rc = net80211_parse_header(frame, len, &mut hdr as *mut Net80211Hdr);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    if hdr.frame_control != NET80211_FC_SUBTYPE_DEAUTH {
+        return NET80211_OK;
+    }
+    if st.bssid != [0u8; 6] && hdr.addr3 != st.bssid {
+        return NET80211_OK;
+    }
+    let mut info = Net80211DeauthInfo::default();
+    let rc = net80211_parse_deauth(frame, len, &mut info as *mut Net80211DeauthInfo);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    st.state = NET80211_STA_FAILED;
+    st.reason = NET80211_REASON_DEAUTH;
+    st.event = NET80211_STA_EVENT_DEAUTH;
+    let _ = info;
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_feed_disassoc(
+    sta: *mut Net80211Sta,
+    frame: *const u8,
+    len: usize,
+) -> i32 {
+    if sta.is_null() || frame.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &mut *sta };
+    let mut hdr = Net80211Hdr::default();
+    let rc = net80211_parse_header(frame, len, &mut hdr as *mut Net80211Hdr);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    if hdr.frame_control != NET80211_FC_SUBTYPE_DISASSOC {
+        return NET80211_OK;
+    }
+    if st.bssid != [0u8; 6] && hdr.addr3 != st.bssid {
+        return NET80211_OK;
+    }
+    if len < NET80211_HDR_LEN + 2 {
+        return NET80211_ERR_TRUNC;
+    }
+    st.state = NET80211_STA_FAILED;
+    st.reason = NET80211_REASON_DISASSOC;
+    st.event = NET80211_STA_EVENT_DISASSOC;
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_feed_reassoc_resp(
+    sta: *mut Net80211Sta,
+    frame: *const u8,
+    len: usize,
+) -> i32 {
+    if sta.is_null() || frame.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &mut *sta };
+    if st.state != NET80211_STA_ASSOCIATING {
+        return NET80211_ERR_STATE;
+    }
+    let mut hdr = Net80211Hdr::default();
+    let rc = net80211_parse_header(frame, len, &mut hdr as *mut Net80211Hdr);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    if hdr.frame_control != NET80211_FC_SUBTYPE_REASSOC_RESP {
+        return NET80211_OK;
+    }
+    if hdr.addr3 != st.bssid {
+        return NET80211_OK;
+    }
+    let mut resp = Net80211AssocResp::default();
+    let rc = net80211_parse_assoc_resp(frame, len, &mut resp as *mut Net80211AssocResp);
+    if rc != NET80211_OK {
+        return rc;
+    }
+    if resp.status_code != 0 {
+        st.state = NET80211_STA_FAILED;
+        st.reason = NET80211_REASON_ASSOC_REJECT;
+        st.event = NET80211_STA_EVENT_NONE;
+        return NET80211_OK;
+    }
+    st.state = NET80211_STA_ASSOCIATED;
+    st.reason = NET80211_REASON_NONE;
+    st.event = NET80211_STA_EVENT_ASSOC_OK;
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_validate_rsn_ie(data: *const u8, len: usize) -> i32 {
+    if data.is_null() || len < 2 {
+        return NET80211_ERR_INVAL;
+    }
+    let buf = unsafe { core::slice::from_raw_parts(data, len) };
+    /* version */
+    let ver = u16::from_le_bytes([buf[0], buf[1]]);
+    if ver != 1 {
+        return NET80211_ERR_INVAL;
+    }
+    if len < 8 {
+        return NET80211_ERR_TRUNC;
+    }
+    /* group cipher suite at [2..6] - accept any, skip */
+    let mut pos = 8usize;
+    let pc_count = u16::from_le_bytes([buf[6], buf[7]]) as usize;
+    if pc_count == 0 || pc_count > 4 {
+        return NET80211_ERR_INVAL;
+    }
+    let pc_bytes = pc_count * 4;
+    if pos + pc_bytes + 2 > len {
+        return NET80211_ERR_TRUNC;
+    }
+    /* check for CCMP (00-0F-AC:4) */
+    let mut has_ccmp = false;
+    let mut i = 0usize;
+    while i < pc_count {
+        let off = pos + i * 4;
+        if buf[off] == 0x00 && buf[off + 1] == 0x0f && buf[off + 2] == 0xac && buf[off + 3] == 4 {
+            has_ccmp = true;
+        }
+        i += 1;
+    }
+    if !has_ccmp {
+        return NET80211_ERR_INVAL;
+    }
+    pos += pc_bytes;
+    let akm_count = u16::from_le_bytes([buf[pos], buf[pos + 1]]) as usize;
+    pos += 2;
+    if akm_count == 0 || akm_count > 4 {
+        return NET80211_ERR_INVAL;
+    }
+    if pos + akm_count * 4 > len {
+        return NET80211_ERR_TRUNC;
+    }
+    let mut has_psk = false;
+    let mut i = 0usize;
+    while i < akm_count {
+        let off = pos + i * 4;
+        if buf[off] == 0x00 && buf[off + 1] == 0x0f && buf[off + 2] == 0xac && buf[off + 3] == 2 {
+            has_psk = true;
+        }
+        i += 1;
+    }
+    if !has_psk {
+        return NET80211_ERR_INVAL;
+    }
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_validate_ht_ie(data: *const u8, len: usize) -> i32 {
+    if data.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    /* HT Capabilities element payload is 26 bytes. */
+    if len < 26 {
+        return NET80211_ERR_TRUNC;
+    }
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_validate_qos_ie(id: u8, data: *const u8, len: usize) -> i32 {
+    if data.is_null() && len != 0 {
+        return NET80211_ERR_INVAL;
+    }
+    /* QoS Capability: id 46, len 1. WMM info/param: vendor id 221. */
+    if id == 46 {
+        return if len == 1 {
+            NET80211_OK
+        } else {
+            NET80211_ERR_INVAL
+        };
+    }
+    if id == 221 {
+        if len < 4 {
+            return NET80211_ERR_TRUNC;
+        }
+        let buf = unsafe { core::slice::from_raw_parts(data, len) };
+        /* Microsoft OUI 00:50:F2 type 2 (WMM) */
+        if buf[0] == 0x00 && buf[1] == 0x50 && buf[2] == 0xf2 && buf[3] == 2 {
+            return NET80211_OK;
+        }
+        return NET80211_ERR_INVAL;
+    }
+    NET80211_ERR_INVAL
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_set_local(sta: *mut Net80211Sta, local: *const u8) -> i32 {
+    if sta.is_null() || local.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &mut *sta };
+    let b = unsafe { core::slice::from_raw_parts(local, 6) };
+    st.local.copy_from_slice(b);
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_sta_set_ssid(
+    sta: *mut Net80211Sta,
+    ssid: *const u8,
+    ssid_len: usize,
+) -> i32 {
+    if sta.is_null() || (ssid.is_null() && ssid_len != 0) || ssid_len > 32 {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &mut *sta };
+    st.ssid = [0; 32];
+    if ssid_len > 0 {
+        let b = unsafe { core::slice::from_raw_parts(ssid, ssid_len) };
+        st.ssid[..ssid_len].copy_from_slice(b);
+    }
+    st.ssid_len = ssid_len as u8;
+    NET80211_OK
+}
 /* --- Stage 2: EAPOL/WPA2 4-way handshake leaf --- */
 
 pub const NET80211_EAPOL_TYPE_KEY: u8 = 3;
@@ -1629,6 +2245,194 @@ pub extern "C" fn net80211_wpa_rx_msg3(
     NET80211_OK
 }
 
+#[no_mangle]
+pub extern "C" fn net80211_wpa_build_msg2(
+    state: *const Net80211WpaState,
+    buf: *mut u8,
+    cap: usize,
+    snonce: *const u8,
+    mic: *const u8,
+    rsn_ie: *const u8,
+    rsn_ie_len: usize,
+) -> i32 {
+    if state.is_null() || buf.is_null() || snonce.is_null() || mic.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    if rsn_ie_len > 0 && rsn_ie.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*state };
+    if st.state != NET80211_WPA_WAIT_MSG3 && st.state != NET80211_WPA_WAIT_MSG1 {
+        /* allow building after rx msg1 moved state */
+    }
+    let mut key = Net80211EapolKeyFrame::default();
+    key.version = 1;
+    key.packet_type = NET80211_EAPOL_TYPE_KEY;
+    key.descriptor_type = NET80211_EAPOL_DESC_RSN;
+    key.key_info = NET80211_KEY_INFO_MIC | NET80211_KEY_INFO_PAIRWISE;
+    key.key_length = 16;
+    key.replay_counter = st.replay_counter;
+    unsafe {
+        core::ptr::copy_nonoverlapping(snonce, key.key_nonce.as_mut_ptr(), 32);
+    }
+    unsafe {
+        core::ptr::copy_nonoverlapping(mic, key.key_mic.as_mut_ptr(), 16);
+    }
+    key.body_len = (NET80211_EAPOL_KEY_MIN_LEN + rsn_ie_len) as u16;
+    key.key_data_len = rsn_ie_len as u16;
+    net80211_eapol_build(
+        buf,
+        cap,
+        &key as *const Net80211EapolKeyFrame,
+        rsn_ie,
+        rsn_ie_len,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_wpa_build_msg4(
+    state: *const Net80211WpaState,
+    buf: *mut u8,
+    cap: usize,
+    mic: *const u8,
+) -> i32 {
+    if state.is_null() || buf.is_null() || mic.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*state };
+    let mut key = Net80211EapolKeyFrame::default();
+    key.version = 1;
+    key.packet_type = NET80211_EAPOL_TYPE_KEY;
+    key.descriptor_type = NET80211_EAPOL_DESC_RSN;
+    key.key_info = NET80211_KEY_INFO_MIC
+        | NET80211_KEY_INFO_PAIRWISE
+        | NET80211_KEY_INFO_SECURE
+        | NET80211_KEY_INFO_ACK;
+    /* Msg4 is from supplicant: ACK bit not set in real 802.11 (AP sets ACK).
+     * Keep it explicit: supplicant msg4 has MIC|SECURE|PAIRWISE. */
+    key.key_info = NET80211_KEY_INFO_MIC | NET80211_KEY_INFO_SECURE | NET80211_KEY_INFO_PAIRWISE;
+    key.key_length = 16;
+    key.replay_counter = st.replay_counter;
+    unsafe {
+        core::ptr::copy_nonoverlapping(mic, key.key_mic.as_mut_ptr(), 16);
+    }
+    key.body_len = NET80211_EAPOL_KEY_MIN_LEN as u16;
+    key.key_data_len = 0;
+    net80211_eapol_build(
+        buf,
+        cap,
+        &key as *const Net80211EapolKeyFrame,
+        core::ptr::null(),
+        0,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_wpa_rx_group_msg1(
+    state: *mut Net80211WpaState,
+    frame: *const u8,
+    len: usize,
+    verify_mic: Option<Net80211MicVerifyFn>,
+    install_gtk: Option<Net80211KeyInstallFn>,
+    ctx: *mut core::ffi::c_void,
+    scratch: *mut u8,
+    scratch_cap: usize,
+) -> i32 {
+    if state.is_null() || frame.is_null() || scratch.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let Some(verify_mic_fn) = verify_mic else {
+        return NET80211_ERR_INVAL;
+    };
+    let Some(install_gtk_fn) = install_gtk else {
+        return NET80211_ERR_INVAL;
+    };
+    let st = unsafe { &mut *state };
+    if st.state != NET80211_WPA_COMPLETE {
+        return NET80211_ERR_STATE;
+    }
+    let mut key = Net80211EapolKeyFrame::default();
+    let mut kd_off = 0usize;
+    let rc = net80211_eapol_parse(
+        frame,
+        len,
+        &mut key as *mut Net80211EapolKeyFrame,
+        &mut kd_off,
+    );
+    if rc != NET80211_OK {
+        return rc;
+    }
+    if key.packet_type != NET80211_EAPOL_TYPE_KEY || key.descriptor_type != NET80211_EAPOL_DESC_RSN
+    {
+        return NET80211_ERR_INVAL;
+    }
+    /* Group key msg1: ACK|MIC|SECURE, not pairwise */
+    let need = NET80211_KEY_INFO_ACK | NET80211_KEY_INFO_MIC | NET80211_KEY_INFO_SECURE;
+    if (key.key_info & need) != need || (key.key_info & NET80211_KEY_INFO_PAIRWISE) != 0 {
+        return NET80211_ERR_INVAL;
+    }
+    if !replay_counter_gt(&key.replay_counter, &st.replay_counter) {
+        st.state = NET80211_WPA_FAILED;
+        return NET80211_ERR_STATE;
+    }
+    if scratch_cap < len {
+        return NET80211_ERR_TRUNC;
+    }
+    let tmp = unsafe { core::slice::from_raw_parts_mut(scratch, len) };
+    let src = unsafe { core::slice::from_raw_parts(frame, len) };
+    tmp.copy_from_slice(src);
+    let mic_off = NET80211_EAPOL_HDR_LEN + 77;
+    let mut i = 0usize;
+    while i < 16 {
+        tmp[mic_off + i] = 0;
+        i += 1;
+    }
+    let mic_rc = unsafe { verify_mic_fn(ctx, tmp.as_ptr(), len, key.key_mic.as_ptr()) };
+    if mic_rc != 0 {
+        st.state = NET80211_WPA_FAILED;
+        return NET80211_ERR_INVAL;
+    }
+    let key_data = unsafe { frame.add(kd_off) };
+    let install_rc = unsafe { install_gtk_fn(ctx, key_data, key.key_data_len as usize) };
+    if install_rc != 0 {
+        st.state = NET80211_WPA_FAILED;
+        return NET80211_ERR_INVAL;
+    }
+    st.replay_counter = key.replay_counter;
+    NET80211_OK
+}
+
+#[no_mangle]
+pub extern "C" fn net80211_wpa_build_group_msg2(
+    state: *const Net80211WpaState,
+    buf: *mut u8,
+    cap: usize,
+    mic: *const u8,
+) -> i32 {
+    if state.is_null() || buf.is_null() || mic.is_null() {
+        return NET80211_ERR_INVAL;
+    }
+    let st = unsafe { &*state };
+    let mut key = Net80211EapolKeyFrame::default();
+    key.version = 1;
+    key.packet_type = NET80211_EAPOL_TYPE_KEY;
+    key.descriptor_type = NET80211_EAPOL_DESC_RSN;
+    key.key_info = NET80211_KEY_INFO_MIC | NET80211_KEY_INFO_SECURE;
+    key.key_length = 0;
+    key.replay_counter = st.replay_counter;
+    unsafe {
+        core::ptr::copy_nonoverlapping(mic, key.key_mic.as_mut_ptr(), 16);
+    }
+    key.body_len = NET80211_EAPOL_KEY_MIN_LEN as u16;
+    key.key_data_len = 0;
+    net80211_eapol_build(
+        buf,
+        cap,
+        &key as *const Net80211EapolKeyFrame,
+        core::ptr::null(),
+        0,
+    )
+}
 /* --- Stage 2: CCMP helpers (no crypto, layout only) --- */
 
 pub const NET80211_CCMP_HDR_LEN: usize = 8;
@@ -2847,5 +3651,244 @@ mod tests {
             net80211_ccmp_parse_header(buf.as_ptr(), buf.len(), &mut out as *mut Net80211CcmpHdr),
             NET80211_OK
         );
+    }
+
+    #[test]
+    fn sta_scan_feed_rssi_and_retry() {
+        let mut sta = Net80211Sta::default();
+        assert_eq!(net80211_sta_init(&mut sta as *mut _), NET80211_OK);
+        assert_eq!(
+            net80211_sta_set_retry_limit(&mut sta as *mut _, 2),
+            NET80211_OK
+        );
+        assert_eq!(
+            net80211_sta_scan_start(&mut sta as *mut _, 100),
+            NET80211_OK
+        );
+        let frame = make_beacon(b"atto", 1, true);
+        assert_eq!(
+            net80211_sta_scan_feed_rssi(&mut sta as *mut _, frame.as_ptr(), frame.len(), -42),
+            NET80211_OK
+        );
+        assert_eq!(net80211_sta_scan_count(&sta as *const _), 1);
+        let mut r = Net80211ScanResult::default();
+        assert_eq!(
+            net80211_sta_scan_result(&sta as *const _, 0, &mut r as *mut _),
+            NET80211_OK
+        );
+        assert_eq!(r.rssi, -42);
+        assert_eq!(r.has_rsn, 1);
+
+        /* retry on timeout */
+        let mut sta2 = Net80211Sta::default();
+        net80211_sta_init(&mut sta2 as *mut _);
+        net80211_sta_set_retry_limit(&mut sta2 as *mut _, 1);
+        net80211_sta_scan_start(&mut sta2 as *mut _, 10);
+        assert_eq!(net80211_sta_tick(&mut sta2 as *mut _, 10), NET80211_OK);
+        assert_eq!(net80211_sta_state(&sta2 as *const _), NET80211_STA_SCANNING);
+        assert_eq!(
+            net80211_sta_event(&sta2 as *const _),
+            NET80211_STA_EVENT_RETRY
+        );
+        assert_eq!(net80211_sta_tick(&mut sta2 as *mut _, 10), NET80211_OK);
+        assert_eq!(net80211_sta_state(&sta2 as *const _), NET80211_STA_FAILED);
+        assert_eq!(
+            net80211_sta_reason(&sta2 as *const _),
+            NET80211_REASON_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn sta_deauth_disassoc() {
+        let mut sta = Net80211Sta::default();
+        net80211_sta_init(&mut sta as *mut _);
+        let frame = make_beacon(b"net", 6, false);
+        net80211_sta_scan_start(&mut sta as *mut _, 0);
+        net80211_sta_scan_feed(&mut sta as *mut _, frame.as_ptr(), frame.len());
+        net80211_sta_select(&mut sta as *mut _, 0);
+        net80211_sta_begin_auth(&mut sta as *mut _, 0);
+        /* fake auth ok by moving state directly via feed */
+        let bssid = [0x66u8, 0x77, 0x88, 0x99, 0xaa, 0xbb];
+        let local = [0x02u8, 0, 0, 0, 0, 1];
+        let mut auth = [0u8; 30];
+        let hdr = Net80211Hdr {
+            frame_control: NET80211_FC_SUBTYPE_AUTH,
+            duration: 0,
+            addr1: local,
+            addr2: bssid,
+            addr3: bssid,
+            seq_ctrl: 0,
+        };
+        net80211_build_header(auth.as_mut_ptr(), auth.len(), &hdr as *const _);
+        auth[24] = 0;
+        auth[25] = 0;
+        auth[26] = 2;
+        auth[27] = 0;
+        auth[28] = 0;
+        auth[29] = 0;
+        assert_eq!(
+            net80211_sta_feed_auth(&mut sta as *mut _, auth.as_ptr(), auth.len()),
+            NET80211_OK
+        );
+        assert_eq!(
+            net80211_sta_state(&sta as *const _),
+            NET80211_STA_AUTHENTICATED
+        );
+
+        /* deauth */
+        let mut da = [0u8; 26];
+        let dh = Net80211Hdr {
+            frame_control: NET80211_FC_SUBTYPE_DEAUTH,
+            duration: 0,
+            addr1: local,
+            addr2: bssid,
+            addr3: bssid,
+            seq_ctrl: 0,
+        };
+        net80211_build_header(da.as_mut_ptr(), da.len(), &dh as *const _);
+        da[24] = 7;
+        da[25] = 0;
+        assert_eq!(
+            net80211_sta_feed_deauth(&mut sta as *mut _, da.as_ptr(), da.len()),
+            NET80211_OK
+        );
+        assert_eq!(net80211_sta_state(&sta as *const _), NET80211_STA_FAILED);
+        assert_eq!(
+            net80211_sta_reason(&sta as *const _),
+            NET80211_REASON_DEAUTH
+        );
+    }
+
+    #[test]
+    fn rsn_ie_validation() {
+        /* WPA2-PSK CCMP: ver=1, group=CCMP, pairwise=CCMP, akm=PSK */
+        let rsn: [u8; 20] = [
+            0x01, 0x00, /* ver */
+            0x00, 0x0f, 0xac, 0x04, /* group CCMP */
+            0x01, 0x00, /* pairwise count */
+            0x00, 0x0f, 0xac, 0x04, /* pairwise CCMP */
+            0x01, 0x00, /* akm count */
+            0x00, 0x0f, 0xac, 0x02, /* akm PSK */
+            0x00, 0x00, /* caps */
+        ];
+        assert_eq!(
+            net80211_validate_rsn_ie(rsn.as_ptr(), rsn.len()),
+            NET80211_OK
+        );
+        /* bad version */
+        let mut bad = rsn;
+        bad[0] = 2;
+        assert_eq!(
+            net80211_validate_rsn_ie(bad.as_ptr(), bad.len()),
+            NET80211_ERR_INVAL
+        );
+        /* no CCMP */
+        let mut bad2 = rsn;
+        bad2[11] = 2; /* TKIP */
+        assert_eq!(
+            net80211_validate_rsn_ie(bad2.as_ptr(), bad2.len()),
+            NET80211_ERR_INVAL
+        );
+        /* no PSK */
+        let mut bad3 = rsn;
+        bad3[17] = 1; /* 802.1X instead of PSK */
+        assert_eq!(
+            net80211_validate_rsn_ie(bad3.as_ptr(), bad3.len()),
+            NET80211_ERR_INVAL
+        );
+    }
+
+    #[test]
+    fn wpa_build_msg2_msg4_and_group() {
+        let mut st = Net80211WpaState::default();
+        assert_eq!(net80211_wpa_init(&mut st as *mut _), NET80211_OK);
+        assert_eq!(net80211_wpa_start(&mut st as *mut _), NET80211_OK);
+        /* synthesize msg1 */
+        let mut msg1 = vec![0u8; 4 + 95];
+        msg1[0] = 1;
+        msg1[1] = 3; // ver/type
+        let body_len: u16 = 95;
+        msg1[2] = (body_len >> 8) as u8;
+        msg1[3] = (body_len & 0xff) as u8;
+        let off = 4;
+        msg1[off] = 2; // desc RSN
+        let ki: u16 = NET80211_KEY_INFO_ACK | NET80211_KEY_INFO_PAIRWISE;
+        msg1[off + 1] = (ki >> 8) as u8;
+        msg1[off + 2] = (ki & 0xff) as u8;
+        msg1[off + 3] = 0;
+        msg1[off + 4] = 16; // key len
+        for i in 0..8 {
+            msg1[off + 5 + i] = i as u8;
+        } // replay
+        for i in 0..32 {
+            msg1[off + 13 + i] = 0xAA;
+        } // anonce
+        let mut anonce_out = [0u8; 32];
+        assert_eq!(
+            net80211_wpa_rx_msg1(
+                &mut st as *mut _,
+                msg1.as_ptr(),
+                msg1.len(),
+                anonce_out.as_mut_ptr()
+            ),
+            NET80211_OK
+        );
+        assert_eq!(anonce_out[0], 0xAA);
+
+        let snonce = [0xBBu8; 32];
+        assert_eq!(
+            net80211_wpa_set_snonce(&mut st as *mut _, snonce.as_ptr()),
+            NET80211_OK
+        );
+
+        let mic = [0x11u8; 16];
+        let rsn_ie: [u8; 20] = [
+            1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
+        ];
+        let mut msg2 = [0u8; 256];
+        let n = net80211_wpa_build_msg2(
+            &st as *const _,
+            msg2.as_mut_ptr(),
+            msg2.len(),
+            snonce.as_ptr(),
+            mic.as_ptr(),
+            rsn_ie.as_ptr(),
+            rsn_ie.len(),
+        );
+        assert!(n > 0);
+        let mut parsed = Net80211EapolKeyFrame::default();
+        let mut kd_off = 0usize;
+        assert_eq!(
+            net80211_eapol_parse(
+                msg2.as_ptr(),
+                n as usize,
+                &mut parsed as *mut _,
+                &mut kd_off
+            ),
+            NET80211_OK
+        );
+        assert_eq!(parsed.key_data_len as usize, rsn_ie.len());
+        assert_eq!(parsed.key_nonce, snonce);
+        assert_eq!(parsed.key_mic, mic);
+        assert_eq!(
+            parsed.key_info & NET80211_KEY_INFO_MIC,
+            NET80211_KEY_INFO_MIC
+        );
+
+        let mut msg4 = [0u8; 128];
+        let n4 =
+            net80211_wpa_build_msg4(&st as *const _, msg4.as_mut_ptr(), msg4.len(), mic.as_ptr());
+        assert!(n4 > 0);
+        let mut p4 = Net80211EapolKeyFrame::default();
+        let mut kd4 = 0usize;
+        assert_eq!(
+            net80211_eapol_parse(msg4.as_ptr(), n4 as usize, &mut p4 as *mut _, &mut kd4),
+            NET80211_OK
+        );
+        assert_eq!(
+            p4.key_info & NET80211_KEY_INFO_SECURE,
+            NET80211_KEY_INFO_SECURE
+        );
+        assert_eq!(p4.key_info & NET80211_KEY_INFO_MIC, NET80211_KEY_INFO_MIC);
     }
 }
