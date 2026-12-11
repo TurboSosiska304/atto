@@ -1605,14 +1605,40 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     }
   }
 
+  /*
+   * Experiment 3 (Linux start_fw sequencing, documentation reference only):
+   * align interrupt/rfkill ordering around nic init.
+   */
+  /* 1. Enable RF-kill interrupt only. */
+  iwl8265_enable_rfkill_int(dev);
+  printk("atto: iwl8265 int_mask rfkill=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+  /* 2. Ack all interrupts. */
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
+  /* 3. Disable interrupts (mask=0, ack CSR_INT, ack FH_INT_STATUS). */
+  iwl_write32(dev, IWM_CSR_INT_MASK, 0U);
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
+  iwl_write32(dev, IWM_CSR_FH_INT_STATUS, ~0U);
+  printk("atto: iwl8265 int_mask disabled=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /* 4. RF-kill check (existing, do not refuse incorrectly). */
+  iwl8265_log_gp_cntrl(dev, "before_nic_init");
+  if (iwl8265_check_rfkill(dev)) {
+    printk("atto: iwl8265 rfkill asserted, refusing to start firmware "
+           "(gp_cntrl=0x%x)\n",
+           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+    return -EPERM;
+  }
+
+  /* 5. GP1 clear RFKILL + CMD_BLOCKED. */
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
+              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
+  /* 6. Ack all interrupts again. */
   iwl_write32(dev, IWM_CSR_INT, ~0U);
 
-  /*
-   * OpenBSD iwm_start_hw() (if_iwm.c v1.419, ~2055-2061): after
-   * iwm_prepare_card_hw() (and 9000-only persistence clear, N/A for 8265),
-   * reset device then delay 5ms before iwm_apm_init(). No other steps
-   * between reset and apm_init.
-   */
+  /* 7. nic init (apm/router config/rx/tx/shadow). */
   {
     uint32_t reset_before = iwl_read32(dev, IWM_CSR_RESET);
     volatile uint32_t delay;
@@ -1631,21 +1657,6 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
       printk("atto: iwl8265 start_fw: apm init failed rc=%d\n", apm_rc);
       return apm_rc;
     }
-  }
-
-  /*
-   * Reference: OpenBSD if_iwm.c v1.419 iwm_start_hw() +
-   * iwm_run_init_mvm_ucode(). Enable RF-kill interrupt and refuse to start
-   * firmware when hardware RF-kill is asserted (CSR_GP_CNTRL bit 27). Loading
-   * INIT ucode in that state never produces ALIVE.
-   */
-  iwl8265_enable_rfkill_int(dev);
-  iwl8265_log_gp_cntrl(dev, "after apm_init");
-  if (iwl8265_check_rfkill(dev)) {
-    printk("atto: iwl8265 rfkill asserted, refusing to start firmware "
-           "(gp_cntrl=0x%x)\n",
-           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
-    return -EPERM;
   }
 
   iwl8265_nic_config(dev);
@@ -1676,21 +1687,15 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
            (unsigned int)iwl_read32(dev, IWM_CSR_MAC_SHADOW_REG_CTRL));
   }
 
-  /* OpenBSD iwm_start_fw(): clear RFKILL/CMD_BLOCKED after nic init. */
-  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
-  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
-              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
-  iwl_write32(dev, IWM_CSR_INT, ~0U);
-
-  /*
-   * Two-phase interrupt mask (reference: iwm_start_fw /
-   * iwm_load_ucode_wait_alive): enable FH_TX only while loading sections, then
-   * enable the full mask after both CPU1/CPU2 loads succeed.
-   */
+  /* 8. FH_TX-only mask. */
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INT_BIT_FH_TX);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
-  printk("atto: iwl8265 int_mask fw_load=0x%x\n",
+  printk("atto: iwl8265 int_mask fh_tx=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /* 9. GP1 clear RFKILL twice. */
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
 
   if (!iwl8265_nic_lock(dev)) {
     printk("atto: iwl8265 prph access failed\n");
