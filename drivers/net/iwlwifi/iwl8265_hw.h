@@ -156,6 +156,9 @@
 
 #define IWM_RELEASE_CPU_RESET 0x300c
 #define IWM_RELEASE_CPU_RESET_BIT 0x1000000
+/* WFPM GP2 - Linux 8000 loader writes 0x01010101 before CPU reset release
+ * (documentation reference only; value/address from Linux iwl-prph.h). */
+#define IWM_WFPM_GP2 0xA030B4
 
 #define IWM_LMPM_CHICK 0xA02C00
 #define IWM_LMPM_CHICK_EXTENDED_ADDR_SPACE 0x01

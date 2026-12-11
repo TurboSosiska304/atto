@@ -874,8 +874,7 @@ static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
   uint64_t phys = 0;
   static bool logged_phys;
 
-  if (chunk == NULL || byte_cnt == 0 ||
-      byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
+  if (chunk == NULL || byte_cnt == 0 || byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
     return -EINVAL;
 
   dma_buf = dma_alloc(byte_cnt, &phys);
@@ -1706,6 +1705,18 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
 
   if (!iwl8265_nic_lock(dev))
     return -ETIMEDOUT;
+  {
+    /*
+     * Experiment 1 (Linux 8000 loader, documentation reference only):
+     * preload WFPM_GP2 before releasing CPU reset.
+     */
+    uint32_t gp2_before = iwl8265_prph_read(dev, IWM_WFPM_GP2);
+
+    iwl8265_prph_write(dev, IWM_WFPM_GP2, 0x01010101U);
+    printk("atto: iwl8265 wfpm_gp2 before=0x%x after=0x%x\n",
+           (unsigned int)gp2_before,
+           (unsigned int)iwl8265_prph_read(dev, IWM_WFPM_GP2));
+  }
   iwl8265_prph_write(dev, IWM_RELEASE_CPU_RESET, IWM_RELEASE_CPU_RESET_BIT);
   iwl8265_nic_unlock(dev);
 
