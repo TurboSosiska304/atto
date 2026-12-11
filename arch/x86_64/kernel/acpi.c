@@ -181,9 +181,14 @@ static void acpi_log_table(const struct acpi_sdt_header *header,
   sig[2] = header->signature[2];
   sig[3] = header->signature[3];
   sig[4] = '\0';
+#ifdef CONFIG_ATTO_ACPI_VERBOSE
   printk("atto: acpi table %s phys=%p len=%u rev=%u\n", sig,
          (void *)(uintptr_t)phys, (unsigned int)header->length,
          (unsigned int)header->revision);
+#else
+  (void)sig;
+  (void)phys;
+#endif
 }
 
 static void gas_copy(struct acpi_gas *out, const uint8_t *p) {
