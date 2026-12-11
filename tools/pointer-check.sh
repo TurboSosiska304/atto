@@ -20,7 +20,16 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 {
-  sleep 3
+  # Wait for the PS/2 driver and the shell instead of a fixed delay: the
+  # boot time depends on ACPI/AML work and other board differences.
+  for _ in $(seq 1 120); do
+    if grep -q "atto: ps2 mouse ready" "$serial" 2>/dev/null &&
+       grep -q "atto# " "$serial" 2>/dev/null; then
+      break
+    fi
+    sleep 0.25
+  done
+  sleep 0.5
   printf 'mouse_move 10 5\n'
   sleep 0.2
   printf 'mouse_move 20 10\n'
