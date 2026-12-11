@@ -289,6 +289,7 @@ static void acpi_parse_fadt(const struct acpi_sdt_header *header) {
     f->has_x_gpe1 = (x.address != 0 || x.bit_width != 0);
   }
 
+#ifdef CONFIG_ATTO_ACPI_VERBOSE
   printk("atto: acpi fadt sci_int=%u smi_cmd=0x%x acpi_en=0x%x/0x%x\n",
          (unsigned int)f->sci_int, (unsigned int)f->smi_cmd_port,
          (unsigned int)f->acpi_enable, (unsigned int)f->acpi_disable);
@@ -319,6 +320,7 @@ static void acpi_parse_fadt(const struct acpi_sdt_header *header) {
   printk("atto: acpi fadt s3=unknown (\\_S3 SLP_TYP needs aml exec) "
          "s4bios=%u\n",
          (unsigned int)f->s4bios_req);
+#endif
 }
 
 static void acpi_record_aml_table(const struct acpi_sdt_header *header,
