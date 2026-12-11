@@ -108,9 +108,15 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
   the INIT image (`FH_UCODE_LOAD_STATUS=0xffffffff`, `verf=completed`), but
   the ALIVE notification is never delivered, so scan, association, WPA2,
   DHCP and reconnection are **not** implemented. The firmware image does not
-  expose error/event-log TLVs, so the ucode cannot be queried that way. Intel
-  firmware is not redistributed; the driver only runs when a local firmware
-  file is provided at build time.
+  expose error/event-log TLVs, so the ucode cannot be queried that way.
+  Post-load verification shows every INIT section present in SRAM
+  (`srcload ... match=yes`), yet the secure-boot CPU statuses read `0x0`
+  (verification never completes) and the CPU never starts. The same machine
+  runs this exact firmware (`8265-36.ucode`, build `c8e8e144`) successfully
+  under Linux `iwlwifi`, so the hardware and the image are fine and the
+  difference is in our load/start sequence. This is the documented 0.3.x
+  blocker for Wi-Fi. Intel firmware is not redistributed; the driver only
+  runs when a local firmware file is provided at build time.
 - A Rust leaf for 802.11 is present: `rust/net80211/` builds for
   `x86_64-unknown-none` with no third-party crates and links into the kernel
   behind `ATTO_RUST_NET80211` (off by default). It provides frame parse/build,
