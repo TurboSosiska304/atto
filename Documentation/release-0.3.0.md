@@ -152,3 +152,10 @@ adds file-backed mappings, a dynamic loader, shared libraries, and `dlopen`.
 - The I2C touchpad and the USB NICs are hardware-unverified.
 - Suspend/resume is not implemented; S3 entry is refused.
 - USB port 15 on the X1 still fails reset during enumeration.
+
+## Release gate
+
+- Per-push CI and the manual nightly both completed successfully on the same
+  revision (`d0d4dfa`): build matrix, clang-format, static analysis, host unit
+  tests, QEMU checks, four L2 variants and the long SMP stress.
+- Tag: `v0.3.0`.
