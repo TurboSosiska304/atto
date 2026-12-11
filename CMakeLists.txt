@@ -169,6 +169,10 @@ add_executable(atto.elf
   kernel/sched.c
   kernel/printk.c
   lib/string.c
+  crypto/sha1.c
+  crypto/aes.c
+  crypto/aes_ccm.c
+  crypto/aes_keywrap.c
   mm/dma.c
   mm/page_ref.c
   mm/phys.c
