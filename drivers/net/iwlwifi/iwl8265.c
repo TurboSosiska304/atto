@@ -1733,18 +1733,37 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                                       dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
+
+  /*
+   * Experiment 2 (Linux 8000 loader sequencing, documentation reference only):
+   * after CPU1 sections, enable full interrupt mask and finalize CPU1 status.
+   */
+  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
+  (void)iwl_read32(dev, IWM_CSR_INT_MASK);
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, 0xFFFFU);
+  iwl8265_nic_unlock(dev);
+  printk("atto: iwl8265 ucode cpu=1 finalize status=0xffff mask=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
   rc = iwl8265_load_cpu_sections_8000(dev, 2, dev->sec_init,
                                       dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
 
-  /* Post-load SRAM readback verification (bounded, 16 bytes/section). */
-  iwl8265_verify_loaded_image(dev, dev->sec_init, dev->sec_init_count);
-
+  /* Experiment 2: after CPU2 sections, enable mask again and finalize. */
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
-  printk("atto: iwl8265 int_mask alive=0x%x\n",
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, 0xFFFFFFFFU);
+  iwl8265_nic_unlock(dev);
+  printk("atto: iwl8265 ucode cpu=2 finalize status=0xffffffff mask=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /* Post-load SRAM readback verification (bounded, 16 bytes/section). */
+  iwl8265_verify_loaded_image(dev, dev->sec_init, dev->sec_init_count);
 
   /*
    * Read-only ucode acceptance diagnostics. OpenBSD 8000 flow reads
