@@ -338,13 +338,17 @@ void kernel_main(const struct boot_info *info) {
   else
     printk("atto: no pci devices\n");
 
+#ifdef CONFIG_ATTO_ACPI_POWER
   (void)acpi_ec_init();
   (void)acpi_sci_init();
   (void)acpi_pm_init();
 #ifdef CONFIG_ATTO_ACPI_VERBOSE
   acpi_power_diag();
 #endif
+#endif
+#if defined(CONFIG_ATTO_ACPI_POWER) && defined(CONFIG_ATTO_ACPI_VERBOSE)
   acpi_pm_diag();
+#endif
 
   (void)i2c_hid_touchpad_init();
 

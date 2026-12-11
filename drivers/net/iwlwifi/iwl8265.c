@@ -874,8 +874,7 @@ static int iwl8265_load_chunk(struct iwl8265 *dev, uint32_t dst_addr,
   uint64_t phys = 0;
   static bool logged_phys;
 
-  if (chunk == NULL || byte_cnt == 0 ||
-      byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
+  if (chunk == NULL || byte_cnt == 0 || byte_cnt > IWM_FH_MEM_TB_MAX_LENGTH)
     return -EINVAL;
 
   dma_buf = dma_alloc(byte_cnt, &phys);
@@ -1472,6 +1471,80 @@ static void iwl8265_dump_mem_window(struct iwl8265 *dev, const char *name,
   }
 }
 
+static void iwl8265_verify_loaded_section(struct iwl8265 *dev, int cpu,
+                                          uint32_t idx,
+                                          const struct iwl_fw_section *sec) {
+  uint32_t want[4] = {0, 0, 0, 0};
+  uint32_t got[4] = {0, 0, 0, 0};
+  uint32_t n = sec->len;
+  uint32_t i;
+  int diff;
+
+  if (sec->offset == IWM_CPU1_CPU2_SEPARATOR_SECTION ||
+      sec->offset == IWM_PAGING_SEPARATOR_SECTION)
+    return;
+  if (n == 0U || sec->data == NULL)
+    return;
+  if (n > 16U)
+    n = 16U;
+  for (i = 0; i < n; i++)
+    ((uint8_t *)want)[i] = sec->data[i];
+
+  if (iwl8265_read_mem(dev, sec->offset, got, 4) != 0) {
+    printk("atto: iwl8265 srcload cpu=%d idx=%u dst=0x%x match=read_error\n",
+           cpu, (unsigned int)idx, (unsigned int)sec->offset);
+    return;
+  }
+
+  diff = iwl_fw_first_diff((const uint8_t *)want, (const uint8_t *)got, n);
+  if (diff < 0) {
+    printk("atto: iwl8265 srcload cpu=%d idx=%u dst=0x%x match=yes "
+           "src=%08x %08x %08x %08x dev=%08x %08x %08x %08x\n",
+           cpu, (unsigned int)idx, (unsigned int)sec->offset,
+           (unsigned int)want[0], (unsigned int)want[1], (unsigned int)want[2],
+           (unsigned int)want[3], (unsigned int)got[0], (unsigned int)got[1],
+           (unsigned int)got[2], (unsigned int)got[3]);
+  } else {
+    printk("atto: iwl8265 srcload cpu=%d idx=%u dst=0x%x match=no diff_off=%u "
+           "src_byte=0x%x dev_byte=0x%x "
+           "src=%08x %08x %08x %08x dev=%08x %08x %08x %08x\n",
+           cpu, (unsigned int)idx, (unsigned int)sec->offset,
+           (unsigned int)diff, (unsigned int)((const uint8_t *)want)[diff],
+           (unsigned int)((const uint8_t *)got)[diff], (unsigned int)want[0],
+           (unsigned int)want[1], (unsigned int)want[2], (unsigned int)want[3],
+           (unsigned int)got[0], (unsigned int)got[1], (unsigned int)got[2],
+           (unsigned int)got[3]);
+  }
+}
+
+static void iwl8265_verify_loaded_image(struct iwl8265 *dev,
+                                        const struct iwl_fw_section *sections,
+                                        uint32_t section_count) {
+  uint32_t i = 0;
+
+  /* CPU1: from 0 until CPU1/CPU2 separator. */
+  for (; i < section_count; i++) {
+    if (sections[i].offset == IWM_CPU1_CPU2_SEPARATOR_SECTION ||
+        sections[i].offset == IWM_PAGING_SEPARATOR_SECTION)
+      break;
+    iwl8265_verify_loaded_section(dev, 1, i, &sections[i]);
+  }
+
+  /* Skip separator. */
+  if (i < section_count &&
+      sections[i].offset == IWM_CPU1_CPU2_SEPARATOR_SECTION)
+    i++;
+
+  /* CPU2: until paging separator. */
+  for (; i < section_count; i++) {
+    if (sections[i].offset == IWM_PAGING_SEPARATOR_SECTION)
+      break;
+    if (sections[i].offset == IWM_CPU1_CPU2_SEPARATOR_SECTION)
+      break;
+    iwl8265_verify_loaded_section(dev, 2, i, &sections[i]);
+  }
+}
+
 static void iwl8265_dump_ucode_state(struct iwl8265 *dev) {
   uint32_t gp1 = iwl_read32(dev, IWM_CSR_UCODE_DRV_GP1);
   uint32_t gp2 = iwl_read32(dev, IWM_CSR_UCODE_DRV_GP2);
@@ -1532,14 +1605,40 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
     }
   }
 
+  /*
+   * Experiment 3 (Linux start_fw sequencing, documentation reference only):
+   * align interrupt/rfkill ordering around nic init.
+   */
+  /* 1. Enable RF-kill interrupt only. */
+  iwl8265_enable_rfkill_int(dev);
+  printk("atto: iwl8265 int_mask rfkill=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+  /* 2. Ack all interrupts. */
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
+  /* 3. Disable interrupts (mask=0, ack CSR_INT, ack FH_INT_STATUS). */
+  iwl_write32(dev, IWM_CSR_INT_MASK, 0U);
+  iwl_write32(dev, IWM_CSR_INT, ~0U);
+  iwl_write32(dev, IWM_CSR_FH_INT_STATUS, ~0U);
+  printk("atto: iwl8265 int_mask disabled=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /* 4. RF-kill check (existing, do not refuse incorrectly). */
+  iwl8265_log_gp_cntrl(dev, "before_nic_init");
+  if (iwl8265_check_rfkill(dev)) {
+    printk("atto: iwl8265 rfkill asserted, refusing to start firmware "
+           "(gp_cntrl=0x%x)\n",
+           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
+    return -EPERM;
+  }
+
+  /* 5. GP1 clear RFKILL + CMD_BLOCKED. */
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
+              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
+  /* 6. Ack all interrupts again. */
   iwl_write32(dev, IWM_CSR_INT, ~0U);
 
-  /*
-   * OpenBSD iwm_start_hw() (if_iwm.c v1.419, ~2055-2061): after
-   * iwm_prepare_card_hw() (and 9000-only persistence clear, N/A for 8265),
-   * reset device then delay 5ms before iwm_apm_init(). No other steps
-   * between reset and apm_init.
-   */
+  /* 7. nic init (apm/router config/rx/tx/shadow). */
   {
     uint32_t reset_before = iwl_read32(dev, IWM_CSR_RESET);
     volatile uint32_t delay;
@@ -1558,21 +1657,6 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
       printk("atto: iwl8265 start_fw: apm init failed rc=%d\n", apm_rc);
       return apm_rc;
     }
-  }
-
-  /*
-   * Reference: OpenBSD if_iwm.c v1.419 iwm_start_hw() +
-   * iwm_run_init_mvm_ucode(). Enable RF-kill interrupt and refuse to start
-   * firmware when hardware RF-kill is asserted (CSR_GP_CNTRL bit 27). Loading
-   * INIT ucode in that state never produces ALIVE.
-   */
-  iwl8265_enable_rfkill_int(dev);
-  iwl8265_log_gp_cntrl(dev, "after apm_init");
-  if (iwl8265_check_rfkill(dev)) {
-    printk("atto: iwl8265 rfkill asserted, refusing to start firmware "
-           "(gp_cntrl=0x%x)\n",
-           (unsigned int)iwl_read32(dev, IWM_CSR_GP_CNTRL));
-    return -EPERM;
   }
 
   iwl8265_nic_config(dev);
@@ -1603,21 +1687,15 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
            (unsigned int)iwl_read32(dev, IWM_CSR_MAC_SHADOW_REG_CTRL));
   }
 
-  /* OpenBSD iwm_start_fw(): clear RFKILL/CMD_BLOCKED after nic init. */
-  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
-  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR,
-              IWM_CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
-  iwl_write32(dev, IWM_CSR_INT, ~0U);
-
-  /*
-   * Two-phase interrupt mask (reference: iwm_start_fw /
-   * iwm_load_ucode_wait_alive): enable FH_TX only while loading sections, then
-   * enable the full mask after both CPU1/CPU2 loads succeed.
-   */
+  /* 8. FH_TX-only mask. */
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INT_BIT_FH_TX);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
-  printk("atto: iwl8265 int_mask fw_load=0x%x\n",
+  printk("atto: iwl8265 int_mask fh_tx=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /* 9. GP1 clear RFKILL twice. */
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
+  iwl_write32(dev, IWM_CSR_UCODE_DRV_GP1_CLR, IWM_CSR_UCODE_SW_BIT_RFKILL);
 
   if (!iwl8265_nic_lock(dev)) {
     printk("atto: iwl8265 prph access failed\n");
@@ -1632,6 +1710,18 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
 
   if (!iwl8265_nic_lock(dev))
     return -ETIMEDOUT;
+  {
+    /*
+     * Experiment 1 (Linux 8000 loader, documentation reference only):
+     * preload WFPM_GP2 before releasing CPU reset.
+     */
+    uint32_t gp2_before = iwl8265_prph_read(dev, IWM_WFPM_GP2);
+
+    iwl8265_prph_write(dev, IWM_WFPM_GP2, 0x01010101U);
+    printk("atto: iwl8265 wfpm_gp2 before=0x%x after=0x%x\n",
+           (unsigned int)gp2_before,
+           (unsigned int)iwl8265_prph_read(dev, IWM_WFPM_GP2));
+  }
   iwl8265_prph_write(dev, IWM_RELEASE_CPU_RESET, IWM_RELEASE_CPU_RESET_BIT);
   iwl8265_nic_unlock(dev);
 
@@ -1648,51 +1738,86 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                                       dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
+
+  /*
+   * Experiment 2 (Linux 8000 loader sequencing, documentation reference only):
+   * after CPU1 sections, enable full interrupt mask and finalize CPU1 status.
+   */
+  iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
+  (void)iwl_read32(dev, IWM_CSR_INT_MASK);
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, 0xFFFFU);
+  iwl8265_nic_unlock(dev);
+  printk("atto: iwl8265 ucode cpu=1 finalize status=0xffff mask=0x%x\n",
+         (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
   rc = iwl8265_load_cpu_sections_8000(dev, 2, dev->sec_init,
                                       dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
 
+  /* Experiment 2: after CPU2 sections, enable mask again and finalize. */
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
-  printk("atto: iwl8265 int_mask alive=0x%x\n",
+  if (!iwl8265_nic_lock(dev))
+    return -ETIMEDOUT;
+  iwl_write32(dev, IWM_FH_UCODE_LOAD_STATUS, 0xFFFFFFFFU);
+  iwl8265_nic_unlock(dev);
+  printk("atto: iwl8265 ucode cpu=2 finalize status=0xffffffff mask=0x%x\n",
          (unsigned int)iwl_read32(dev, IWM_CSR_INT_MASK));
+
+  /* Post-load SRAM readback verification (bounded, 16 bytes/section). */
+  iwl8265_verify_loaded_image(dev, dev->sec_init, dev->sec_init_count);
 
   /*
    * Read-only ucode acceptance diagnostics. OpenBSD 8000 flow reads
    * FH_UCODE_LOAD_STATUS while loading and finalizes it (0xFFFF/0xFFFFFFFF)
-   * under nic_lock; we log the final status and secure-boot CPU status bits
-   * before waiting for ALIVE.
+   * under nic_lock. FreeBSD iwm reads SB_CPU_1_STATUS/SB_CPU_2_STATUS
+   * (0xa01e30/0xa01e34) on alive timeout; the vendored OpenBSD CPU*_STATUS_ADDR
+   * names map to 0x100 (suspicious) so we log them as legacy for comparison.
    */
   if (iwl8265_nic_lock(dev)) {
     uint32_t load_status = iwl_read32(dev, IWM_FH_UCODE_LOAD_STATUS);
-    uint32_t cpu1 =
+    uint32_t sb_cpu1 = iwl8265_prph_read(dev, IWM_SB_CPU_1_STATUS);
+    uint32_t sb_cpu2 = iwl8265_prph_read(dev, IWM_SB_CPU_2_STATUS);
+    uint32_t legacy1 =
         iwl8265_prph_read(dev, IWM_CSR_SECURE_BOOT_CPU1_STATUS_ADDR);
-    uint32_t cpu2 =
+    uint32_t legacy2 =
         iwl8265_prph_read(dev, IWM_CSR_SECURE_BOOT_CPU2_STATUS_ADDR);
+    uint32_t reset = iwl_read32(dev, IWM_CSR_RESET);
+    uint32_t gp_cntrl = iwl_read32(dev, IWM_CSR_GP_CNTRL);
 
     iwl8265_nic_unlock(dev);
-    printk(
-        "atto: iwl8265 ucode status load=0x%x cpu1=0x%x%s%s%s%s "
-        "cpu2=0x%x%s%s%s%s\n",
-        (unsigned int)load_status, (unsigned int)cpu1,
-        ((cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
-         IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
-            ? " verf=completed"
-            : " verf!=completed",
-        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success" : "",
-        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
-        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL) ? " sign_fail"
-                                                               : "",
-        (unsigned int)cpu2,
-        ((cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
-         IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
-            ? " verf=completed"
-            : " verf!=completed",
-        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success" : "",
-        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
-        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL) ? " sign_fail"
-                                                               : "");
+    printk("atto: iwl8265 ucode status load=0x%x reset=0x%x gp_cntrl=0x%x\n",
+           (unsigned int)load_status, (unsigned int)reset,
+           (unsigned int)gp_cntrl);
+    printk("atto: iwl8265 sb_cpu1 status=0x%x%s%s%s%s legacy=0x%x\n",
+           (unsigned int)sb_cpu1,
+           ((sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
+            IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
+               ? " verf=completed"
+               : " verf!=completed",
+           (sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success"
+                                                                   : "",
+           (sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
+           (sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL)
+               ? " sign_fail"
+               : "",
+           (unsigned int)legacy1);
+    printk("atto: iwl8265 sb_cpu2 status=0x%x%s%s%s%s legacy=0x%x\n",
+           (unsigned int)sb_cpu2,
+           ((sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
+            IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
+               ? " verf=completed"
+               : " verf!=completed",
+           (sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success"
+                                                                   : "",
+           (sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
+           (sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL)
+               ? " sign_fail"
+               : "",
+           (unsigned int)legacy2);
   } else {
     printk("atto: iwl8265 ucode status read nic_lock failed\n");
   }
