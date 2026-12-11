@@ -602,3 +602,14 @@ void test_iwl_fw_errlog_ptr_tlvs(void) {
   TEST_ASSERT(s.has_runt_evtlog_size);
   TEST_ASSERT_EQ_UINT(512U, s.runt_evtlog_size);
 }
+
+void test_iwl_fw_first_diff(void) {
+  const uint8_t a[] = {1, 2, 3, 4, 5};
+  const uint8_t b[] = {1, 2, 3, 4, 5};
+  const uint8_t c[] = {1, 2, 9, 4, 5};
+
+  TEST_ASSERT_EQ_INT(-1, iwl_fw_first_diff(a, b, 5));
+  TEST_ASSERT_EQ_INT(2, iwl_fw_first_diff(a, c, 5));
+  TEST_ASSERT_EQ_INT(-1, iwl_fw_first_diff(a, c, 2));
+  TEST_ASSERT_EQ_INT(-1, iwl_fw_first_diff(NULL, NULL, 0));
+}

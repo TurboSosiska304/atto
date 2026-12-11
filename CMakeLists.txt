@@ -36,6 +36,7 @@ set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware fi
 option(ATTO_IWM_OPENBSD_PORT "Build OpenBSD iwm compat layer (WIP, OFF)" OFF)
 option(ATTO_ACPI_AML_WALK "Walk DSDT/SSDT AML for device discovery" ON)
 option(ATTO_ACPI_VERBOSE "Print per-table ACPI and power diagnostics" ON)
+option(ATTO_ACPI_POWER "Initialise ACPI EC/SCI/PM (power management)" ON)
 execute_process(
   COMMAND git rev-parse --short HEAD
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -220,6 +221,9 @@ endif()
 
 if(ATTO_ACPI_VERBOSE)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_VERBOSE=1)
+endif()
+if(ATTO_ACPI_POWER)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_POWER=1)
 endif()
 
 target_compile_definitions(atto.elf PRIVATE

@@ -422,3 +422,15 @@ enum iwl_fw_section_action iwl_fw_classify_cpu_section(uint32_t offset,
     return IWL_FW_SECTION_STOP_NULL;
   return IWL_FW_SECTION_LOAD;
 }
+
+int iwl_fw_first_diff(const uint8_t *a, const uint8_t *b, uint32_t n) {
+  uint32_t i;
+
+  if (a == NULL || b == NULL)
+    return (n == 0) ? -1 : 0;
+  for (i = 0; i < n; i++) {
+    if (a[i] != b[i])
+      return (int)i;
+  }
+  return -1;
+}

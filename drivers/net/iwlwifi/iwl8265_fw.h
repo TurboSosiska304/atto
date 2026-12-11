@@ -168,6 +168,11 @@ enum iwl_fw_section_action iwl_fw_classify_cpu_section(uint32_t offset,
                                                        uint32_t want_type,
                                                        bool has_data);
 
+/*
+ * Returns index of first differing byte, or -1 if equal for n bytes.
+ */
+int iwl_fw_first_diff(const uint8_t *a, const uint8_t *b, uint32_t n);
+
 /* Return number of DMA chunks needed for a byte count (pure/testable). */
 uint32_t iwl_fw_chunk_count(uint32_t byte_count, uint32_t chunk_max);
 
