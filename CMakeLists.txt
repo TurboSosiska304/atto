@@ -173,6 +173,7 @@ add_executable(atto.elf
   crypto/aes.c
   crypto/aes_ccm.c
   crypto/aes_keywrap.c
+  net/wpa_supplicant.c
   mm/dma.c
   mm/page_ref.c
   mm/phys.c
@@ -180,6 +181,7 @@ add_executable(atto.elf
 )
 
 if(ATTO_RUST_NET80211)
+  target_sources(atto.elf PRIVATE net/net80211_sta.c)
   set(ATTO_NET80211_CRATE_DIR "${CMAKE_SOURCE_DIR}/rust/net80211")
   set(ATTO_NET80211_TARGET_DIR "${CMAKE_BINARY_DIR}/rust/net80211")
   set(ATTO_NET80211_LIB
