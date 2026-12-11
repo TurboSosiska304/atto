@@ -341,7 +341,9 @@ void kernel_main(const struct boot_info *info) {
   (void)acpi_ec_init();
   (void)acpi_sci_init();
   (void)acpi_pm_init();
+#ifdef CONFIG_ATTO_ACPI_VERBOSE
   acpi_power_diag();
+#endif
   acpi_pm_diag();
 
   (void)i2c_hid_touchpad_init();
