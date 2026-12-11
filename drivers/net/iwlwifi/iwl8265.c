@@ -1468,6 +1468,80 @@ static void iwl8265_dump_mem_window(struct iwl8265 *dev, const char *name,
   }
 }
 
+static void iwl8265_verify_loaded_section(struct iwl8265 *dev, int cpu,
+                                          uint32_t idx,
+                                          const struct iwl_fw_section *sec) {
+  uint32_t want[4] = {0, 0, 0, 0};
+  uint32_t got[4] = {0, 0, 0, 0};
+  uint32_t n = sec->len;
+  uint32_t i;
+  int diff;
+
+  if (sec->offset == IWM_CPU1_CPU2_SEPARATOR_SECTION ||
+      sec->offset == IWM_PAGING_SEPARATOR_SECTION)
+    return;
+  if (n == 0U || sec->data == NULL)
+    return;
+  if (n > 16U)
+    n = 16U;
+  for (i = 0; i < n; i++)
+    ((uint8_t *)want)[i] = sec->data[i];
+
+  if (iwl8265_read_mem(dev, sec->offset, got, 4) != 0) {
+    printk("atto: iwl8265 srcload cpu=%d idx=%u dst=0x%x match=read_error\n",
+           cpu, (unsigned int)idx, (unsigned int)sec->offset);
+    return;
+  }
+
+  diff = iwl_fw_first_diff((const uint8_t *)want, (const uint8_t *)got, n);
+  if (diff < 0) {
+    printk("atto: iwl8265 srcload cpu=%d idx=%u dst=0x%x match=yes "
+           "src=%08x %08x %08x %08x dev=%08x %08x %08x %08x\n",
+           cpu, (unsigned int)idx, (unsigned int)sec->offset,
+           (unsigned int)want[0], (unsigned int)want[1], (unsigned int)want[2],
+           (unsigned int)want[3], (unsigned int)got[0], (unsigned int)got[1],
+           (unsigned int)got[2], (unsigned int)got[3]);
+  } else {
+    printk("atto: iwl8265 srcload cpu=%d idx=%u dst=0x%x match=no diff_off=%u "
+           "src_byte=0x%x dev_byte=0x%x "
+           "src=%08x %08x %08x %08x dev=%08x %08x %08x %08x\n",
+           cpu, (unsigned int)idx, (unsigned int)sec->offset,
+           (unsigned int)diff, (unsigned int)((const uint8_t *)want)[diff],
+           (unsigned int)((const uint8_t *)got)[diff], (unsigned int)want[0],
+           (unsigned int)want[1], (unsigned int)want[2], (unsigned int)want[3],
+           (unsigned int)got[0], (unsigned int)got[1], (unsigned int)got[2],
+           (unsigned int)got[3]);
+  }
+}
+
+static void iwl8265_verify_loaded_image(struct iwl8265 *dev,
+                                        const struct iwl_fw_section *sections,
+                                        uint32_t section_count) {
+  uint32_t i = 0;
+
+  /* CPU1: from 0 until CPU1/CPU2 separator. */
+  for (; i < section_count; i++) {
+    if (sections[i].offset == IWM_CPU1_CPU2_SEPARATOR_SECTION ||
+        sections[i].offset == IWM_PAGING_SEPARATOR_SECTION)
+      break;
+    iwl8265_verify_loaded_section(dev, 1, i, &sections[i]);
+  }
+
+  /* Skip separator. */
+  if (i < section_count &&
+      sections[i].offset == IWM_CPU1_CPU2_SEPARATOR_SECTION)
+    i++;
+
+  /* CPU2: until paging separator. */
+  for (; i < section_count; i++) {
+    if (sections[i].offset == IWM_PAGING_SEPARATOR_SECTION)
+      break;
+    if (sections[i].offset == IWM_CPU1_CPU2_SEPARATOR_SECTION)
+      break;
+    iwl8265_verify_loaded_section(dev, 2, i, &sections[i]);
+  }
+}
+
 static void iwl8265_dump_ucode_state(struct iwl8265 *dev) {
   uint32_t gp1 = iwl_read32(dev, IWM_CSR_UCODE_DRV_GP1);
   uint32_t gp2 = iwl_read32(dev, IWM_CSR_UCODE_DRV_GP2);
@@ -1648,6 +1722,9 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
                                       dev->sec_init_count, &first);
   if (rc < 0)
     return rc;
+
+  /* Post-load SRAM readback verification (bounded, 16 bytes/section). */
+  iwl8265_verify_loaded_image(dev, dev->sec_init, dev->sec_init_count);
 
   iwl_write32(dev, IWM_CSR_INT_MASK, IWM_CSR_INI_SET_MASK);
   (void)iwl_read32(dev, IWM_CSR_INT_MASK);
