@@ -35,6 +35,30 @@ set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware fi
 
 option(ATTO_IWM_OPENBSD_PORT "Build OpenBSD iwm compat layer (WIP, OFF)" OFF)
 option(ATTO_ACPI_AML_WALK "Walk DSDT/SSDT AML for device discovery" ON)
+execute_process(
+  COMMAND git rev-parse --short HEAD
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  OUTPUT_VARIABLE ATTO_GIT_COMMIT
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET)
+if(NOT ATTO_GIT_COMMIT)
+  set(ATTO_GIT_COMMIT "unknown")
+endif()
+if(ATTO_ACPI_AML_WALK)
+  set(ATTO_BANNER_AML "on")
+else()
+  set(ATTO_BANNER_AML "off")
+endif()
+if(ATTO_IWLWIFI_FIRMWARE)
+  set(ATTO_BANNER_FW "${ATTO_IWLWIFI_FIRMWARE_NAME}")
+else()
+  set(ATTO_BANNER_FW "none")
+endif()
+if(ATTO_RUST_NET80211)
+  set(ATTO_BANNER_RUST "on")
+else()
+  set(ATTO_BANNER_RUST "off")
+endif()
 set(_ATTO_IWLWIFI_FW_DEP)
 if(ATTO_IWLWIFI_FIRMWARE)
   set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
@@ -145,6 +169,11 @@ add_executable(atto.elf
   kernel/sched.c
   kernel/printk.c
   lib/string.c
+  crypto/sha1.c
+  crypto/aes.c
+  crypto/aes_ccm.c
+  crypto/aes_keywrap.c
+  net/wpa_supplicant.c
   mm/dma.c
   mm/page_ref.c
   mm/phys.c
@@ -152,6 +181,7 @@ add_executable(atto.elf
 )
 
 if(ATTO_RUST_NET80211)
+  target_sources(atto.elf PRIVATE net/net80211_sta.c)
   set(ATTO_NET80211_CRATE_DIR "${CMAKE_SOURCE_DIR}/rust/net80211")
   set(ATTO_NET80211_TARGET_DIR "${CMAKE_BINARY_DIR}/rust/net80211")
   set(ATTO_NET80211_LIB
@@ -186,6 +216,12 @@ if(ATTO_RUST_NET80211)
   if(ATTO_ACPI_AML_WALK)
     target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_AML_WALK=1)
 endif()
+
+target_compile_definitions(atto.elf PRIVATE
+  ATTO_BUILD_COMMIT="${ATTO_GIT_COMMIT}"
+  ATTO_BUILD_AML="${ATTO_BANNER_AML}"
+  ATTO_BUILD_FW="${ATTO_BANNER_FW}"
+  ATTO_BUILD_RUST="${ATTO_BANNER_RUST}")
 
 target_include_directories(atto.elf PRIVATE
   "${CMAKE_SOURCE_DIR}/include"

@@ -135,6 +135,8 @@ void kernel_main(const struct boot_info *info) {
   (void)ps2_mouse_init();
   paging_init();
   printk("atto: booted\n");
+  printk("atto: build commit=%s aml=%s rust=%s fw=%s\n", ATTO_BUILD_COMMIT,
+         ATTO_BUILD_AML, ATTO_BUILD_RUST, ATTO_BUILD_FW);
 
   if (info->hhdm_available)
     printk("atto: hhdm offset=%p\n", (void *)info->hhdm_offset);
