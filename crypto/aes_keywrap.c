@@ -35,13 +35,11 @@ int atto_aes_unwrap(const uint8_t *kek, size_t kek_len, const uint8_t *in,
 
   for (j = 5; j >= 0; j--) {
     for (i = (int)n; i >= 1; i--) {
-      t = (uint64_t)((size_t)j * n + (size_t)i) ^ ((uint64_t)a[7] | ((uint64_t)a[6] << 8) |
-                                    ((uint64_t)a[5] << 16) |
-                                    ((uint64_t)a[4] << 24) |
-                                    ((uint64_t)a[3] << 32) |
-                                    ((uint64_t)a[2] << 40) |
-                                    ((uint64_t)a[1] << 48) |
-                                    ((uint64_t)a[0] << 56));
+      t = (uint64_t)((size_t)j * n + (size_t)i) ^
+          ((uint64_t)a[7] | ((uint64_t)a[6] << 8) | ((uint64_t)a[5] << 16) |
+           ((uint64_t)a[4] << 24) | ((uint64_t)a[3] << 32) |
+           ((uint64_t)a[2] << 40) | ((uint64_t)a[1] << 48) |
+           ((uint64_t)a[0] << 56));
       a[7] = (uint8_t)(t & 0xffu);
       a[6] = (uint8_t)((t >> 8) & 0xffu);
       a[5] = (uint8_t)((t >> 16) & 0xffu);
