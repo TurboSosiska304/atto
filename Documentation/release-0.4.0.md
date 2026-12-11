@@ -64,12 +64,29 @@ process and network tools. Every ported directory follows
 
 ## Graphics
 
-1. Framebuffer-backed compositor speaking Wayland.
-2. Minimal client library and a few demo clients (terminal, image viewer).
-3. Input routing from PS/2 and the I2C touchpad when available.
-4. Fonts and a small toolkit sufficient for a terminal window.
+Decisions: i915 KMS with dumb buffers, software rendering in the compositor,
+virtio-gpu as the automated test path, hardware cursor plane, and GuC/HuC
+firmware support.
 
-No X11, no GPU acceleration work in 0.4.0.
+1. i915 driver for the X1 (Gen9): display detection, modeset, dumb buffer
+   creation and page flip. The UEFI framebuffer remains the fallback when the
+   driver does not bind.
+2. Hardware cursor plane on i915; the compositor draws everything else on the
+   CPU and hands finished buffers to KMS.
+3. virtio-gpu: modeset, dumb buffers and page flip, so the Wayland stack is
+   exercised automatically in QEMU.
+4. GuC/HuC firmware loading and verification as an in-scope item with a
+   **local, non-redistributable firmware file** (same policy as the Wi-Fi
+   firmware). The driver must run without them as well: no GuC/HuC means the
+   non-GuC submission path, and the firmware is never embedded in release
+   images.
+5. Wayland compositor on musl, a minimal client library and demo clients
+   (terminal, image viewer), input routing from PS/2 and the I2C touchpad,
+   fonts sufficient for a terminal window.
+6. Explicitly out of scope: 3D/OpenGL/Vulkan, video decode, HDMI audio,
+   multi-monitor, display hotplug, PSR/DC states and non-Intel GPUs.
+
+X11 is not implemented.
 
 ## `.ao` loader
 
