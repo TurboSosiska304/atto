@@ -1773,38 +1773,51 @@ static int iwl8265_start_fw(struct iwl8265 *dev) {
   /*
    * Read-only ucode acceptance diagnostics. OpenBSD 8000 flow reads
    * FH_UCODE_LOAD_STATUS while loading and finalizes it (0xFFFF/0xFFFFFFFF)
-   * under nic_lock; we log the final status and secure-boot CPU status bits
-   * before waiting for ALIVE.
+   * under nic_lock. FreeBSD iwm reads SB_CPU_1_STATUS/SB_CPU_2_STATUS
+   * (0xa01e30/0xa01e34) on alive timeout; the vendored OpenBSD CPU*_STATUS_ADDR
+   * names map to 0x100 (suspicious) so we log them as legacy for comparison.
    */
   if (iwl8265_nic_lock(dev)) {
     uint32_t load_status = iwl_read32(dev, IWM_FH_UCODE_LOAD_STATUS);
-    uint32_t cpu1 =
+    uint32_t sb_cpu1 = iwl8265_prph_read(dev, IWM_SB_CPU_1_STATUS);
+    uint32_t sb_cpu2 = iwl8265_prph_read(dev, IWM_SB_CPU_2_STATUS);
+    uint32_t legacy1 =
         iwl8265_prph_read(dev, IWM_CSR_SECURE_BOOT_CPU1_STATUS_ADDR);
-    uint32_t cpu2 =
+    uint32_t legacy2 =
         iwl8265_prph_read(dev, IWM_CSR_SECURE_BOOT_CPU2_STATUS_ADDR);
+    uint32_t reset = iwl_read32(dev, IWM_CSR_RESET);
+    uint32_t gp_cntrl = iwl_read32(dev, IWM_CSR_GP_CNTRL);
 
     iwl8265_nic_unlock(dev);
-    printk(
-        "atto: iwl8265 ucode status load=0x%x cpu1=0x%x%s%s%s%s "
-        "cpu2=0x%x%s%s%s%s\n",
-        (unsigned int)load_status, (unsigned int)cpu1,
-        ((cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
-         IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
-            ? " verf=completed"
-            : " verf!=completed",
-        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success" : "",
-        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
-        (cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL) ? " sign_fail"
-                                                               : "",
-        (unsigned int)cpu2,
-        ((cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
-         IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
-            ? " verf=completed"
-            : " verf!=completed",
-        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success" : "",
-        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
-        (cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL) ? " sign_fail"
-                                                               : "");
+    printk("atto: iwl8265 ucode status load=0x%x reset=0x%x gp_cntrl=0x%x\n",
+           (unsigned int)load_status, (unsigned int)reset,
+           (unsigned int)gp_cntrl);
+    printk("atto: iwl8265 sb_cpu1 status=0x%x%s%s%s%s legacy=0x%x\n",
+           (unsigned int)sb_cpu1,
+           ((sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
+            IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
+               ? " verf=completed"
+               : " verf!=completed",
+           (sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success"
+                                                                   : "",
+           (sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
+           (sb_cpu1 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL)
+               ? " sign_fail"
+               : "",
+           (unsigned int)legacy1);
+    printk("atto: iwl8265 sb_cpu2 status=0x%x%s%s%s%s legacy=0x%x\n",
+           (unsigned int)sb_cpu2,
+           ((sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS) ==
+            IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_COMPLETED)
+               ? " verf=completed"
+               : " verf!=completed",
+           (sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_SUCCESS) ? " success"
+                                                                   : "",
+           (sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_FAIL) ? " fail" : "",
+           (sb_cpu2 & IWM_CSR_SECURE_BOOT_CPU_STATUS_SIGN_VERF_FAIL)
+               ? " sign_fail"
+               : "",
+           (unsigned int)legacy2);
   } else {
     printk("atto: iwl8265 ucode status read nic_lock failed\n");
   }
