@@ -32,6 +32,13 @@ add_executable(atto-unit-tests
   test_dhcp_parse.c
   test_partition_parse.c
   test_ext2_bitmap.c
+  test_crypto.c
+  test_wpa.c
+  ${ATTO_ROOT}/crypto/sha1.c
+  ${ATTO_ROOT}/crypto/aes.c
+  ${ATTO_ROOT}/crypto/aes_ccm.c
+  ${ATTO_ROOT}/crypto/aes_keywrap.c
+  ${ATTO_ROOT}/net/wpa_supplicant.c
   ${ATTO_ROOT}/lib/string.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
