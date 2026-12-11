@@ -245,8 +245,8 @@ int net80211_sta_build_probe_req(const struct net80211_sta *sta, uint8_t *buf,
 int net80211_sta_build_auth(const struct net80211_sta *sta, uint8_t *buf,
                             size_t cap, uint16_t seq_ctrl);
 int net80211_sta_build_assoc(const struct net80211_sta *sta, uint8_t *buf,
-                             size_t cap, uint16_t seq_ctrl,
-                             const uint8_t *rsn, size_t rsn_len);
+                             size_t cap, uint16_t seq_ctrl, const uint8_t *rsn,
+                             size_t rsn_len);
 int net80211_build_reassoc_request(uint8_t *buf, size_t cap, const uint8_t *dst,
                                    const uint8_t *src, const uint8_t *bssid,
                                    uint16_t seq_ctrl, uint16_t capability,
@@ -347,12 +347,10 @@ int net80211_wpa_build_msg4(const struct net80211_wpa_state *state,
 int net80211_wpa_rx_group_msg1(struct net80211_wpa_state *state,
                                const uint8_t *frame, size_t len,
                                net80211_mic_verify_fn verify_mic,
-                               net80211_key_install_fn install_gtk,
-                               void *ctx, uint8_t *scratch,
-                               size_t scratch_cap);
+                               net80211_key_install_fn install_gtk, void *ctx,
+                               uint8_t *scratch, size_t scratch_cap);
 int net80211_wpa_build_group_msg2(const struct net80211_wpa_state *state,
-                                  uint8_t *buf, size_t cap,
-                                  const uint8_t *mic);
+                                  uint8_t *buf, size_t cap, const uint8_t *mic);
 
 /* --- Stage 2: CCMP helpers --- */
 
