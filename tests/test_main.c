@@ -94,6 +94,8 @@ void test_usb_nic_frame_len_valid(void);
 void test_usb_nic_parse_bulk_ep_desc(void);
 void test_usb_nic_ax88179_parse_rx_hdr(void);
 
+void test_crypto(void);
+
 int main(void) {
   RUN_TEST(test_strlen_basic);
   RUN_TEST(test_strcmp_ordering);
@@ -116,6 +118,8 @@ int main(void) {
   RUN_TEST(test_checksum_known);
   RUN_TEST(test_checksum_odd_length);
   RUN_TEST(test_checksum_parts_match_contiguous);
+
+  RUN_TEST(test_crypto);
 
   RUN_TEST(test_iwl_fw_header_only);
   RUN_TEST(test_iwl_fw_tlvs);
