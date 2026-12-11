@@ -22,7 +22,8 @@ struct atto_sha1_ctx {
 
 void atto_sha1_init(struct atto_sha1_ctx *ctx);
 void atto_sha1_update(struct atto_sha1_ctx *ctx, const void *data, size_t len);
-void atto_sha1_final(struct atto_sha1_ctx *ctx, uint8_t out[ATTO_SHA1_DIGEST_LEN]);
+void atto_sha1_final(struct atto_sha1_ctx *ctx,
+                     uint8_t out[ATTO_SHA1_DIGEST_LEN]);
 void atto_sha1(const void *data, size_t len, uint8_t out[ATTO_SHA1_DIGEST_LEN]);
 
 void atto_hmac_sha1(const uint8_t *key, size_t key_len, const void *data,
@@ -43,7 +44,8 @@ struct atto_aes_ctx {
   unsigned int nr;
 };
 
-int atto_aes_set_key(struct atto_aes_ctx *ctx, const uint8_t *key, size_t key_len);
+int atto_aes_set_key(struct atto_aes_ctx *ctx, const uint8_t *key,
+                     size_t key_len);
 void atto_aes_encrypt(const struct atto_aes_ctx *ctx, const uint8_t in[16],
                       uint8_t out[16]);
 void atto_aes_decrypt(const struct atto_aes_ctx *ctx, const uint8_t in[16],
