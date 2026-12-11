@@ -114,3 +114,58 @@ X11 is not implemented.
 - X1 runs for: Wi-Fi open-network DHCP/TCP, dynamic userland, `.ao` load with a
   valid and an invalid signature, and the Wayland compositor.
 - Results recorded in `Documentation/hardware-matrix.md`.
+
+## 0.4.0 gate
+
+- [ ] Wi-Fi Intel 8265, open networks only: firmware ALIVE and the REGULAR
+      image, command queue, scan, open association, DHCP/DNS/TCP, reconnect.
+      WPA2-PSK is out of scope (0.5.0).
+- [ ] Dynamic userland: `libc.so`, `ld.so`, `dlopen`, ASLR, RELRO, dash and
+      the utilities linked against `libc.so`; ET_DYN handoff validated on the
+      X1 and in the QEMU suite.
+- [ ] Utilities: original commands plus permissive OpenBSD/FreeBSD ports; no
+      GPL code in the tree; license audit in CI.
+- [ ] GUI/Wayland: i915 KMS with dumb buffers and a hardware cursor,
+      virtio-gpu backend, compositor and a minimal client on musl, input from
+      PS/2 and the I2C touchpad, fonts for a terminal window.
+- [ ] i915 GuC/HuC: local non-redistributable firmware loading with
+      verification and a working path without GuC; firmware never embedded in
+      release images.
+- [ ] `.ao` loader: ELF64 `ET_REL`, relocations, kernel export table, Ed25519
+      signature verification, trust store, `off`/`warn`/`enforce` (enforce
+      default for signed builds), and `atto-ld`/`atto-sign`/`atto-inspect`.
+- [ ] TCPv6, DNS AAAA and SLAAC working through the open Wi-Fi path.
+- [ ] Bluetooth: scope to confirm before 0.4.0 starts (transport, profiles).
+- [ ] Package manager: scope to confirm (format, signatures, dependencies).
+- [ ] Unit tests: Ed25519, ELF loader and relocations, Wayland protocol,
+      Wi-Fi scan/assoc state machines, crypto known-answer vectors.
+- [ ] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
+      stress, static analysis and host tests all green.
+- [ ] X1 hardware matrix: open-network Wi-Fi, dynamic userland, signed `.ao`
+      load (valid and invalid), Wayland compositor, plus the 0.3.0
+      regressions; results recorded in the documentation.
+- [ ] Release: `Documentation/release-0.4.0.md` updated, limitations recorded,
+      tag `v0.4.0`.
+
+### Already present at the start of 0.4.0
+
+- Linux ABI, SMP, pthread, musl/dash, IPv4/IPv6 stack, MSI, DHCP renew,
+  UEFI/USB, PS/2, HDA, virtio-gpu framebuffer.
+- Signal frames, job control, file-backed mmap, ET_DYN/PT_INTERP base.
+- Rust net80211 leaf (frame codec, STA state machine, EAPOL/CCMP helpers) and
+  the C crypto module (SHA-1, HMAC, PBKDF2, PRF, AES, AES-CCM, key wrap).
+- ACPI DSDT/SSDT loading, AML device walk, FADT, EC, SCI/GPE, S3 scaffolding.
+- I2C/HID-over-I2C touchpad driver and USB NIC drivers (RTL8153, AX88179),
+  both hardware-unverified.
+- `.ao` ABI document, CI/nightly, host unit-test harness.
+
+### Out of 0.4.0
+
+- WPA2-PSK, WPA3, enterprise auth, roaming.
+- 3D/OpenGL/Vulkan, video decode, HDMI audio.
+- Multi-monitor and display hotplug (the earlier 0.3.0 note listed an external
+  monitor for 0.4.0; the GPU decision supersedes that: monitors/hotplug are
+  out).
+- PSR/DC states, non-Intel GPUs, X11.
+- S3 suspend/resume completion.
+- Architectures other than x86_64.
