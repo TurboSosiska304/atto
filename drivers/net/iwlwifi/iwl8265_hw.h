@@ -173,6 +173,13 @@
  * 8000-family secure boot / ucode status registers (OpenBSD if_iwmreg.h).
  * Used as read-only diagnostics after section load.
  */
+/*
+ * FreeBSD/OpenBSD iwmreg.h: secure-boot CPU status registers (8265/8000).
+ * CSR_SECURE_BOOT_CPU*_STATUS_ADDR at 0x100 are legacy/suspicious in our
+ * vendored header copy; SB_CPU_*_STATUS are the primary diagnostic registers.
+ */
+#define IWM_SB_CPU_1_STATUS 0xA01E30U
+#define IWM_SB_CPU_2_STATUS 0xA01E34U
 #define IWM_CSR_SECURE_BOOT_CPU1_STATUS_ADDR 0x100
 #define IWM_CSR_SECURE_BOOT_CPU2_STATUS_ADDR 0x100
 #define IWM_CSR_SECURE_BOOT_CPU_STATUS_VERF_STATUS 0x00000003U
