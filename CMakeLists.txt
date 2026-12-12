@@ -143,6 +143,7 @@ add_executable(atto.elf
   drivers/video/fb.c
   drivers/video/font8x8.c
   drivers/video/virtio_gpu.c
+  drivers/gpu/i915.c
   fs/ext2.c
   fs/ext2_bitmap.c
   fs/file.c
