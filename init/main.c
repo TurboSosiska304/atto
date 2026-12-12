@@ -19,6 +19,7 @@
 #include <atto/ext2.h>
 #include <atto/gdt.h>
 #include <atto/i2c_hid.h>
+#include <atto/i915.h>
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
 #include <atto/ioapic.h>
@@ -361,6 +362,7 @@ void kernel_main(const struct boot_info *info) {
 #ifdef CONFIG_ATTO_IWLWIFI
   (void)iwl8265_init();
 #endif
+  (void)i915_init();
   (void)virtio_gpu_init();
   if (hda_init()) {
 #ifdef CONFIG_ATTO_TEST_AUDIO
