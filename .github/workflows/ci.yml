@@ -195,6 +195,12 @@ jobs:
       - name: Audio check
         run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
 
+      - name: Dynamic userland check
+        run: ./tools/dyn-userland-check.sh build/x86_64-debug/atto.iso
+
+      - name: .ao loader check
+        run: ./tools/ao-check.sh build/x86_64-debug
+
       - name: Upload Debug ISO
         if: always()
         uses: actions/upload-artifact@v4

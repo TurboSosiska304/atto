@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${1:-/tmp/opencode/ao-build-clang}"
+BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
 ISO="$BUILD_DIR/atto.iso"
 LIMINE_DIR="$ROOT/external/limine"
 WORK="/tmp/opencode/ao-check"
