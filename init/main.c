@@ -48,6 +48,7 @@
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
 #include <atto/virtio_net.h>
+#include <atto/workqueue.h>
 #ifdef CONFIG_ATTO_WIFI_SIM
 #include <atto/wifi_sim.h>
 #endif
@@ -410,6 +411,10 @@ void kernel_main(const struct boot_info *info) {
 
   printk("atto: sched init\n");
   sched_init();
+  if (!workqueue_init())
+    printk("atto: workqueue disabled\n");
+  else if (!workqueue_selftest())
+    printk("atto: workqueue self-test FAILED\n");
   printk("atto: smp init\n");
   if (lapic_available)
     smp_init(info);

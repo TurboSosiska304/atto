@@ -194,6 +194,7 @@ add_executable(atto.elf
   kernel/panic.c
   kernel/sched.c
   kernel/printk.c
+  kernel/workqueue.c
   lib/string.c
   lib/aslr.c
   lib/ao_modinfo.c

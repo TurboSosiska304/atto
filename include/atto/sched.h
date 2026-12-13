@@ -7,6 +7,7 @@
 #include <atto/compiler.h>
 #include <atto/user_arch.h>
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
