@@ -6,6 +6,7 @@
 #include <atto/errno.h>
 #include <atto/ext2.h>
 #include <atto/ext2_bitmap.h>
+#include <atto/fs.h>
 #include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -1958,3 +1959,25 @@ bool ext2_mount(struct block_device *device, const char *mount_path) {
   printk("atto: ext2 mounted %s at %s\n", device->name, mount_path);
   return true;
 }
+
+/**
+ * Check whether a block device starts with an ext2/3/4 superblock.
+ *
+ * The probe only reads the 1 KiB superblock at offset 1024; mount does the
+ * full validation and rejects unknown incompatible features.
+ */
+static bool ext2_probe(struct block_device *device) {
+  uint8_t raw[1024];
+
+  if (device == NULL)
+    return false;
+  if (block_read_bytes(device, EXT2_SUPER_OFFSET, raw, sizeof(raw)) < 0)
+    return false;
+  return rd_le16(raw + 56) == 0xEF53U;
+}
+
+const struct fs_driver ext2_fs_driver = {
+    .name = "ext2",
+    .probe = ext2_probe,
+    .mount = ext2_mount,
+};

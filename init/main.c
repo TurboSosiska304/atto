@@ -18,6 +18,7 @@
 #include <atto/iwl8265.h>
 #endif
 #include <atto/ext2.h>
+#include <atto/fs.h>
 #include <atto/gdt.h>
 #include <atto/i2c_hid.h>
 #include <atto/i915.h>
@@ -394,7 +395,7 @@ void kernel_main(const struct boot_info *info) {
     struct block_device *device;
 
     for (device = block_first(); device != NULL; device = block_next(device)) {
-      if (ext2_mount(device, "/mnt"))
+      if (fs_mount_auto(device, "/mnt"))
         break;
     }
   }
