@@ -2016,6 +2016,8 @@ static int64_t syscall_futex(uint64_t uaddr, uint64_t op, uint64_t val) {
 
 static void fill_linux_stat(struct linux_stat *st, const struct atto_stat *in) {
   memset(st, 0, sizeof(*st));
+  st->st_dev = in->dev;
+  st->st_ino = in->ino;
   st->st_nlink = 1;
   st->st_mode = in->mode;
   st->st_uid = in->uid;
@@ -2083,12 +2085,16 @@ static int64_t syscall_fstat_linux(uint64_t fd, struct linux_stat *user) {
     info.type = file->node->type == VFS_DIR     ? ATTO_STAT_DIR
                 : file->node->type == VFS_BLOCK ? ATTO_STAT_BLOCK
                                                 : ATTO_STAT_FILE;
+    info.ino = (uint64_t)(uintptr_t)file->node;
+    info.dev = 1;
   } else if (file->type == FILE_BLOCK) {
     info.type = ATTO_STAT_BLOCK;
     info.mode = 0600;
   } else {
     info.type = ATTO_STAT_FILE;
     info.mode = 0600;
+    info.ino = (uint64_t)(uintptr_t)file;
+    info.dev = 1;
   }
   fill_linux_stat(&st, &info);
   cpu_stac();
@@ -2210,8 +2216,8 @@ static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
     size_t reclen;
 
     if (node->ops != NULL && node->ops->readdir != NULL) {
-      int result = node->ops->readdir(node, index, generated,
-                                      sizeof(generated), &type);
+      int result =
+          node->ops->readdir(node, index, generated, sizeof(generated), &type);
 
       if (result < 0)
         break;

@@ -17,4 +17,6 @@ struct atto_stat {
   uint32_t gid;
   uint32_t type;
   uint32_t pad;
+  uint64_t ino;
+  uint64_t dev;
 };

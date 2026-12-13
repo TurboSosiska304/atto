@@ -307,6 +307,8 @@ static bool iso9660_stat_op(struct vfs_node *node, struct atto_stat *result) {
   result->gid = in->gid;
   result->type = in->is_dir ? ATTO_STAT_DIR : ATTO_STAT_FILE;
   result->pad = 0;
+  result->ino = (uint64_t)(uintptr_t)in;
+  result->dev = (uint64_t)(uintptr_t)in->fs;
   return true;
 }
 

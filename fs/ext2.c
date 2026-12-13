@@ -1732,6 +1732,8 @@ static bool ext2_stat_op(struct vfs_node *node, struct atto_stat *result) {
   result->type = ((inode.i_mode & 0xF000U) == EXT2_S_IFDIR) ? ATTO_STAT_DIR
                                                             : ATTO_STAT_FILE;
   result->pad = 0;
+  result->ino = en->ino;
+  result->dev = (uint64_t)(uintptr_t)en->fs;
   return true;
 }
 

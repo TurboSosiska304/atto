@@ -1583,6 +1583,8 @@ static bool fat32_stat_op(struct vfs_node *node, struct atto_stat *st) {
   st->gid = 0;
   st->type = node->type == VFS_DIR ? ATTO_STAT_DIR : ATTO_STAT_FILE;
   st->pad = 0;
+  st->ino = (uint64_t)(uintptr_t)fn;
+  st->dev = (uint64_t)(uintptr_t)fn->fs;
   return true;
 }
 

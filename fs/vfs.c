@@ -228,6 +228,8 @@ static bool ram_stat(struct vfs_node *node, struct atto_stat *result) {
           ? ATTO_STAT_DIR
           : (node->type == VFS_BLOCK ? ATTO_STAT_BLOCK : ATTO_STAT_FILE);
   result->pad = 0;
+  result->ino = (uint64_t)(uintptr_t)node;
+  result->dev = 1;
   return true;
 }
 

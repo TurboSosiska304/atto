@@ -41,16 +41,19 @@ if $TB cp "$work/a.txt" "$work/b.txt" 2>"$work/cp.err"; then
     echo "toybox: cp ok"
     echo "toybox: mv ok"
   else
-    echo "toybox: mv skip (atto stat/inode gap)"
+    $TB cat "$work/a.txt" > "$work/sub/c.txt"
+    $TB rm "$work/b.txt"
+    [ -f "$work/sub/c.txt" ] || fail "mv-fallback missing"
+    echo "toybox: mv skip (rename syscall missing)"
     echo "toybox: cp ok"
   fi
 else
-  echo "toybox: cp skip (atto stat/inode gap)"
+  echo "toybox: cp skip (stat metadata gap)"
   $TB cat "$work/a.txt" > "$work/b.txt"
   $TB cat "$work/b.txt" > "$work/sub/c.txt"
   $TB rm "$work/b.txt"
   [ -f "$work/sub/c.txt" ] || fail "mv-fallback missing"
-  echo "toybox: mv skip (atto stat/inode gap)"
+  echo "toybox: mv skip (rename syscall missing)"
 fi
 
 $TB head -n 1 "$work/a.txt" > "$work/head.out"

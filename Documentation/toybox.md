@@ -95,10 +95,11 @@ defect for 0.6.0/0.7.0, not hidden as a Toybox gap.
 - `ps`, `top`, `mount`, `dmesg`, `id`, and similar Linux-system applets are not
   enabled/claimed because they depend on missing kernel interfaces.
 - File mode/owner semantics are limited by atto's current VFS/ext2 behavior.
-- `cp`/`mv` can hit a Toybox same-file guard because atto `stat()` currently
-  reports colliding inode/device metadata in some cases. The check records this
-  gap honestly and falls back to verifying data copy/remove semantics; the
-  kernel metadata bug needs a VFS fix.
+- `cp` now works: Linux `struct stat` receives real `st_dev`/`st_ino` values
+  from the VFS and filesystems instead of zeros.
+- `mv` needs the `rename` syscall, which still returns `-ENOSYS`. The check
+  records the skip and falls back to copy+remove so the data path is still
+  verified; implementing `rename` (and `renameat`) is a 0.6.0 POSIX item.
 - No `/dev/tty`, `/proc`, or `/sys` compatibility is provided by the kernel;
   the Toybox test mode only softens a few userspace failure paths.
 
