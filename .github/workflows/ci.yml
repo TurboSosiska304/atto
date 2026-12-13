@@ -186,6 +186,12 @@ jobs:
       - name: IPv6 e1000 check
         run: ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
 
+      - name: ISO9660 check
+        run: ./tools/iso9660-check.sh build/x86_64-debug/atto.iso
+
+      - name: FAT32 check
+        run: ./tools/fat32-check.sh build/x86_64-debug/atto.iso
+
       - name: TCPv6 check
         run: ./tools/tcp6-check.sh build/x86_64-debug/atto.iso
 
