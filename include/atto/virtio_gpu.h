@@ -56,7 +56,7 @@ struct atto_gpu_cursor {
 /*
  * atto virtio-gpu KMS ioctls. These are intentionally small and DRM-like in
  * shape, not binary-compatible with Linux DRM. The mmap offset for a dumb
- * buffer is the value returned by ATTO_GPU_MAP_DUMB (handle * page size).
+ * buffer is the value returned by ATTO_GPU_MAP_DUMB.
  */
 #define ATTO_GPU_IOCTL_GET_INFO 0x6440
 #define ATTO_GPU_IOCTL_CREATE_DUMB 0x6441

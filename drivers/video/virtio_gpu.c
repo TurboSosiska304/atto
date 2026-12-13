@@ -1028,9 +1028,11 @@ static struct virtio_gpu_dumb *virtio_gpu_find_dumb(struct virtio_gpu *dev,
   return NULL;
 }
 
+#define VIRTIO_GPU_MMAP_SHIFT 24
+
 static struct virtio_gpu_dumb *
 virtio_gpu_dumb_from_offset(struct virtio_gpu *dev, uint64_t offset) {
-  uint32_t handle = (uint32_t)(offset >> 20);
+  uint32_t handle = (uint32_t)(offset >> VIRTIO_GPU_MMAP_SHIFT);
 
   if (handle == 0)
     return NULL;
@@ -1060,16 +1062,26 @@ int virtio_gpu_mmap(uint64_t offset, uint64_t length, uint64_t *phys_out) {
 
   if (dev == NULL || phys_out == NULL)
     return -ENODEV;
-  if ((offset & (ATTO_PAGE_SIZE - 1)) != 0 || length == 0)
+  if ((offset & (ATTO_PAGE_SIZE - 1)) != 0 || length == 0) {
+    printk("atto: virtio-gpu: mmap bad args off=%llx len=%llx\n",
+           (unsigned long long)offset, (unsigned long long)length);
     return -EINVAL;
+  }
 
   dumb = virtio_gpu_dumb_from_offset(dev, offset);
-  if (dumb == NULL)
+  if (dumb == NULL) {
+    printk("atto: virtio-gpu: mmap no dumb off=%llx\n",
+           (unsigned long long)offset);
     return -EINVAL;
+  }
 
-  base = offset & ((1ULL << 20) - 1);
-  if (base + length > dumb->alloc_size || base + length < base)
+  base = offset & ((1ULL << VIRTIO_GPU_MMAP_SHIFT) - 1);
+  if (base + length > dumb->alloc_size || base + length < base) {
+    printk("atto: virtio-gpu: mmap oob base=%llx len=%llx alloc=%llx\n",
+           (unsigned long long)base, (unsigned long long)length,
+           (unsigned long long)dumb->alloc_size);
     return -EINVAL;
+  }
 
   *phys_out = dumb->phys + base;
   return 0;
@@ -1183,7 +1195,7 @@ int virtio_gpu_ioctl(uint64_t req, void *arg) {
 
     if (dumb == NULL)
       return -ENOENT;
-    map->offset = (uint64_t)dumb->handle << 20;
+    map->offset = (uint64_t)dumb->handle << VIRTIO_GPU_MMAP_SHIFT;
     return 0;
   }
   case ATTO_GPU_IOCTL_DESTROY_DUMB:
