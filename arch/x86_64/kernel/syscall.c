@@ -532,8 +532,15 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   else
     return -EINVAL;
 
+  if (vfs_type_of(node) == VFS_DIR && (access & VFS_ACCESS_WRITE) != 0)
+    return -EISDIR;
+
   if (!vfs_access(node, task_current_uid(), task_current_gid(), access))
     return -EACCES;
+  if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
+    return -EROFS;
+  if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
+    return -EROFS;
 
   if ((access & VFS_ACCESS_READ) != 0)
     file_flags |= FILE_READ;

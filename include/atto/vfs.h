@@ -14,7 +14,7 @@ struct block_device;
 struct vfs_node;
 struct vfs_ops;
 
-#define VFS_NAME_SIZE 32
+#define VFS_NAME_SIZE 256
 
 #define VFS_ACCESS_EXEC 1
 #define VFS_ACCESS_WRITE 2

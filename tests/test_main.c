@@ -97,6 +97,15 @@ void test_ext2_bitmap_bit_positions(void);
 void test_ext2_bitmap_clear_isolated(void);
 void test_ext2_bitmap_high_index(void);
 
+void test_iso9660_parse_pvd_valid(void);
+void test_iso9660_parse_pvd_rejects_bad_magic(void);
+void test_iso9660_parse_pvd_rejects_bad_block_size(void);
+void test_iso9660_parse_dir_record_plain_version_suffix(void);
+void test_iso9660_parse_dir_record_malformed_length(void);
+void test_iso9660_parse_dir_record_zero_padding(void);
+void test_iso9660_parse_dir_record_rock_ridge_nm(void);
+void test_iso9660_parse_dir_record_rock_ridge_px(void);
+
 void test_usb_nic_frame_len_valid(void);
 void test_usb_nic_parse_bulk_ep_desc(void);
 void test_usb_nic_ax88179_parse_rx_hdr(void);
@@ -213,6 +222,14 @@ int main(void) {
   RUN_TEST(test_ext2_bitmap_bit_positions);
   RUN_TEST(test_ext2_bitmap_clear_isolated);
   RUN_TEST(test_ext2_bitmap_high_index);
+  RUN_TEST(test_iso9660_parse_pvd_valid);
+  RUN_TEST(test_iso9660_parse_pvd_rejects_bad_magic);
+  RUN_TEST(test_iso9660_parse_pvd_rejects_bad_block_size);
+  RUN_TEST(test_iso9660_parse_dir_record_plain_version_suffix);
+  RUN_TEST(test_iso9660_parse_dir_record_malformed_length);
+  RUN_TEST(test_iso9660_parse_dir_record_zero_padding);
+  RUN_TEST(test_iso9660_parse_dir_record_rock_ridge_nm);
+  RUN_TEST(test_iso9660_parse_dir_record_rock_ridge_px);
 
   RUN_TEST(test_usb_nic_frame_len_valid);
   RUN_TEST(test_usb_nic_parse_bulk_ep_desc);
