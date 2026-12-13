@@ -1124,6 +1124,7 @@ add_custom_command(
           -O2
           -nostdlib
           -fuse-ld=lld
+          -Wl,-no-pie
           -Wl,-T,${CMAKE_SOURCE_DIR}/user/ldso.ld
           -Wl,-e,_start
           -Wl,--build-id=none
