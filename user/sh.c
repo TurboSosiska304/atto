@@ -272,6 +272,10 @@ static void cmd_ls(const char *path) {
 
   if (path == NULL || path[0] == '\0')
     path = "/";
+  if (path[0] == '-') {
+    write_str("sh: ls: options are not supported\n");
+    return;
+  }
   fd = open(path, O_RDONLY);
   if (fd < 0) {
     write_str("sh: cannot open ");
@@ -584,8 +588,16 @@ static void run_line(char *line) {
   } else if (strcmp(cmd, "ls") == 0) {
     cmd_ls(arg);
   } else if (strcmp(cmd, "cd") == 0) {
-    if (arg[0] == '\0' || chdir(arg) < 0)
-      write_str("sh: cd failed\n");
+    if (arg[0] == '\0') {
+      write_str("sh: cd: missing path\n");
+    } else if (chdir(arg) < 0) {
+      struct stat st;
+
+      if (stat(arg, &st) == 0 && (st.st_mode & S_IFMT) != S_IFDIR)
+        write_str("sh: cd: not a directory\n");
+      else
+        write_str("sh: cd: no such directory\n");
+    }
   } else if (strcmp(cmd, "pwd") == 0) {
     cmd_pwd();
   } else if (strcmp(cmd, "mkdir") == 0) {
