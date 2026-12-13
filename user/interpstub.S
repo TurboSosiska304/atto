@@ -77,7 +77,7 @@ _start:
   testq %r15, %r15
   je .Lfail
   cmpq $56, %r11
-  jne .Lfail
+  jb .Lfail
 
   /* Verify AT_ENTRY and AT_PHDR are inside main PT_LOAD segments. */
   testq %r13, %r13
@@ -174,7 +174,7 @@ _start:
   testq %r14, %r14
   je .Lno_dump
   cmpq $56, %r11
-  jne .Lno_dump
+  jb .Lno_dump
   testq %r15, %r15
   je .Lno_dump
   movq %r14, %r8

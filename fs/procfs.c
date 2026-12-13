@@ -88,7 +88,7 @@ static void text_u64(struct text *text, uint64_t value) {
   char digits[21];
   size_t index = sizeof(digits) - 1;
 
-  digits[index] = '\0';
+  memset(digits, 0, sizeof(digits));
   if (value == 0) {
     text_put(text, "0");
     return;
