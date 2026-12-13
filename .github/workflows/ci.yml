@@ -71,6 +71,10 @@ jobs:
             base="${{ github.event.before }}"
             head="${{ github.sha }}"
           fi
+          # A force-push can name a commit that is no longer fetched.
+          if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="$head^"
+          fi
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
             files=$(git ls-files '*.c' '*.h')
           else
