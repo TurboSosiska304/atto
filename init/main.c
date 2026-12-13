@@ -17,6 +17,7 @@
 #ifdef CONFIG_ATTO_IWLWIFI
 #include <atto/iwl8265.h>
 #endif
+#include <atto/debugfs.h>
 #include <atto/ext2.h>
 #include <atto/fs.h>
 #include <atto/gdt.h>
@@ -397,6 +398,14 @@ void kernel_main(const struct boot_info *info) {
   if (vfs_lookup("/proc") == NULL)
     (void)vfs_create("/proc", VFS_DIR);
   (void)procfs_mount("/proc");
+
+  if (vfs_lookup("/sys") == NULL)
+    (void)vfs_create("/sys", VFS_DIR);
+  if (vfs_lookup("/sys/kernel") == NULL)
+    (void)vfs_create("/sys/kernel", VFS_DIR);
+  if (vfs_lookup("/sys/kernel/debug") == NULL)
+    (void)vfs_create("/sys/kernel/debug", VFS_DIR);
+  (void)debugfs_mount("/sys/kernel/debug");
 
   if (vfs_lookup("/mnt") == NULL)
     (void)vfs_create("/mnt", VFS_DIR);

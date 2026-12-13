@@ -165,6 +165,8 @@ add_executable(atto.elf
   fs/fat32.c
   fs/fs.c
   fs/procfs.c
+  fs/debugfs.c
+  fs/debugfs_parse.c
   fs/ext2_bitmap.c
   fs/iso9660.c
   fs/iso9660_parse.c
@@ -420,6 +422,7 @@ set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
+set(ATTO_DEBUGFSTEST_ELF "${CMAKE_BINARY_DIR}/debugfstest.elf")
 set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
 set(ATTO_KMSTEST_ELF "${CMAKE_BINARY_DIR}/kmstest.elf")
@@ -1045,6 +1048,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_DEBUGFSTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_DEBUGFSTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/debugfstest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/debugfstest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user debugfstest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_ISOTEST_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1557,6 +1575,9 @@ add_custom_command(
           "${ATTO_PROCTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/proctest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DEBUGFSTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/debugfstest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/isotest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1720,6 +1741,7 @@ add_custom_command(
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_PROCTEST_ELF}"
+          "${ATTO_DEBUGFSTEST_ELF}"
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_KMSTEST_ELF}"

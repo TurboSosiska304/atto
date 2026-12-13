@@ -38,6 +38,7 @@ add_executable(atto-unit-tests
   test_crypto.c
   test_ed25519.c
   test_ao_modinfo.c
+  test_debugfs.c
   test_wpa.c
   test_ldso_util.c
   test_wifi_sim.c
@@ -69,6 +70,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/block/partition_parse.c
   ${ATTO_ROOT}/fs/ext2_bitmap.c
   ${ATTO_ROOT}/fs/iso9660_parse.c
+  ${ATTO_ROOT}/fs/debugfs_parse.c
 )
 
 target_include_directories(atto-unit-tests PRIVATE
