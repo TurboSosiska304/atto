@@ -297,6 +297,7 @@ See the interactive [kernel map](Documentation/kernel-map.html) and
 [Documentation/tcp.md](Documentation/tcp.md),
 [Documentation/dhcp-dns.md](Documentation/dhcp-dns.md),
 [Documentation/ipv6.md](Documentation/ipv6.md),
+[Documentation/roadmap-1.0.md](Documentation/roadmap-1.0.md),
 [Documentation/release-0.4.0.md](Documentation/release-0.4.0.md),
 [Documentation/ao-abi.md](Documentation/ao-abi.md),
 [Documentation/fat32.md](Documentation/fat32.md),

@@ -27,6 +27,18 @@ parked, but it becomes a 1.0 requirement (see below).
 | ABI | Syscall ABI, `.ao` and `.apkg` formats are documented and frozen for 1.0. |
 | Gate | Measured criteria plus the feature list. 1.0 criteria are fixed by this release. |
 
+## Roadmap after 0.6.0
+
+- **0.7.0**: kernel completeness and the known deferred backlog, plus userspace
+  and security work.
+- **0.8.0**: hardening and scale: SMP and memory matrices, performance, fault
+  injection, ABI freeze.
+- **0.9.0**: hardware bring-up on the X1.
+- **1.0.0**: hardware acceptance and long-run proof.
+
+The full shape, including the CPU/RAM scale matrix, is in
+[roadmap-1.0.md](roadmap-1.0.md). 0.6.0 remains QEMU-only.
+
 ## Deliverables
 
 ### Packages and TLS
@@ -127,7 +139,7 @@ parked, but it becomes a 1.0 requirement (see below).
 
 ## Non-goals for 0.6.0
 
-- Real hardware bring-up; it is a 1.0 requirement, not a 0.6.0 deliverable.
+- Real hardware bring-up; it starts in 0.9.0 and is a 1.0 requirement.
 - ARM64, RISC-V or any second architecture.
 - sysfs, a kobject-like device model, or network/user namespaces.
 - New filesystem formats, `makefs`, Bluetooth, or a GUI package store.
