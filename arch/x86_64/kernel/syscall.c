@@ -2986,7 +2986,8 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = syscall_fcntl(frame->arg1, frame->arg2, frame->arg3);
     break;
   case SYS_fsync:
-    ret = 0;
+    (void)frame->arg1;
+    ret = vfs_sync();
     break;
   case SYS_getdents:
   case SYS_getdents64:
