@@ -436,6 +436,7 @@ set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
+set(ATTO_SECURITYTEST_ELF "${CMAKE_BINARY_DIR}/securitytest.elf")
 set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
 set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
@@ -1298,6 +1299,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_SECURITYTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SECURITYTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/securitytest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/securitytest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user securitytest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_MMAPFILE_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1590,6 +1606,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_ABITEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/abitest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SECURITYTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/securitytest"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MMAPFILE_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/mmapfile"
