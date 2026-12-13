@@ -374,6 +374,13 @@ set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
 set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
 set(ATTO_INTERPMAIN_ELF "${CMAKE_BINARY_DIR}/interpmain.elf")
+set(ATTO_LDSO_ELF "${CMAKE_BINARY_DIR}/ld-atto.so")
+set(ATTO_LIBDYN_SO "${CMAKE_BINARY_DIR}/libdyn.so")
+set(ATTO_DYNTEST_ELF "${CMAKE_BINARY_DIR}/dyntest.elf")
+set(ATTO_MUSLHELLO_DYN_ELF "${CMAKE_BINARY_DIR}/muslhello-dyn.elf")
+set(ATTO_ECHO_DYN_ELF "${CMAKE_BINARY_DIR}/echo-dyn.elf")
+set(ATTO_DASH_DYN_BUILD "${CMAKE_BINARY_DIR}/dash-dyn-build")
+set(ATTO_DASH_DYN_ELF "${ATTO_DASH_DYN_BUILD}/dash.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
@@ -441,6 +448,66 @@ add_custom_command(
           "${ATTO_DASH_SRC}/COPYING"
           "${ATTO_DASH_SRC}/src/main.c"
   COMMENT "Building dash"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_MUSLHELLO_DYN_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -no-pie -O2 -g -nostdlib
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/user/muslhello.c"
+          -L"${ATTO_MUSL_SYSROOT}/lib"
+          -l:libc.so
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1
+          -o "${ATTO_MUSLHELLO_DYN_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/user/muslhello.c"
+  COMMENT "Building dynamic musl hello"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_ECHO_DYN_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -no-pie -O2 -g -nostdlib
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/user/echo.c"
+          -L"${ATTO_MUSL_SYSROOT}/lib"
+          -l:libc.so
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1
+          -o "${ATTO_ECHO_DYN_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/user/echo.c"
+  COMMENT "Building dynamic echo"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_DASH_DYN_ELF}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/build-dash.sh"
+          "${ATTO_DASH_SRC}"
+          "${ATTO_DASH_DYN_BUILD}"
+          "${ATTO_MUSL_SYSROOT}"
+          "${CMAKE_C_COMPILER}"
+          "dynamic"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/tools/build-dash.sh"
+          "${CMAKE_SOURCE_DIR}/tools/dash-config.sh"
+          "${CMAKE_SOURCE_DIR}/tools/dash-signames.sh"
+          "${ATTO_DASH_SRC}/COPYING"
+          "${ATTO_DASH_SRC}/src/main.c"
+  COMMENT "Building dynamic dash"
   VERBATIM
 )
 
@@ -950,6 +1017,102 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_LDSO_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -fno-builtin
+          -fno-stack-protector
+          -fno-pie
+          -fno-pic
+          -fno-asynchronous-unwind-tables
+          -fno-unwind-tables
+          -mno-red-zone
+          -mno-sse
+          -mno-sse2
+          -mno-mmx
+          -mno-80387
+          -Wall
+          -Wextra
+          -Werror
+          -O2
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-T,${CMAKE_SOURCE_DIR}/user/ldso.ld
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          -o "${ATTO_LDSO_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/ldso_start.S"
+          "${CMAKE_SOURCE_DIR}/user/ldso.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ldso_start.S"
+          "${CMAKE_SOURCE_DIR}/user/ldso.c"
+          "${CMAKE_SOURCE_DIR}/user/ldso.ld"
+  COMMENT "Building user ld-atto"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_LIBDYN_SO}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding
+          -fno-builtin
+          -fno-stack-protector
+          -fPIC
+          -mno-red-zone
+          -mno-sse
+          -mno-sse2
+          -mno-mmx
+          -mno-80387
+          -Wall
+          -Wextra
+          -Werror
+          -O2
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-shared
+          -Wl,--soname,libdyn.so
+          -Wl,--no-undefined
+          -o "${ATTO_LIBDYN_SO}"
+          "${CMAKE_SOURCE_DIR}/user/libdyn.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/libdyn.c"
+  COMMENT "Building libdyn.so"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_DYNTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -ffreestanding
+          -fno-builtin
+          -fno-stack-protector
+          -fPIC
+          -mno-red-zone
+          -mno-sse
+          -mno-sse2
+          -mno-mmx
+          -mno-80387
+          -Wall
+          -Wextra
+          -Werror
+          -O2
+          -nostdlib
+          -fuse-ld=lld
+          -Wl,-pie
+          -Wl,-dynamic-linker,/lib/ld-atto.so
+          -Wl,-e,_start
+          -Wl,--build-id=none
+          "${ATTO_LIBDYN_SO}"
+          -o "${ATTO_DYNTEST_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/dyntest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/dyntest.c"
+          "${ATTO_LIBDYN_SO}"
+  COMMENT "Building dyntest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_SH_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -982,6 +1145,8 @@ add_custom_command(
           "${ATTO_INITRAMFS_ROOT}/init"
   COMMAND "${CMAKE_COMMAND}" -E make_directory
           "${ATTO_INITRAMFS_ROOT}/bin"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory
+          "${ATTO_INITRAMFS_ROOT}/lib"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/sh"
@@ -1075,6 +1240,30 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DASH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dash"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_LDSO_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/lib/ld-atto.so"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_LIBDYN_SO}"
+          "${ATTO_INITRAMFS_ROOT}/lib/libdyn.so"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DYNTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/dyntest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MUSL_SYSROOT}/lib/libc.so"
+          "${ATTO_INITRAMFS_ROOT}/lib/libc.so"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MUSL_SYSROOT}/lib/libc.so"
+          "${ATTO_INITRAMFS_ROOT}/lib/ld-musl-x86_64.so.1"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MUSLHELLO_DYN_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/muslhello-dyn"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_ECHO_DYN_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/echo-dyn"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DASH_DYN_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/dash-dyn"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/install-iwlwifi-firmware.sh"
           "${ATTO_IWLWIFI_FIRMWARE}"
@@ -1117,6 +1306,12 @@ add_custom_command(
           "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_DASH_ELF}"
+          "${ATTO_LDSO_ELF}"
+          "${ATTO_LIBDYN_SO}"
+          "${ATTO_DYNTEST_ELF}"
+          "${ATTO_MUSLHELLO_DYN_ELF}"
+          "${ATTO_ECHO_DYN_ELF}"
+          "${ATTO_DASH_DYN_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM

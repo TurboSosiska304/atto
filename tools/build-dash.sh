@@ -5,8 +5,8 @@
 
 set -eu
 
-if [ "$#" -ne 4 ]; then
-  echo "usage: $0 <dash-src-dir> <build-dir> <sysroot-dir> <target-cc>" >&2
+if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
+  echo "usage: $0 <dash-src-dir> <build-dir> <sysroot-dir> <target-cc> [static|dynamic]" >&2
   exit 2
 fi
 
@@ -96,51 +96,103 @@ mkdir -p "$build"
     "$src/src/var.c"
 )
 
-# Compile dash as a static musl binary.
-"$target_cc" \
-  --target=x86_64-unknown-linux-gnu \
-  -static -no-pie -O2 -g -Wall \
-  -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f \
-  -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -DBSD=1 -DSHELL -DSMALL=1 -DHAVE_CONFIG_H \
-  -include "$build/config.h" \
-  -I"$build" -I"$src/src" -I"$src/src/bltin" \
-  -isystem "$sysroot/include" \
-  -nostdlib \
-  "$sysroot/lib/crt1.o" \
-  "$sysroot/lib/crti.o" \
-  "$src/src/alias.c" \
-  "$src/src/arith_yacc.c" \
-  "$src/src/arith_yylex.c" \
-  "$src/src/cd.c" \
-  "$src/src/error.c" \
-  "$src/src/eval.c" \
-  "$src/src/exec.c" \
-  "$src/src/expand.c" \
-  "$src/src/histedit.c" \
-  "$src/src/input.c" \
-  "$src/src/jobs.c" \
-  "$src/src/mail.c" \
-  "$src/src/main.c" \
-  "$src/src/memalloc.c" \
-  "$src/src/miscbltin.c" \
-  "$src/src/mystring.c" \
-  "$src/src/options.c" \
-  "$src/src/output.c" \
-  "$src/src/parser.c" \
-  "$src/src/redir.c" \
-  "$src/src/show.c" \
-  "$src/src/system.c" \
-  "$src/src/trap.c" \
-  "$src/src/var.c" \
-  "$src/src/bltin/printf.c" \
-  "$src/src/bltin/test.c" \
-  "$src/src/bltin/times.c" \
-  "$build/builtins.c" \
-  "$build/init.c" \
-  "$build/nodes.c" \
-  "$build/signames.c" \
-  "$build/syntax.c" \
-  "$sysroot/lib/libc.a" \
-  "$sysroot/lib/crtn.o" \
-  -o "$build/dash.elf"
+link_mode=${5:-static}
+crt1="$sysroot/lib/crt1.o"
 
+if [ "$link_mode" = "dynamic" ]; then
+  "$target_cc" \
+    --target=x86_64-unknown-linux-gnu \
+    -no-pie -O2 -g -Wall \
+    -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f \
+    -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -DBSD=1 -DSHELL -DSMALL=1 -DHAVE_CONFIG_H \
+    -include "$build/config.h" \
+    -I"$build" -I"$src/src" -I"$src/src/bltin" \
+    -isystem "$sysroot/include" \
+    -nostdlib \
+    -Wl,-dynamic-linker,/lib/ld-musl-x86_64.so.1 \
+    "$crt1" \
+    "$sysroot/lib/crti.o" \
+    "$src/src/alias.c" \
+    "$src/src/arith_yacc.c" \
+    "$src/src/arith_yylex.c" \
+    "$src/src/cd.c" \
+    "$src/src/error.c" \
+    "$src/src/eval.c" \
+    "$src/src/exec.c" \
+    "$src/src/expand.c" \
+    "$src/src/histedit.c" \
+    "$src/src/input.c" \
+    "$src/src/jobs.c" \
+    "$src/src/mail.c" \
+    "$src/src/main.c" \
+    "$src/src/memalloc.c" \
+    "$src/src/miscbltin.c" \
+    "$src/src/mystring.c" \
+    "$src/src/options.c" \
+    "$src/src/output.c" \
+    "$src/src/parser.c" \
+    "$src/src/redir.c" \
+    "$src/src/show.c" \
+    "$src/src/system.c" \
+    "$src/src/trap.c" \
+    "$src/src/var.c" \
+    "$src/src/bltin/printf.c" \
+    "$src/src/bltin/test.c" \
+    "$src/src/bltin/times.c" \
+    "$build/builtins.c" \
+    "$build/init.c" \
+    "$build/nodes.c" \
+    "$build/signames.c" \
+    "$build/syntax.c" \
+    -L"$sysroot/lib" \
+    -l:libc.so \
+    "$sysroot/lib/crtn.o" \
+    -o "$build/dash.elf"
+else
+  "$target_cc" \
+    --target=x86_64-unknown-linux-gnu \
+    -static -no-pie -O2 -g -Wall \
+    -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f \
+    -D_GNU_SOURCE -D_LARGEFILE64_SOURCE -DBSD=1 -DSHELL -DSMALL=1 -DHAVE_CONFIG_H \
+    -include "$build/config.h" \
+    -I"$build" -I"$src/src" -I"$src/src/bltin" \
+    -isystem "$sysroot/include" \
+    -nostdlib \
+    "$sysroot/lib/crt1.o" \
+    "$sysroot/lib/crti.o" \
+    "$src/src/alias.c" \
+    "$src/src/arith_yacc.c" \
+    "$src/src/arith_yylex.c" \
+    "$src/src/cd.c" \
+    "$src/src/error.c" \
+    "$src/src/eval.c" \
+    "$src/src/exec.c" \
+    "$src/src/expand.c" \
+    "$src/src/histedit.c" \
+    "$src/src/input.c" \
+    "$src/src/jobs.c" \
+    "$src/src/mail.c" \
+    "$src/src/main.c" \
+    "$src/src/memalloc.c" \
+    "$src/src/miscbltin.c" \
+    "$src/src/mystring.c" \
+    "$src/src/options.c" \
+    "$src/src/output.c" \
+    "$src/src/parser.c" \
+    "$src/src/redir.c" \
+    "$src/src/show.c" \
+    "$src/src/system.c" \
+    "$src/src/trap.c" \
+    "$src/src/var.c" \
+    "$src/src/bltin/printf.c" \
+    "$src/src/bltin/test.c" \
+    "$src/src/bltin/times.c" \
+    "$build/builtins.c" \
+    "$build/init.c" \
+    "$build/nodes.c" \
+    "$build/signames.c" \
+    "$build/syntax.c" \
+    "$sysroot/lib/libc.a" \
+    "$sysroot/lib/crtn.o" \
+    -o "$build/dash.elf"
+fi

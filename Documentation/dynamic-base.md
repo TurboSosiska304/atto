@@ -78,3 +78,21 @@ When `PT_INTERP` is present, the process starts at the interpreter entry and
 - Implement dynamic relocation handling in the musl dynamic linker path.
 - Add shared-library loading, `DT_NEEDED`, and `dlopen`.
 - Add ASLR and RELRO hardening.
+
+## Stage 1 (0.4.0 track)
+
+- musl is built with `--enable-shared` so the sysroot provides both `libc.a`
+  and `libc.so` (musl's shared libc is also its dynamic loader).
+- `ld-atto.so` (`user/ldso.c`, `user/ldso_start.S`, `user/ldso.ld`) is a small
+  userland ET_EXEC interpreter loaded by the kernel PT_INTERP path. It maps
+  DT_NEEDED DSOs, applies eager x86_64 relocations (RELATIVE, GLOB_DAT,
+  JUMP_SLOT, 64, DTPMOD64, DTPOFF64, TPOFF64), sets up a minimal static TLS
+  block for the main executable, and jumps to `AT_ENTRY`. Lazy binding and
+  symbol versioning are not implemented.
+- For musl-linked dynamic binaries the PT_INTERP is musl's own
+  `ld-musl-x86_64.so.1` (installed as a copy of `libc.so`), which handles musl
+  TLS/runtime requirements. The native `ld-atto.so` is validated by
+  `dyntest` + `libdyn.so` (`tools/dyn-userland-check.sh`).
+- The initramfs ships `/lib/ld-atto.so`, `/lib/libdyn.so`, `/lib/libc.so`,
+  `/lib/ld-musl-x86_64.so.1`, and dynamically linked `muslhello-dyn`,
+  `echo-dyn`, and `dash-dyn`.
