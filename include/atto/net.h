@@ -142,6 +142,7 @@ int net_dns_query(const char *name, uint32_t server, uint32_t *address);
 int net_dns_resolve_aaaa(const char *name, struct net_ipv6 *address);
 int net_dns_query_aaaa(const char *name, uint32_t server,
                        struct net_ipv6 *address);
+int net_inject_ra_packet(const uint8_t *packet, size_t length);
 
 void net_ipv6_make_link_local(struct net_ipv6 *address,
                               const uint8_t mac[NET_MAC_SIZE]);

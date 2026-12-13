@@ -172,6 +172,30 @@ void net_nd_input(struct net_device *device, const struct net_ipv6 *source,
 bool net_nd_resolve(struct net_device *device, const struct net_ipv6 *address,
                     uint8_t mac[NET_MAC_SIZE]);
 void net_nd_request(struct net_device *device, const struct net_ipv6 *address);
+void net_nd_send_rs(struct net_device *device);
+
+struct net_ra_info {
+  uint8_t cur_hop_limit;
+  bool managed;
+  bool other;
+  uint16_t router_lifetime;
+  uint32_t reachable_time;
+  uint32_t retrans_timer;
+  struct net_ipv6 prefix;
+  uint8_t prefix_len;
+  bool prefix_on_link;
+  bool prefix_autonomous;
+  uint32_t prefix_valid_lifetime;
+  uint32_t prefix_preferred_lifetime;
+  bool has_prefix;
+  struct net_ipv6 rdnss;
+  bool has_rdnss;
+};
+
+int net_nd_parse_ra(const uint8_t *packet, size_t length,
+                    struct net_ra_info *info);
+void net_nd_handle_ra(struct net_device *device, const struct net_ipv6 *source,
+                      const uint8_t *packet, size_t length);
 
 void net_icmpv6_input(struct net_device *device, const struct net_ipv6 *source,
                       const struct net_ipv6 *destination, const uint8_t *packet,

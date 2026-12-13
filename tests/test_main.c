@@ -78,6 +78,8 @@ void test_dns_parse_aaaa_response_ok(void);
 void test_dns_parse_aaaa_response_multiple_answers(void);
 void test_dns_parse_aaaa_response_truncated_and_malformed(void);
 void test_dns_parse_aaaa_response_no_aaaa(void);
+void test_nd_parse_ra_prefix_and_rdnss(void);
+void test_nd_parse_ra_rejects_malformed(void);
 
 void test_dhcp_build_discover_layout(void);
 void test_dhcp_parse_offer(void);
@@ -189,6 +191,8 @@ int main(void) {
   RUN_TEST(test_dns_parse_aaaa_response_multiple_answers);
   RUN_TEST(test_dns_parse_aaaa_response_truncated_and_malformed);
   RUN_TEST(test_dns_parse_aaaa_response_no_aaaa);
+  RUN_TEST(test_nd_parse_ra_prefix_and_rdnss);
+  RUN_TEST(test_nd_parse_ra_rejects_malformed);
 
   RUN_TEST(test_dhcp_build_discover_layout);
   RUN_TEST(test_dhcp_parse_offer);

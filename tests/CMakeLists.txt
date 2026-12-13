@@ -30,6 +30,7 @@ add_executable(atto-unit-tests
   test_acpi_sci.c
   test_dns_parse.c
   test_dns_aaaa.c
+  test_nd_ra.c
   test_dhcp_parse.c
   test_partition_parse.c
   test_ext2_bitmap.c
@@ -57,6 +58,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/drivers/i2c/hid_report.c
   ${ATTO_ROOT}/arch/x86_64/kernel/acpi_aml.c
   ${ATTO_ROOT}/net/dns_parse.c
+  ${ATTO_ROOT}/net/nd_parse.c
   ${ATTO_ROOT}/net/dhcp_parse.c
   ${ATTO_ROOT}/block/partition_parse.c
   ${ATTO_ROOT}/fs/ext2_bitmap.c

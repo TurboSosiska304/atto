@@ -146,6 +146,7 @@ void net_configure_default(void) {
   device->ipv6_gateway.bytes[14] = 0x00;
   device->ipv6_gateway.bytes[15] = 0x02;
   device->ipv6_enabled = true;
+  net_nd_send_rs(device);
 }
 
 static bool dhcp_tick_running;

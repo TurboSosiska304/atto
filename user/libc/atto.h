@@ -249,6 +249,7 @@ int dns_resolve6(const char *name, uint8_t address[16]);
 #define ATTO_WIFI_CMD_DIAG 2
 #define ATTO_WIFI_CMD_PATH 3
 int atto_wifi(int cmd);
+int net_inject_ra(const void *packet, unsigned int length);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int dns_query6(const char *name, uint32_t server, uint8_t address[16]);
 int fcntl(int fd, int cmd, long arg);

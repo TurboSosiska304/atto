@@ -120,7 +120,7 @@ void net_icmpv6_input(struct net_device *device, const struct net_ipv6 *source,
     return;
   }
 
-  if (type == 135 || type == 136) {
+  if (type == 134 || type == 135 || type == 136) {
     net_nd_input(device, source, destination, packet, length);
     return;
   }

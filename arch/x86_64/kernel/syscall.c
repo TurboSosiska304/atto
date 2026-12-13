@@ -1896,6 +1896,21 @@ static int64_t syscall_dns_query(const char *name, uint32_t server,
   return 0;
 }
 
+static int64_t syscall_net_inject_ra(const void *packet, uint64_t length) {
+  uint8_t buf[256];
+  int result;
+
+  if (packet == NULL || length < 16 || length > sizeof(buf))
+    return -EINVAL;
+  if (!valid_user_pointer(packet, length))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(buf, packet, (size_t)length);
+  cpu_clac();
+  result = net_inject_ra_packet(buf, (size_t)length);
+  return result;
+}
+
 static int64_t syscall_dns_query6(const char *name, uint32_t server,
                                   void *user_address) {
   char kernel_name[256];
@@ -3125,6 +3140,9 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_atto_dns_query6:
     ret = syscall_dns_query6((const char *)frame->arg1, (uint32_t)frame->arg2,
                              (void *)frame->arg3);
+    break;
+  case SYS_atto_net_inject_ra:
+    ret = syscall_net_inject_ra((const void *)frame->arg1, frame->arg2);
     break;
   case SYS_atto_dhcp:
     ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
