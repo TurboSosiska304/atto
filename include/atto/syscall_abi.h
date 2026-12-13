@@ -134,6 +134,7 @@
 #define SYS_atto_wifi 503
 #define SYS_atto_capget 507
 #define SYS_atto_capset 508
+#define SYS_atto_setfcap 509
 
 #define ATTO_WIFI_CMD_INIT 1
 #define ATTO_WIFI_CMD_DIAG 2

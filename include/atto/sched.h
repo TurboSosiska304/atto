@@ -55,6 +55,8 @@ void task_current_get_caps(uint64_t *effective, uint64_t *permitted,
                            uint64_t *inheritable);
 int task_current_set_caps(uint64_t effective, uint64_t permitted,
                           uint64_t inheritable);
+void task_exec_apply_caps(uint64_t effective, uint64_t permitted,
+                          uint64_t inheritable);
 int task_current_setgid(uint32_t gid);
 uint32_t task_pid(const struct task *task);
 uint32_t task_tid(const struct task *task);

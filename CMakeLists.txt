@@ -192,6 +192,7 @@ add_executable(atto.elf
   net/udp6.c
   init/main.c
   kernel/panic.c
+  kernel/capability.c
   kernel/sched.c
   kernel/printk.c
   lib/string.c

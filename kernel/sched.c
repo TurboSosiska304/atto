@@ -1074,6 +1074,22 @@ int task_current_set_caps(uint64_t effective, uint64_t permitted,
   return 0;
 }
 
+void task_exec_apply_caps(uint64_t effective, uint64_t permitted,
+                          uint64_t inheritable) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+  uint64_t bounding = atto_cap_bounding_set();
+
+  if (proc == NULL)
+    return;
+
+  spin_lock(&proc->lock);
+  proc->cap_permitted = permitted & bounding;
+  proc->cap_inheritable = inheritable & bounding;
+  proc->cap_effective = effective & proc->cap_permitted;
+  spin_unlock(&proc->lock);
+}
+
 static void fill_task_info(const struct task *task, struct task_info *out) {
   size_t index;
 

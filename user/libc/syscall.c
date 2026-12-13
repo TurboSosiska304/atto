@@ -81,6 +81,7 @@
 #define SYS_atto_wifi 503
 #define SYS_atto_capget 507
 #define SYS_atto_capset 508
+#define SYS_atto_setfcap 509
 
 static inline long syscall0(long n) {
   long ret;
@@ -276,6 +277,10 @@ int atto_capget(struct atto_cap_set *caps) {
 
 int atto_capset(const struct atto_cap_set *caps) {
   return (int)syscall1(SYS_atto_capset, (long)caps);
+}
+
+int atto_setfcap(const char *path, const struct atto_cap_set *caps) {
+  return (int)syscall2(SYS_atto_setfcap, (long)path, (long)caps);
 }
 
 int pipe(int fds[2]) {

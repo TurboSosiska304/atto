@@ -781,6 +781,20 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
   if (!user_load_program(path, &args, &cr3, &entry, &stack))
     return -ENOENT;
 
+  {
+    struct atto_file_cap file_cap;
+    const struct atto_file_cap *fc = NULL;
+    uint64_t new_e = 0;
+    uint64_t new_p = 0;
+    uint64_t new_i = 0;
+
+    if (cap_file_get(path, &file_cap))
+      fc = &file_cap;
+    cap_apply_exec(fc, task_current_cap_permitted(),
+                   task_current_cap_inheritable(), &new_e, &new_p, &new_i);
+    task_exec_apply_caps(new_e, new_p, new_i);
+  }
+
   old_cr3 = task_current_cr3();
   task_set_current_cr3(cr3);
   paging_switch(cr3);
@@ -3315,6 +3329,40 @@ void syscall_dispatch(struct syscall_frame *frame) {
         task_current_set_caps(caps.effective, caps.permitted, caps.inheritable);
     break;
   }
+  case SYS_atto_setfcap: {
+    char user_path[128];
+    char kernel_path[PATH_BUFFER_SIZE];
+    struct atto_file_cap cap;
+    struct atto_cap_set user_caps;
+
+    if (!task_current_has_cap(ATTO_CAP_SYS_ADMIN)) {
+      ret = -EPERM;
+      break;
+    }
+    if (!copy_user_string(user_path, (const char *)frame->arg1,
+                          sizeof(user_path))) {
+      ret = -EFAULT;
+      break;
+    }
+    if (!resolve_path(user_path, kernel_path, sizeof(kernel_path))) {
+      ret = -ENAMETOOLONG;
+      break;
+    }
+    if (!valid_user_pointer((const void *)frame->arg2, sizeof(user_caps))) {
+      ret = -EFAULT;
+      break;
+    }
+    cpu_stac();
+    memcpy(&user_caps, (const void *)frame->arg2, sizeof(user_caps));
+    cpu_clac();
+    memset(&cap, 0, sizeof(cap));
+    cap.permitted = user_caps.permitted;
+    cap.inheritable = user_caps.inheritable;
+    cap.effective = user_caps.effective != 0 ? 1 : 0;
+    ret = cap_file_set(kernel_path, &cap);
+    break;
+  }
+
   default:
     ret = -ENOSYS;
     break;

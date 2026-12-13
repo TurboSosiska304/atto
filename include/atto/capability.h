@@ -49,6 +49,27 @@ struct atto_cap_set {
   uint64_t inheritable;
 };
 
+/*
+ * File capability metadata. atto has no xattr support in its VFS, so file
+ * capabilities are stored in a small in-memory side table keyed by absolute
+ * path. The table can be populated at boot or via SYS_atto_setfcap (gated by
+ * CAP_SYS_ADMIN). This is intentionally explicit and documented, not a fake
+ * xattr implementation.
+ */
+struct atto_file_cap {
+  uint64_t permitted;
+  uint64_t inheritable;
+  uint8_t effective;
+};
+
+int cap_file_set(const char *path, const struct atto_file_cap *cap);
+bool cap_file_get(const char *path, struct atto_file_cap *cap);
+int cap_file_clear(const char *path);
+void cap_apply_exec(const struct atto_file_cap *file_cap,
+                    uint64_t old_permitted, uint64_t old_inheritable,
+                    uint64_t *new_effective, uint64_t *new_permitted,
+                    uint64_t *new_inheritable);
+
 static inline bool atto_cap_has(uint64_t set, unsigned int cap) {
   if (cap > ATTO_CAP_MAX_BIT)
     return false;

@@ -279,6 +279,7 @@ struct atto_cap_set {
 
 int atto_capget(struct atto_cap_set *caps);
 int atto_capset(const struct atto_cap_set *caps);
+int atto_setfcap(const char *path, const struct atto_cap_set *caps);
 int net_inject_ra(const void *packet, unsigned int length);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int dns_query6(const char *name, uint32_t server, uint8_t address[16]);
