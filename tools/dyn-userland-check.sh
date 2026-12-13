@@ -24,8 +24,14 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   sleep 2
   printf 'dash-dyn -c true\r'
   sleep 2
+  printf 'dash-dyn\n'
+  sleep 3
+  printf 'echo dash_noarg_ok\n'
+  sleep 2
+  printf 'exit\n'
+  sleep 2
   printf 'exit\r'
-} | "$(dirname "$0")/run-qemu.sh" "$iso" 45 "$log" || true
+} | "$(dirname "$0")/run-qemu.sh" "$iso" 60 "$log" || true
 
 for marker in \
   "ld-atto: loading" \
@@ -34,6 +40,7 @@ for marker in \
   "dyn: hello ok" \
   "musl hello ok" \
   "dyn echo ok" \
+  "dash_noarg_ok" \
   "atto: halting"; do
   if ! grep -q "$marker" "$log"; then
     echo "dyn-userland-check: missing marker: $marker" >&2

@@ -388,11 +388,13 @@ static void cmd_bg(const char *arg) {
   print_job(job, "running");
 }
 
-static void run_external(const char *cmd, const char *arg, int background) {
+static void run_external(const char *cmd, const char *arg, const char *arg2,
+                         int background) {
   char path[SH_LINE_MAX + 5];
-  char *argv[3];
+  char *argv[4];
   const char *prog;
   int pid;
+  int argc = 0;
 
   if (strchr(cmd, '/') != NULL) {
     prog = cmd;
@@ -410,9 +412,12 @@ static void run_external(const char *cmd, const char *arg, int background) {
     prog = path;
   }
 
-  argv[0] = (char *)prog;
-  argv[1] = (char *)arg;
-  argv[2] = NULL;
+  argv[argc++] = (char *)prog;
+  if (arg != NULL && arg[0] != '\0')
+    argv[argc++] = (char *)arg;
+  if (arg2 != NULL && arg2[0] != '\0')
+    argv[argc++] = (char *)arg2;
+  argv[argc] = NULL;
 
   pid = fork();
   if (pid < 0) {
@@ -589,7 +594,7 @@ static void run_line(char *line) {
       write_str("usage: wifi init|diag|path\n");
     }
   } else {
-    run_external(cmd, arg, background);
+    run_external(cmd, arg, arg2, background);
   }
 }
 
