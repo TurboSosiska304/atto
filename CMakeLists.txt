@@ -72,6 +72,8 @@ set(_ATTO_IWLWIFI_FW_DEP)
 if(ATTO_IWLWIFI_FIRMWARE)
   set(_ATTO_IWLWIFI_FW_DEP "${ATTO_IWLWIFI_FIRMWARE}")
 endif()
+set(ATTO_AO_SIG_POLICY "enforce" CACHE STRING "Default .ao signature policy: off|warn|enforce")
+
 option(ATTO_RUST_NET80211 "Build and link the experimental Rust net80211 leaf" OFF)
 set(ATTO_CARGO_EXECUTABLE "cargo" CACHE STRING "Cargo executable for Rust leaf modules")
 set(ATTO_CARGO_TOOLCHAIN "+1.98.1" CACHE STRING
@@ -182,6 +184,9 @@ add_executable(atto.elf
   kernel/printk.c
   lib/string.c
   lib/ao_modinfo.c
+  lib/ao_exports.c
+  lib/ao_sig.c
+  lib/ao_loader.c
   crypto/sha1.c
   crypto/sha256.c
   crypto/sha512.c
@@ -240,11 +245,20 @@ if(ATTO_ACPI_POWER)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_POWER=1)
 endif()
 
+if(ATTO_AO_SIG_POLICY STREQUAL "off")
+  set(_ATTO_AO_SIG_POLICY_DEFAULT "AO_SIG_OFF")
+elseif(ATTO_AO_SIG_POLICY STREQUAL "warn")
+  set(_ATTO_AO_SIG_POLICY_DEFAULT "AO_SIG_WARN")
+else()
+  set(_ATTO_AO_SIG_POLICY_DEFAULT "AO_SIG_ENFORCE")
+endif()
+
 target_compile_definitions(atto.elf PRIVATE
   ATTO_BUILD_COMMIT="${ATTO_GIT_COMMIT}"
   ATTO_BUILD_AML="${ATTO_BANNER_AML}"
   ATTO_BUILD_FW="${ATTO_BANNER_FW}"
-  ATTO_BUILD_RUST="${ATTO_BANNER_RUST}")
+  ATTO_BUILD_RUST="${ATTO_BANNER_RUST}"
+  ATTO_AO_SIG_POLICY_DEFAULT=${_ATTO_AO_SIG_POLICY_DEFAULT})
 
 target_include_directories(atto.elf PRIVATE
   "${CMAKE_SOURCE_DIR}/include"
@@ -1346,6 +1360,20 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DLTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dltest"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ao-build-module.sh"
+          "${CMAKE_BINARY_DIR}"
+          "${CMAKE_C_COMPILER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory
+          "${ATTO_INITRAMFS_ROOT}/mod"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${CMAKE_BINARY_DIR}/mod/hello.ao"
+          "${ATTO_INITRAMFS_ROOT}/mod/hello.ao"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${CMAKE_BINARY_DIR}/mod/hello-badsig.ao"
+          "${ATTO_INITRAMFS_ROOT}/mod/hello-badsig.ao"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${CMAKE_BINARY_DIR}/mod/hello-badmeta.ao"
+          "${ATTO_INITRAMFS_ROOT}/mod/hello-badmeta.ao"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/install-iwlwifi-firmware.sh"
           "${ATTO_IWLWIFI_FIRMWARE}"
@@ -1398,6 +1426,11 @@ add_custom_command(
           "${ATTO_LIBPLUGIN_SO}"
           "${ATTO_DLTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
+          "${CMAKE_SOURCE_DIR}/tools/ao-build-module.sh"
+          "${CMAKE_SOURCE_DIR}/tools/ao-mkmodinfo"
+          "${CMAKE_SOURCE_DIR}/tools/atto-sign"
+          "${CMAKE_SOURCE_DIR}/tools/keys/ao-test.key"
+          "${CMAKE_SOURCE_DIR}/modules/hello_ao/hello.c"
   COMMENT "Building initramfs"
   VERBATIM
 )

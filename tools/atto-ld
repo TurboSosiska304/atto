@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Produce a .ao from an ET_REL object plus metadata.
+# Usage: atto-ld -o out.ao --modinfo modinfo.bin input.o
+out="" modinfo="" input=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2;;
+    --modinfo) modinfo="$2"; shift 2;;
+    -*) echo "unknown arg: $1" >&2; exit 2;;
+    *) input="$1"; shift;;
+  esac
+done
+if [ -z "$out" ] || [ -z "$modinfo" ] || [ -z "$input" ]; then
+  echo "usage: atto-ld -o out.ao --modinfo modinfo.bin input.o" >&2
+  exit 2
+fi
+cp "$input" "$out"
+objcopy --add-section .atto.modinfo="$modinfo" --set-section-flags .atto.modinfo=noload,readonly "$out"
+echo "atto-ld: wrote $out"

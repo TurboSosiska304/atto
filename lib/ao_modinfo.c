@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/ao.h>
+#include <atto/crypto.h>
 #include <atto/errno.h>
 #include <atto/string.h>
 
@@ -537,4 +538,40 @@ int ao_modsig_parse(const void *buf, size_t len,
   *sig = p + sig_off;
   *payload_hash = p + payload_hash_off;
   return 0;
+}
+
+void ao_hash_elf_zeroed_sig(const void *elf, size_t elf_len, size_t sig_off,
+                                size_t sig_size,
+                                uint8_t out[ATTO_SHA256_DIGEST_LEN]) {
+  const uint8_t *p = (const uint8_t *)elf;
+  struct atto_sha256_ctx ctx;
+  static const uint8_t zeros[256];
+  size_t pos = 0;
+
+  atto_sha256_init(&ctx);
+  while (pos < elf_len) {
+    size_t chunk = elf_len - pos;
+
+    if (pos >= sig_off && pos < sig_off + sig_size) {
+      size_t remain = sig_off + sig_size - pos;
+
+      if (chunk > remain) {
+        chunk = remain;
+      }
+      while (chunk > 0) {
+        size_t z = chunk > sizeof(zeros) ? sizeof(zeros) : chunk;
+
+        atto_sha256_update(&ctx, zeros, z);
+        chunk -= z;
+        pos += z;
+      }
+      continue;
+    }
+    if (pos < sig_off && pos + chunk > sig_off) {
+      chunk = sig_off - pos;
+    }
+    atto_sha256_update(&ctx, p + pos, chunk);
+    pos += chunk;
+  }
+  atto_sha256_final(&ctx, out);
 }
