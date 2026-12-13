@@ -22,7 +22,7 @@ if [ ! -f "$build/config.mak" ]; then
   (cd "$build" && "$src/configure" \
     --prefix=/ \
     --syslibdir=/lib \
-    --disable-shared)
+    --enable-shared)
 fi
 
 make -C "$build" -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
