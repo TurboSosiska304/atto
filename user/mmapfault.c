@@ -4,6 +4,28 @@
 
 #include "libc/atto.h"
 
+static void print_long(long value) {
+  char digits[32];
+  size_t index = sizeof(digits);
+  unsigned long v;
+
+  if (value < 0) {
+    putchar('-');
+    v = (unsigned long)(-value);
+  } else {
+    v = (unsigned long)value;
+  }
+  if (v == 0) {
+    putchar('0');
+    return;
+  }
+  while (v > 0 && index > 0) {
+    digits[--index] = (char)('0' + (v % 10));
+    v /= 10;
+  }
+  write(1, digits + index, sizeof(digits) - index);
+}
+
 static void fail(const char *msg) {
   puts(msg);
   exit(1);
@@ -19,13 +41,6 @@ static int streq(const char *a, const char *b) {
   return *a == *b;
 }
 
-static void fill(char *buf, size_t size, char base) {
-  size_t i;
-
-  for (i = 0; i < size; i++)
-    buf[i] = (char)(base + (char)(i % 23));
-}
-
 static int check_pattern(const char *buf, size_t size, char base) {
   size_t i;
 
@@ -38,8 +53,8 @@ static int check_pattern(const char *buf, size_t size, char base) {
 
 int main(int argc, char **argv, char **envp) {
   const char *path = "/mnt/mmapfault.txt";
-  char buf[8192];
-  char readback[8192];
+  static char buf[8192];
+  static char readback[8192];
   int fd;
   long n;
   char *p;
@@ -49,23 +64,31 @@ int main(int argc, char **argv, char **envp) {
   if (argc > 1 && argv[1] != NULL && argv[1][0] != '\0')
     path = argv[1];
 
-  fill(buf, sizeof(buf), 'A');
-  fd = open(path, O_CREAT | O_RDWR, 0644);
+  fd = open(path, O_RDONLY, 0);
   if (fd < 0)
-    fail("mmapfault: open create");
-  n = (long)write(fd, buf, sizeof(buf));
-  if (n != (long)sizeof(buf))
-    fail("mmapfault: write file");
+    fail("mmapfault: open seed");
+  {
+    size_t got = 0;
+
+    while (got < sizeof(buf)) {
+      n = (long)read(fd, buf + got, sizeof(buf) - got);
+      if (n <= 0)
+        fail("mmapfault: read seed");
+      got += (size_t)n;
+    }
+  }
   if (close(fd) < 0)
-    fail("mmapfault: close create");
+    fail("mmapfault: close seed");
 
   fd = open(path, O_RDONLY, 0);
   if (fd < 0)
     fail("mmapfault: open ro");
 
   p = (char *)mmap(0, sizeof(buf), PROT_READ, MAP_PRIVATE, fd, 0);
-  if ((long)p < 0)
-    fail("mmapfault: mmap ro");
+  if ((long)p < 0) {
+    print_long((long)p);
+    fail(" mmapfault: mmap ro");
+  }
   if (p[0] != 'A')
     fail("mmapfault: page0");
   if (p[4096] != (char)('A' + (char)(4096 % 23)))
@@ -103,9 +126,16 @@ int main(int argc, char **argv, char **envp) {
   fd = open(path, O_RDONLY, 0);
   if (fd < 0)
     fail("mmapfault: reopen");
-  n = (long)read(fd, readback, sizeof(readback));
-  if (n != (long)sizeof(readback))
-    fail("mmapfault: readback len");
+  {
+    size_t got = 0;
+
+    while (got < sizeof(readback)) {
+      n = (long)read(fd, readback + got, sizeof(readback) - got);
+      if (n <= 0)
+        fail("mmapfault: readback len");
+      got += (size_t)n;
+    }
+  }
   if (!check_pattern(readback, sizeof(readback), 'A'))
     fail("mmapfault: file changed");
   if (close(fd) < 0)

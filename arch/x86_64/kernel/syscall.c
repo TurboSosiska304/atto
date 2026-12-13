@@ -2355,10 +2355,12 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     return -EINVAL;
   if (!anonymous) {
     file = task_get_file((int)fd);
-    if (file == NULL)
+    if (file == NULL) {
       return -EBADF;
-    if ((file->flags & FILE_READ) == 0)
+    }
+    if ((file->flags & FILE_READ) == 0) {
       return -EACCES;
+    }
     if (file->type == FILE_GPU) {
       gpu = true;
       if (!is_shared)
@@ -2385,8 +2387,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     map_addr = task_current_mmap_next();
   }
   if (map_addr + pages * ATTO_PAGE_SIZE < map_addr ||
-      map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT)
+      map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT) {
     return -ENOMEM;
+  }
   {
     uint64_t as_limit = task_rlimit_cur(RLIMIT_AS);
 
@@ -2398,8 +2401,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
 
       if (cur_brk > base)
         brk_used = cur_brk - base;
-      if (req > as_limit || brk_used > as_limit - req)
+      if (req > as_limit || brk_used > as_limit - req) {
         return -ENOMEM;
+      }
     }
   }
   if ((prot & LINUX_PROT_READ) != 0)
@@ -2420,8 +2424,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     vma_flags |= VMA_FLAG_FILE;
 
   mm = task_current_mm();
-  if (mm == NULL)
+  if (mm == NULL) {
     return -ENOMEM;
+  }
 
   /*
    * File-backed VFS/block mappings are demand-paged: reserve the range and
@@ -2429,9 +2434,14 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
    * mappings stay eager to keep the change bounded.
    */
   if (!anonymous && !gpu) {
-    if (vma_add(mm, map_addr, map_addr + pages * ATTO_PAGE_SIZE, vma_prot,
-                vma_flags, file, offset) < 0)
-      return -ENOMEM;
+    {
+      int added = vma_add(mm, map_addr, map_addr + pages * ATTO_PAGE_SIZE,
+                          vma_prot, vma_flags, file, offset);
+
+      if (added < 0) {
+        return -ENOMEM;
+      }
+    }
     if (addr == 0)
       task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
     return (int64_t)map_addr;

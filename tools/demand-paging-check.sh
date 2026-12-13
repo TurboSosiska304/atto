@@ -53,6 +53,15 @@ PY
 dd if="$image" of="$part" bs=512 skip=2048 >/dev/null 2>&1
 mke2fs -q -F -b 1024 -I 128 -t ext2 "$part" >/dev/null 2>&1
 debugfs -w -R "rm /lost+found" "$part" >/dev/null 2>&1 || true
+seed=$(mktemp)
+python3 - "$seed" <<'PYDATA'
+import sys
+
+with open(sys.argv[1], "wb") as f:
+    f.write(bytes((ord("A") + (i % 23)) & 0xff for i in range(8192)))
+PYDATA
+debugfs -w -R "write $seed /mmapfault.txt" "$part" >/dev/null 2>&1
+rm -f "$seed"
 dd if="$part" of="$image" bs=512 seek=2048 conv=notrunc >/dev/null 2>&1
 
 {
