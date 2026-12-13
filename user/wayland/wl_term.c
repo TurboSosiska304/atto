@@ -14,9 +14,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define W 320
-#define H 200
-#define PATH "/tmp/wlterm.buf"
+#define W 160
+#define H 100
+#define PATH "/wlterm.buf"
 
 static uint32_t pix[W * H];
 static char line[64];
@@ -76,9 +76,16 @@ static void draw(void) {
 
 static void save(void) {
   int fd = open(PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  size_t off = 0;
+  size_t len = sizeof(pix);
   if (fd < 0)
     return;
-  (void)write(fd, pix, sizeof(pix));
+  while (off < len) {
+    ssize_t w = write(fd, (const uint8_t *)pix + off, len - off);
+    if (w <= 0)
+      break;
+    off += (size_t)w;
+  }
   close(fd);
 }
 
@@ -139,26 +146,26 @@ int main(void) {
   wl_send(&m, fd);
   /* create surface */
   wl_msg_init(&m, 3, WL_COMPOSITOR_CREATE_SURFACE);
-  wl_msg_put_u32(&m, 10);
+  wl_msg_put_u32(&m, 110);
   wl_send(&m, fd);
   /* get xdg surface */
   wl_msg_init(&m, 6, XDG_WM_BASE_GET_XDG_SURFACE);
-  wl_msg_put_u32(&m, 11);
-  wl_msg_put_u32(&m, 10);
+  wl_msg_put_u32(&m, 111);
+  wl_msg_put_u32(&m, 110);
   wl_send(&m, fd);
   /* get toplevel */
-  wl_msg_init(&m, 11, XDG_SURFACE_GET_TOPLEVEL);
-  wl_msg_put_u32(&m, 12);
+  wl_msg_init(&m, 111, XDG_SURFACE_GET_TOPLEVEL);
+  wl_msg_put_u32(&m, 112);
   wl_send(&m, fd);
   /* create pool (deviation: path string instead of fd) */
   wl_msg_init(&m, 4, WL_SHM_CREATE_POOL);
-  wl_msg_put_u32(&m, 30);
+  wl_msg_put_u32(&m, 130);
   wl_msg_put_str(&m, PATH);
   wl_msg_put_u32(&m, (uint32_t)sizeof(pix));
   wl_send(&m, fd);
   /* create buffer */
-  wl_msg_init(&m, 30, WL_SHM_POOL_CREATE_BUFFER);
-  wl_msg_put_u32(&m, 20);
+  wl_msg_init(&m, 130, WL_SHM_POOL_CREATE_BUFFER);
+  wl_msg_put_u32(&m, 120);
   wl_msg_put_u32(&m, 0);
   wl_msg_put_i32(&m, W);
   wl_msg_put_i32(&m, H);
@@ -167,7 +174,7 @@ int main(void) {
   wl_send(&m, fd);
   /* get keyboard */
   wl_msg_init(&m, 5, WL_SEAT_GET_KEYBOARD);
-  wl_msg_put_u32(&m, 50);
+  wl_msg_put_u32(&m, 150);
   wl_send(&m, fd);
 
   draw();

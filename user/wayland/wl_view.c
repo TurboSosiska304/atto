@@ -11,7 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define PATH "/tmp/wlview.buf"
+#define PATH "/wlview.buf"
 
 static uint32_t *pix;
 static int W, H;
@@ -109,9 +109,16 @@ static int load_ppm(const char *name) {
 
 static void save(void) {
   int fd = open(PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  size_t off = 0;
+  size_t len = (size_t)W * (size_t)H * 4;
   if (fd < 0)
     return;
-  (void)write(fd, pix, (size_t)W * (size_t)H * 4);
+  while (off < len) {
+    ssize_t w = write(fd, (const uint8_t *)pix + off, len - off);
+    if (w <= 0)
+      break;
+    off += (size_t)w;
+  }
   close(fd);
 }
 

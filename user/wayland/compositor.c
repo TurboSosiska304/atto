@@ -46,10 +46,17 @@ struct atto_gpu_handle {
 struct surface {
   uint32_t id;
   uint32_t buf_id;
-  int32_t x, y, w, h;
-  char shm_path[128];
-  uint32_t shm_offset;
-  uint32_t shm_stride;
+  int32_t x;
+  int32_t y;
+};
+
+struct wl_buffer {
+  uint32_t id;
+  int32_t w;
+  int32_t h;
+  uint32_t stride;
+  uint32_t offset;
+  char path[128];
 };
 
 static int g_gpu_fd = -1;
@@ -59,6 +66,7 @@ static int g_client = -1;
 static uint32_t g_next_serial = 1;
 static uint32_t g_kbd_id;
 static struct surface g_surfaces[8];
+static struct wl_buffer g_buffers[8];
 static char g_pool_path[128];
 static uint32_t g_pool_id;
 
@@ -165,7 +173,7 @@ static void send_msg(struct wl_msg *m) {
   (void)send_all(g_client, m->buf, m->len);
 }
 static void post_global(uint32_t name, const char *iface, uint32_t ver) {
-  struct wl_msg m;
+  static struct wl_msg m;
   wl_msg_init(&m, 2, WL_REGISTRY_GLOBAL);
   wl_msg_put_u32(&m, name);
   wl_msg_put_str(&m, iface);
@@ -183,6 +191,9 @@ static struct surface *find_surface(uint32_t id) {
 static struct surface *alloc_surface(uint32_t id) {
   size_t i;
   int n = 0;
+  struct surface *existing = find_surface(id);
+  if (existing != NULL)
+    return existing;
   for (i = 0; i < 8; i++)
     if (g_surfaces[i].id != 0)
       n++;
@@ -190,9 +201,31 @@ static struct surface *alloc_surface(uint32_t id) {
     if (g_surfaces[i].id == 0) {
       memset(&g_surfaces[i], 0, sizeof(g_surfaces[i]));
       g_surfaces[i].id = id;
-      g_surfaces[i].x = 40 + n * 340;
+      g_surfaces[i].x = 40 + n * 320;
       g_surfaces[i].y = 40;
       return &g_surfaces[i];
+    }
+  return NULL;
+}
+
+static struct wl_buffer *find_buffer(uint32_t id) {
+  size_t i;
+  for (i = 0; i < 8; i++)
+    if (g_buffers[i].id == id)
+      return &g_buffers[i];
+  return NULL;
+}
+
+static struct wl_buffer *alloc_buffer(uint32_t id) {
+  size_t i;
+  struct wl_buffer *existing = find_buffer(id);
+  if (existing != NULL)
+    return existing;
+  for (i = 0; i < 8; i++)
+    if (g_buffers[i].id == 0) {
+      memset(&g_buffers[i], 0, sizeof(g_buffers[i]));
+      g_buffers[i].id = id;
+      return &g_buffers[i];
     }
   return NULL;
 }
@@ -203,46 +236,57 @@ static void compose(void) {
   fb_text(8, 8, "atto wayland", 0x00e0e0e0U, 0x00101820U);
   for (i = 0; i < 8; i++) {
     struct surface *s = &g_surfaces[i];
+    struct wl_buffer *b;
     int fd;
-    struct stat st;
     uint8_t *buf;
     ssize_t n;
-    int32_t y, x;
-    if (s->id == 0 || s->shm_path[0] == '\0' || s->w <= 0 || s->h <= 0)
+    int32_t y;
+    int32_t x;
+    size_t want;
+    size_t got;
+
+    if (s->id == 0 || s->buf_id == 0)
       continue;
-    fd = open(s->shm_path, O_RDONLY);
+    b = find_buffer(s->buf_id);
+    if (b == NULL || b->path[0] == '\0' || b->w <= 0 || b->h <= 0)
+      continue;
+    want = (size_t)b->offset + (size_t)b->h * (size_t)b->stride;
+    fd = open(b->path, O_RDONLY);
     if (fd < 0)
       continue;
-    if (fstat(fd, &st) < 0 || st.st_size <= 0) {
+    buf = (uint8_t *)malloc(want);
+    if (buf == NULL) {
       close(fd);
       continue;
     }
-    buf = (uint8_t *)malloc((size_t)st.st_size);
-    if (!buf) {
-      close(fd);
-      continue;
+    got = 0;
+    while (got < want) {
+      ssize_t rr = read(fd, buf + got, want - got);
+      if (rr <= 0)
+        break;
+      got += (size_t)rr;
     }
-    n = read(fd, buf, (size_t)st.st_size);
     close(fd);
+    n = (ssize_t)got;
     if (n <= 0) {
       free(buf);
       continue;
     }
-    for (y = 0; y < s->h; y++) {
+    for (y = 0; y < b->h; y++) {
       int32_t dy = s->y + y;
       if (dy < 0 || (uint32_t)dy >= g_h)
         continue;
-      for (x = 0; x < s->w; x++) {
+      for (x = 0; x < b->w; x++) {
         int32_t dx = s->x + x;
-        size_t off = (size_t)s->shm_offset + (size_t)y * (size_t)s->shm_stride +
-                     (size_t)x * 4;
+        size_t off =
+            (size_t)b->offset + (size_t)y * (size_t)b->stride + (size_t)x * 4U;
         uint32_t px;
         if (dx < 0 || (uint32_t)dx >= g_w)
           continue;
         if (off + 4 > (size_t)n)
           continue;
         memcpy(&px, buf + off, 4);
-        g_fb[(uint32_t)dy * g_pitch_pixels + (uint32_t)dx] = px;
+        g_fb[(uint32_t)dy * g_pitch_pixels + (uint32_t)dx] = px | 0xff000000U;
       }
     }
     free(buf);
@@ -252,7 +296,7 @@ static void compose(void) {
 
 static void handle_message(uint32_t obj, uint16_t op, const uint8_t *p,
                            uint32_t size) {
-  struct wl_msg m;
+  static struct wl_msg m;
   (void)size;
   if (obj == WL_DISPLAY_ID && op == WL_DISPLAY_GET_REGISTRY) {
     post_global(WL_NAME_COMPOSITOR, "wl_compositor", 4);
@@ -308,13 +352,13 @@ static void handle_message(uint32_t obj, uint16_t op, const uint8_t *p,
     return;
   }
   /* compositor.create_surface */
-  if (op == WL_COMPOSITOR_CREATE_SURFACE && obj != 2 && obj != WL_DISPLAY_ID) {
+  if (obj == 3 && op == WL_COMPOSITOR_CREATE_SURFACE) {
     uint32_t new_id = wl_rd_u32(p);
     alloc_surface(new_id);
     return;
   }
   /* seat.get_keyboard */
-  if (op == WL_SEAT_GET_KEYBOARD) {
+  if (obj == 5 && op == WL_SEAT_GET_KEYBOARD) {
     uint32_t kid = wl_rd_u32(p);
     g_kbd_id = kid;
     wl_msg_init(&m, kid, WL_KEYBOARD_KEYMAP);
@@ -324,11 +368,12 @@ static void handle_message(uint32_t obj, uint16_t op, const uint8_t *p,
     send_msg(&m);
     return;
   }
-  /* seat.get_pointer */ if (op == WL_SEAT_GET_POINTER)
+  /* seat.get_pointer */
+  if (obj == 5 && op == WL_SEAT_GET_POINTER)
     return;
   /* shm.create_pool: new_id, path(string), size(u32) -- DEVIATION: path string
    * instead of fd */
-  if (op == WL_SHM_CREATE_POOL) {
+  if (obj == 4 && op == WL_SHM_CREATE_POOL) {
     uint32_t new_id = wl_rd_u32(p);
     uint32_t slen = wl_rd_u32(p + 4);
     uint32_t n = slen;
@@ -340,52 +385,30 @@ static void handle_message(uint32_t obj, uint16_t op, const uint8_t *p,
     return;
   }
   /* shm_pool.create_buffer: new_id, offset, w, h, stride, format */
-  if (op == WL_SHM_POOL_CREATE_BUFFER || (obj == g_pool_id && op == 0)) {
+  if ((obj == g_pool_id || obj == 30 || obj == 130) &&
+      op == WL_SHM_POOL_CREATE_BUFFER) {
     uint32_t new_id = wl_rd_u32(p);
     uint32_t off = wl_rd_u32(p + 4);
-    int32_t w = wl_rd_i32(p + 8);
-    int32_t h = wl_rd_i32(p + 12);
-    int32_t stride = wl_rd_i32(p + 16); /* format ignored */
+    int32_t bw = wl_rd_i32(p + 8);
+    int32_t bh = wl_rd_i32(p + 12);
+    int32_t stride = wl_rd_i32(p + 16);
+    struct wl_buffer *b = alloc_buffer(new_id);
     (void)wl_rd_u32(p + 20);
-    /* attach buffer info to the first surface that has no buffer yet, or store
-     * globally */
-    /* we encode buffer as a surface association by storing in a static: use buf
-     * id as index hack */
-    /* simpler: store on surface 0 if exists */
-    size_t i;
-    for (i = 0; i < 8; i++) {
-      if (g_surfaces[i].id != 0 && g_surfaces[i].w == 0) {
-        g_surfaces[i].buf_id = new_id;
-        g_surfaces[i].shm_offset = off;
-        g_surfaces[i].w = w;
-        g_surfaces[i].h = h;
-        g_surfaces[i].shm_stride = (uint32_t)stride;
-        strncpy(g_surfaces[i].shm_path, g_pool_path,
-                sizeof(g_surfaces[i].shm_path) - 1);
-        break;
-      }
-    }
-    /* also try any surface */ if (i == 8) {
-      for (i = 0; i < 8; i++) {
-        if (g_surfaces[i].id != 0) {
-          g_surfaces[i].buf_id = new_id;
-          g_surfaces[i].shm_offset = off;
-          g_surfaces[i].w = w;
-          g_surfaces[i].h = h;
-          g_surfaces[i].shm_stride = (uint32_t)stride;
-          strncpy(g_surfaces[i].shm_path, g_pool_path,
-                  sizeof(g_surfaces[i].shm_path) - 1);
-          break;
-        }
-      }
+    if (b != NULL) {
+      b->offset = off;
+      b->w = bw;
+      b->h = bh;
+      b->stride = (uint32_t)stride;
+      strncpy(b->path, g_pool_path, sizeof(b->path) - 1);
+      b->path[sizeof(b->path) - 1] = '\0';
     }
     return;
   }
-  /* xdg_wm_base.get_xdg_surface */ if (op == XDG_WM_BASE_GET_XDG_SURFACE)
+  /* xdg_wm_base.get_xdg_surface / pong */
+  if (obj == 6 && (op == XDG_WM_BASE_GET_XDG_SURFACE || op == XDG_WM_BASE_PONG))
     return;
-  /* xdg_wm_base.pong */ if (op == XDG_WM_BASE_PONG)
-    return;
-  /* xdg_surface.get_toplevel */ if (op == XDG_SURFACE_GET_TOPLEVEL) {
+  /* xdg_surface.get_toplevel */
+  if ((obj == 11 || obj == 111) && op == XDG_SURFACE_GET_TOPLEVEL) {
     uint32_t top = wl_rd_u32(p);
     uint32_t serial = g_next_serial++;
     wl_msg_init(&m, obj, XDG_SURFACE_CONFIGURE);
@@ -398,36 +421,40 @@ static void handle_message(uint32_t obj, uint16_t op, const uint8_t *p,
     send_msg(&m);
     return;
   }
-  /* xdg_surface.ack_configure */ if (op == XDG_SURFACE_ACK_CONFIGURE)
+  /* xdg_surface.ack_configure */
+  if ((obj == 11 || obj == 111) && op == XDG_SURFACE_ACK_CONFIGURE)
     return;
-  /* xdg_toplevel.set_title/set_app_id */ if (op == XDG_TOPLEVEL_SET_TITLE ||
-                                              op == 1)
+  /* xdg_toplevel.set_title/set_app_id */
+  if ((obj == 12 || obj == 112) && (op == XDG_TOPLEVEL_SET_TITLE || op == 1))
     return;
-  /* surface.attach */ if (op == WL_SURFACE_ATTACH) {
+  /* surface.attach */
+  if ((obj == 10 || obj == 110) && op == WL_SURFACE_ATTACH) {
     uint32_t buf = wl_rd_u32(p);
-    struct surface *s = find_surface(obj);
-    if (s) {
-      s->buf_id = buf;
-    }
+    struct surface *surf = find_surface(obj);
+    if (surf != NULL)
+      surf->buf_id = buf;
     return;
   }
-  /* surface.commit */ if (op == WL_SURFACE_COMMIT) {
+  /* surface.commit */
+  if ((obj == 10 || obj == 110) && op == WL_SURFACE_COMMIT) {
     compose();
     {
-      struct surface *s = find_surface(obj);
-      if (s && s->buf_id) {
-        wl_msg_init(&m, s->buf_id, WL_BUFFER_RELEASE);
+      struct surface *surf = find_surface(obj);
+      if (surf != NULL && surf->buf_id != 0) {
+        wl_msg_init(&m, surf->buf_id, WL_BUFFER_RELEASE);
         send_msg(&m);
       }
     }
     return;
   }
-  /* surface.damage */ if (op == WL_SURFACE_DAMAGE || op == 9)
+  /* surface.damage */
+  if ((obj == 10 || obj == 110) && (op == WL_SURFACE_DAMAGE || op == 9))
     return;
-  /* surface.destroy */ if (op == WL_SURFACE_DESTROY) {
-    struct surface *s = find_surface(obj);
-    if (s)
-      memset(s, 0, sizeof(*s));
+  /* surface.destroy */
+  if ((obj == 10 || obj == 110) && op == WL_SURFACE_DESTROY) {
+    struct surface *surf = find_surface(obj);
+    if (surf != NULL)
+      memset(surf, 0, sizeof(*surf));
     return;
   }
   /* buffer.destroy */ if (op == WL_BUFFER_DESTROY)
@@ -450,8 +477,6 @@ static void drop_client(int idx) {
     g_client = -1;
   g_client = -1;
 }
-
-
 
 int main(void) {
   int sfd;
@@ -519,8 +544,8 @@ int main(void) {
       fflush(stdout);
     }
     /* reply path: sendto peer */
-    /* g_client is sfd; send_msg uses write() which won't work for unconnected UDP.
-       So connect the socket to last peer for replies. */
+    /* g_client is sfd; send_msg uses write() which won't work for unconnected
+       UDP. So connect the socket to last peer for replies. */
     if (have_peer)
       connect(sfd, (struct sockaddr *)&peer, peer_len);
     g_client = sfd;
