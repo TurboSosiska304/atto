@@ -148,6 +148,9 @@ void test_aslr_layout_fallback_on_zero_seed(void);
 void test_debugfs_root_lookup(void);
 void test_debugfs_file_lookup(void);
 void test_debugfs_lookup_rejects_unknown(void);
+void test_cap_bits(void);
+void test_cap_bounding_set(void);
+void test_rlimit_constants(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -287,6 +290,10 @@ int main(void) {
   RUN_TEST(test_aslr_prng_nonzero);
   RUN_TEST(test_aslr_layout_aligned_and_in_range);
   RUN_TEST(test_aslr_layout_fallback_on_zero_seed);
+
+  RUN_TEST(test_cap_bits);
+  RUN_TEST(test_cap_bounding_set);
+  RUN_TEST(test_rlimit_constants);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

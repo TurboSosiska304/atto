@@ -45,6 +45,7 @@ add_executable(atto-unit-tests
   test_aslr.c
   test_wl_proto.c
   test_page_cache.c
+  test_security.c
   ${ATTO_ROOT}/drivers/net/wifi_sim_proto.c
   ${ATTO_ROOT}/crypto/sha1.c
   ${ATTO_ROOT}/crypto/sha256.c

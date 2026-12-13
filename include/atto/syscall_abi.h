@@ -78,6 +78,7 @@
 #define SYS_fchown 93
 #define SYS_umask 95
 #define SYS_gettimeofday 96
+#define SYS_getrlimit 97
 #define SYS_getuid 102
 #define SYS_getgid 104
 #define SYS_setuid 105
@@ -90,7 +91,10 @@
 #define SYS_getpgrp 111
 #define SYS_setsid 112
 #define SYS_getsid 124
+#define SYS_getresuid 118
+#define SYS_getresgid 120
 #define SYS_rt_sigpending 127
+#define SYS_setrlimit 160
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
 #define SYS_futex 202
@@ -130,6 +134,9 @@
 #define SYS_atto_net_inject_ra 506
 #define SYS_atto_dhcp 502
 #define SYS_atto_wifi 503
+#define SYS_atto_capget 507
+#define SYS_atto_capset 508
+#define SYS_atto_setfcap 509
 
 #define ATTO_WIFI_CMD_INIT 1
 #define ATTO_WIFI_CMD_DIAG 2

@@ -194,6 +194,8 @@ add_executable(atto.elf
   net/udp6.c
   init/main.c
   kernel/panic.c
+  kernel/capability.c
+  kernel/stack_protector.c
   kernel/sched.c
   kernel/printk.c
   kernel/workqueue.c
@@ -291,7 +293,7 @@ target_include_directories(atto.elf PRIVATE
 target_compile_options(atto.elf PRIVATE
   -ffreestanding
   -fno-builtin
-  -fno-stack-protector
+  -fstack-protector-strong
   -fPIE
   -fvisibility=hidden
   -fno-omit-frame-pointer
@@ -441,6 +443,7 @@ set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
+set(ATTO_SECURITYTEST_ELF "${CMAKE_BINARY_DIR}/securitytest.elf")
 set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
 set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
@@ -1333,6 +1336,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_SECURITYTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SECURITYTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/securitytest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/securitytest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user securitytest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_MMAPFILE_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1632,6 +1650,9 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/abitest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SECURITYTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/securitytest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MMAPFILE_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/mmapfile"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1746,6 +1767,7 @@ add_custom_command(
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_KMSTEST_ELF}"
           "${ATTO_CACHETEST_ELF}"
+          "${ATTO_SECURITYTEST_ELF}"
           "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"

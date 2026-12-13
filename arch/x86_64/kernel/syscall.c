@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/block.h>
+#include <atto/capability.h>
 #include <atto/compiler.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
@@ -16,6 +17,7 @@
 #include <atto/phys.h>
 #include <atto/pipe.h>
 #include <atto/printk.h>
+#include <atto/rlimit.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
 #include <atto/smp.h>
@@ -536,7 +538,8 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   if (vfs_type_of(node) == VFS_DIR && (access & VFS_ACCESS_WRITE) != 0)
     return -EISDIR;
 
-  if (!vfs_access(node, task_current_uid(), task_current_gid(), access))
+  if (!vfs_access(node, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(), access))
     return -EACCES;
   if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
     return -EROFS;
@@ -628,9 +631,15 @@ static int64_t syscall_close(uint64_t fd) {
 }
 
 static int64_t syscall_fork(struct syscall_frame *frame) {
-  uint64_t child_cr3 = paging_copy_address_space(task_current_cr3());
+  uint64_t nproc = task_rlimit_cur(RLIMIT_NPROC);
+  uint64_t child_cr3;
   struct user_context context;
   struct task *child;
+
+  if (nproc != RLIM_INFINITY && (uint64_t)task_rlimit_count_proc() >= nproc)
+    return -EAGAIN;
+
+  child_cr3 = paging_copy_address_space(task_current_cr3());
 
   if (child_cr3 == 0) {
     return -ENOMEM;
@@ -770,7 +779,7 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
     return -ENOENT;
 
   if (!vfs_access(node, task_current_uid(), task_current_gid(),
-                  VFS_ACCESS_EXEC))
+                  task_current_cap_effective(), VFS_ACCESS_EXEC))
     return -EACCES;
 
   if (!fill_user_args(&args, path, (const char *const *)frame->arg2,
@@ -778,6 +787,20 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
     return -E2BIG;
   if (!user_load_program(path, &args, &cr3, &entry, &stack))
     return -ENOENT;
+
+  {
+    struct atto_file_cap file_cap;
+    const struct atto_file_cap *fc = NULL;
+    uint64_t new_e = 0;
+    uint64_t new_p = 0;
+    uint64_t new_i = 0;
+
+    if (cap_file_get(path, &file_cap))
+      fc = &file_cap;
+    cap_apply_exec(fc, task_current_cap_permitted(),
+                   task_current_cap_inheritable(), &new_e, &new_p, &new_i);
+    task_exec_apply_caps(new_e, new_p, new_i);
+  }
 
   old_cr3 = task_current_cr3();
   task_set_current_cr3(cr3);
@@ -849,6 +872,7 @@ static int64_t syscall_mkdir(const char *path, uint64_t mode) {
   if (parent == NULL)
     return -ENOENT;
   if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(),
                   VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
     return -EACCES;
 
@@ -880,6 +904,7 @@ static int64_t syscall_unlink(const char *path) {
   if (parent == NULL)
     return -ENOENT;
   if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(),
                   VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
     return -EACCES;
 
@@ -1973,12 +1998,16 @@ static int64_t syscall_clone(struct syscall_frame *frame) {
   context.r9 = frame->arg6;
 
   if ((flags & LINUX_CLONE_THREAD) == 0) {
-    uint64_t child_cr3 = paging_copy_address_space(task_current_cr3());
+    uint64_t nproc = task_rlimit_cur(RLIMIT_NPROC);
+    uint64_t child_cr3;
     struct task *child;
 
     (void)ptid;
     (void)ctid;
     (void)tls;
+    if (nproc != RLIM_INFINITY && (uint64_t)task_rlimit_count_proc() >= nproc)
+      return -EAGAIN;
+    child_cr3 = paging_copy_address_space(task_current_cr3());
     if (child_cr3 == 0) {
       return -ENOMEM;
     }
@@ -2210,8 +2239,8 @@ static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
     size_t reclen;
 
     if (node->ops != NULL && node->ops->readdir != NULL) {
-      int result = node->ops->readdir(node, index, generated,
-                                      sizeof(generated), &type);
+      int result =
+          node->ops->readdir(node, index, generated, sizeof(generated), &type);
 
       if (result < 0)
         break;
@@ -2262,6 +2291,19 @@ static int64_t syscall_brk(uint64_t addr) {
     return (int64_t)cur;
   if (addr < base || addr >= USER_ADDRESS_LIMIT)
     return (int64_t)cur;
+  {
+    uint64_t as_limit = task_rlimit_cur(RLIMIT_AS);
+    uint64_t mmap_used = 0;
+    uint64_t mmap_next = task_current_mmap_next();
+
+    if (mmap_next > 0x0000001000000000ULL)
+      mmap_used = mmap_next - 0x0000001000000000ULL;
+    if (as_limit != RLIM_INFINITY) {
+      uint64_t brk_used = addr - base;
+      if (brk_used > as_limit || mmap_used > as_limit - brk_used)
+        return -ENOMEM;
+    }
+  }
 
   /* map pages as needed */
   {
@@ -2371,6 +2413,21 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
   if (map_addr + pages * ATTO_PAGE_SIZE < map_addr ||
       map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT)
     return -ENOMEM;
+  {
+    uint64_t as_limit = task_rlimit_cur(RLIMIT_AS);
+
+    if (as_limit != RLIM_INFINITY) {
+      uint64_t brk_used = 0;
+      uint64_t cur_brk = task_current_brk();
+      uint64_t base = 0x0000000040000000ULL;
+      uint64_t req = pages * ATTO_PAGE_SIZE;
+
+      if (cur_brk > base)
+        brk_used = cur_brk - base;
+      if (req > as_limit || brk_used > as_limit - req)
+        return -ENOMEM;
+    }
+  }
   if ((prot & LINUX_PROT_WRITE) != 0)
     pflags |= PAGING_WRITABLE;
   if ((prot & LINUX_PROT_EXEC) == 0)
@@ -3118,6 +3175,34 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_gettimeofday:
     ret = syscall_gettimeofday((void *)frame->arg1, (void *)frame->arg2);
     break;
+  case SYS_getrlimit: {
+    struct atto_rlimit lim;
+
+    if (!valid_user_pointer((void *)frame->arg2, sizeof(lim))) {
+      ret = -EFAULT;
+      break;
+    }
+    ret = task_rlimit_get((int)frame->arg1, &lim);
+    if (ret == 0) {
+      cpu_stac();
+      memcpy((void *)frame->arg2, &lim, sizeof(lim));
+      cpu_clac();
+    }
+    break;
+  }
+  case SYS_setrlimit: {
+    struct atto_rlimit lim;
+
+    if (!valid_user_pointer((const void *)frame->arg2, sizeof(lim))) {
+      ret = -EFAULT;
+      break;
+    }
+    cpu_stac();
+    memcpy(&lim, (const void *)frame->arg2, sizeof(lim));
+    cpu_clac();
+    ret = task_rlimit_set((int)frame->arg1, &lim);
+    break;
+  }
   case SYS_getuid:
   case SYS_geteuid:
     ret = (int64_t)task_current_uid();
@@ -3130,7 +3215,7 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = (int64_t)task_current_setuid((uint32_t)frame->arg1);
     break;
   case SYS_setgid:
-    ret = 0;
+    ret = task_current_setgid((uint32_t)frame->arg1);
     break;
   case SYS_getppid:
     ret = (int64_t)task_current_ppid();
@@ -3242,9 +3327,42 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_pipe2:
     ret = syscall_pipe2((int *)frame->arg1, frame->arg2);
     break;
-  case SYS_prlimit64:
-    ret = 0;
+  case SYS_prlimit64: {
+    struct atto_rlimit lim;
+    struct atto_rlimit old;
+    int resource = (int)frame->arg2;
+    uint32_t pid = (uint32_t)frame->arg1;
+
+    if (pid != 0 && pid != task_current_pid()) {
+      ret = -ESRCH;
+      break;
+    }
+    if (frame->arg4 != 0) {
+      if (!valid_user_pointer((void *)frame->arg4, sizeof(old))) {
+        ret = -EFAULT;
+        break;
+      }
+      ret = task_rlimit_get(resource, &old);
+      if (ret < 0)
+        break;
+      cpu_stac();
+      memcpy((void *)frame->arg4, &old, sizeof(old));
+      cpu_clac();
+    }
+    if (frame->arg3 != 0) {
+      if (!valid_user_pointer((const void *)frame->arg3, sizeof(lim))) {
+        ret = -EFAULT;
+        break;
+      }
+      cpu_stac();
+      memcpy(&lim, (const void *)frame->arg3, sizeof(lim));
+      cpu_clac();
+      ret = task_rlimit_set(resource, &lim);
+    } else {
+      ret = 0;
+    }
     break;
+  }
   case SYS_getrandom:
     ret = syscall_getrandom((void *)frame->arg1, frame->arg2, frame->arg3);
     break;
@@ -3267,7 +3385,10 @@ void syscall_dispatch(struct syscall_frame *frame) {
                              (void *)frame->arg3);
     break;
   case SYS_atto_net_inject_ra:
-    ret = syscall_net_inject_ra((const void *)frame->arg1, frame->arg2);
+    if (!task_current_has_cap(ATTO_CAP_NET_ADMIN))
+      ret = -EPERM;
+    else
+      ret = syscall_net_inject_ra((const void *)frame->arg1, frame->arg2);
     break;
   case SYS_atto_dhcp:
     ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
@@ -3275,8 +3396,73 @@ void syscall_dispatch(struct syscall_frame *frame) {
                        (const char *)frame->arg5);
     break;
   case SYS_atto_wifi:
-    ret = syscall_atto_wifi(frame->arg1);
+    if (!task_current_has_cap(ATTO_CAP_NET_ADMIN))
+      ret = -EPERM;
+    else
+      ret = syscall_atto_wifi(frame->arg1);
     break;
+  case SYS_atto_capget: {
+    struct atto_cap_set caps;
+
+    if (!valid_user_pointer((void *)frame->arg1, sizeof(caps))) {
+      ret = -EFAULT;
+      break;
+    }
+    task_current_get_caps(&caps.effective, &caps.permitted, &caps.inheritable);
+    cpu_stac();
+    memcpy((void *)frame->arg1, &caps, sizeof(caps));
+    cpu_clac();
+    ret = 0;
+    break;
+  }
+  case SYS_atto_capset: {
+    struct atto_cap_set caps;
+
+    if (!valid_user_pointer((const void *)frame->arg1, sizeof(caps))) {
+      ret = -EFAULT;
+      break;
+    }
+    cpu_stac();
+    memcpy(&caps, (const void *)frame->arg1, sizeof(caps));
+    cpu_clac();
+    ret =
+        task_current_set_caps(caps.effective, caps.permitted, caps.inheritable);
+    break;
+  }
+  case SYS_atto_setfcap: {
+    char user_path[128];
+    char kernel_path[PATH_BUFFER_SIZE];
+    struct atto_file_cap cap;
+    struct atto_cap_set user_caps;
+
+    if (!task_current_has_cap(ATTO_CAP_SYS_ADMIN)) {
+      ret = -EPERM;
+      break;
+    }
+    if (!copy_user_string(user_path, (const char *)frame->arg1,
+                          sizeof(user_path))) {
+      ret = -EFAULT;
+      break;
+    }
+    if (!resolve_path(user_path, kernel_path, sizeof(kernel_path))) {
+      ret = -ENAMETOOLONG;
+      break;
+    }
+    if (!valid_user_pointer((const void *)frame->arg2, sizeof(user_caps))) {
+      ret = -EFAULT;
+      break;
+    }
+    cpu_stac();
+    memcpy(&user_caps, (const void *)frame->arg2, sizeof(user_caps));
+    cpu_clac();
+    memset(&cap, 0, sizeof(cap));
+    cap.permitted = user_caps.permitted;
+    cap.inheritable = user_caps.inheritable;
+    cap.effective = user_caps.effective != 0 ? 1 : 0;
+    ret = cap_file_set(kernel_path, &cap);
+    break;
+  }
+
   default:
     ret = -ENOSYS;
     break;
