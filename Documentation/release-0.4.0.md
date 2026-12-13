@@ -8,17 +8,18 @@ not a promise of dates. Anything not listed here is out of scope.
 0.4.0 makes the kernel **fully usable in QEMU**: a dynamic userland, a working
 802.11 stack driven by an in-kernel Wi-Fi simulator, a Wayland desktop on
 virtio-gpu, a signed kernel-extension loader and complete IPv6. Real hardware
-(Intel 8265, i915, touchpad, USB NICs, power management) moves to 0.5.0.
+(Intel 8265, i915, touchpad, USB NICs, power management) is parked without a
+target release.
 
 ## Decisions
 
 | Area | Decision |
 | --- | --- |
-| Hardware | No real-device porting in 0.4.0. Everything must be verifiable in QEMU; hardware is 0.5.0. |
-| Wi-Fi | An in-kernel **Wi-Fi simulator** (test virtual driver) drives the 802.11 stack in QEMU: scan, open association, DHCP/DNS/TCP. The 8265 driver stays parked. WPA2-PSK remains 0.5.0. |
+| Hardware | No real-device porting in 0.4.0. Everything must be verifiable in QEMU; the hardware track is parked indefinitely. |
+| Wi-Fi | An in-kernel **Wi-Fi simulator** (test virtual driver) drives the 802.11 stack in QEMU: scan, open association, DHCP/DNS/TCP. The 8265 driver stays parked. WPA2-PSK stays out of 0.4.0. |
 | Dynamic userland | `ld.so`, `libc.so`, `dlopen`, ASLR, RELRO, dash and utilities linked dynamically. |
 | Utilities | Original implementations plus permissive OpenBSD/FreeBSD ports. No GPL code in the tree. |
-| Graphics | **virtio-gpu KMS** with dumb buffers and page flip, Wayland compositor and clients on musl, software rendering. i915 is 0.5.0. |
+| Graphics | **virtio-gpu KMS** with dumb buffers and page flip, Wayland compositor and clients on musl, software rendering. i915 stays parked. |
 | `.ao` loader | Full loader with Ed25519 signature verification, trust store and `off`/`warn`/`enforce`, plus host tooling. |
 | Networking | TCPv6, DNS AAAA and SLAAC over virtio-net/e1000. |
 | Filesystems | FAT32 read-write and ISO9660 read-only on block devices, mounted through the `fs_driver` probe table. ext2 stays. btrfs/ext4/exFAT are not in 0.4.0. |
@@ -61,7 +62,8 @@ documented as hardware-phase work.
 3. Automated validation: boot QEMU, start the compositor and a client, capture
    the framebuffer and compare it with a reference image in CI.
 
-i915, GuC/HuC and real panels are out of scope; they belong to 0.5.0.
+i915, GuC/HuC and real panels are out of scope; the hardware track has no
+target release.
 
 ## `.ao` loader
 
@@ -86,24 +88,15 @@ i915, GuC/HuC and real panels are out of scope; they belong to 0.5.0.
 
 ## Status (2026-12-13)
 
-Done and merged into `mainline`:
+Every feature item is implemented and merged into `dev`: the Wi-Fi simulator,
+dynamic userland with `dlopen`/ASLR/RELRO, the signed `.ao` loader, TCPv6 and
+SLAAC, FAT32 and ISO9660, the BSD-2 `fsck_msdosfs` port, the virtio-gpu KMS
+path and the minimal Wayland desktop. Each has a QEMU check; CI also runs the
+licence and attribution audits.
 
-- Wi-Fi simulator, dynamic userland (including `dlopen`, ASLR and RELRO) and
-  the signed `.ao` loader, all with QEMU checks wired into CI.
-- TCPv6, DNS AAAA and SLAAC, with loopback and injected-RA checks.
-
-Still open:
-
-- Wayland on virtio-gpu: the code is on the `wayland` branch, but the first
-  real run failed at the dumb-buffer `mmap`, and no screenshot comparison has
-  passed yet.
-- FAT32 and ISO9660: the mount probe table landed, the two drivers are being
-  written with their host-image QEMU checks.
-- Utilities/licensing: original tools and the BSD-licensed dash are in tree,
-  but there is no CI license audit and no broader BSD utility port set.
-- Unit tests do not yet cover the Wayland protocol framing.
-- The QEMU hardware matrix has no rows for the 0.4.0 checks yet.
-- Nightly has not yet run on the merged 0.4.0 tree.
+The remaining gate items are the final CI/nightly run on the release tree and
+the release itself: merge `dev` into `mainline`, tag `v0.4.0`, publish the
+ISOs and USB images.
 
 ## 0.4.0 gate
 
@@ -131,7 +124,7 @@ Still open:
       scan/assoc state machines, crypto KATs.
 - [ ] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
       stress, static analysis, host tests, Wayland screenshot test — green.
-- [ ] QEMU hardware matrix documented: every subsystem above marked as tested
+- [x] QEMU hardware matrix documented: every subsystem above marked as tested
       in QEMU, with the exact check that covers it.
 - [ ] Release: `Documentation/release-0.4.0.md` updated, limitations recorded,
       tag `v0.4.0`.
@@ -155,7 +148,7 @@ Still open:
   next release will choose between a documented exception, a clean-room
   implementation, or the BSD-2 `newfs_msdos` plus a small ISO writer.
 
-### Moved to 0.5.0
+### Parked hardware (no target release)
 
 - Intel 8265: CPU start, scan/assoc, WPA2-PSK, reconnect, suspend/resume.
 - i915 KMS, GuC/HuC, real panels, external monitor.
