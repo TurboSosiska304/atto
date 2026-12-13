@@ -44,6 +44,7 @@ int sched_sleep_until(uint64_t deadline_ticks);
 
 void task_set_current_cr3(uint64_t cr3);
 uint64_t task_current_cr3(void);
+struct task_mm *task_current_mm(void);
 uint32_t task_current_pid(void);
 uint32_t task_current_tid(void);
 uint32_t task_current_uid(void);

@@ -29,6 +29,7 @@
 #include <atto/user.h>
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
+#include <atto/vma.h>
 #include <atto/wait.h>
 
 #ifdef CONFIG_ATTO_IWLWIFI
@@ -804,6 +805,7 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
 
   old_cr3 = task_current_cr3();
   task_set_current_cr3(cr3);
+  vma_mm_clear(task_current_mm());
   paging_switch(cr3);
   paging_destroy_address_space(old_cr3);
   task_set_fs_base(0);
@@ -2330,37 +2332,6 @@ static int64_t syscall_brk(uint64_t addr) {
   return (int64_t)addr;
 }
 
-static int64_t mmap_read_file(struct file *file, uint8_t *dst, uint64_t length,
-                              uint64_t offset) {
-  uint64_t total = 0;
-
-  while (total < length) {
-    size_t chunk = (size_t)(length - total);
-    int64_t bytes;
-
-    if (chunk > 4096)
-      chunk = 4096;
-    if (file->type == FILE_VFS) {
-      bytes =
-          vfs_read(file->node, dst + total, chunk, (size_t)(offset + total));
-    } else if (file->type == FILE_BLOCK) {
-      bytes = block_read_bytes(file->block, offset + total, dst + total, chunk);
-    } else {
-      return -EACCES;
-    }
-    if (bytes < 0)
-      return bytes;
-    if (bytes == 0)
-      break;
-    total += (uint64_t)bytes;
-    if ((uint64_t)bytes < chunk)
-      break;
-  }
-  if (total < length)
-    memset(dst + total, 0, (size_t)(length - total));
-  return 0;
-}
-
 static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
                             uint64_t flags, uint64_t fd, uint64_t offset) {
   uint64_t map_addr;
@@ -2372,6 +2343,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
   bool is_private = (flags & LINUX_MAP_PRIVATE) != 0;
   bool is_shared = (flags & LINUX_MAP_SHARED) != 0;
   bool gpu = false;
+  uint32_t vma_prot = 0;
+  uint32_t vma_flags = 0;
+  struct task_mm *mm;
 
   if (length == 0)
     return -EINVAL;
@@ -2428,10 +2402,40 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         return -ENOMEM;
     }
   }
-  if ((prot & LINUX_PROT_WRITE) != 0)
+  if ((prot & LINUX_PROT_READ) != 0)
+    vma_prot |= VMA_PROT_READ;
+  if ((prot & LINUX_PROT_WRITE) != 0) {
     pflags |= PAGING_WRITABLE;
-  if ((prot & LINUX_PROT_EXEC) == 0)
+    vma_prot |= VMA_PROT_WRITE;
+  }
+  if ((prot & LINUX_PROT_EXEC) != 0)
+    vma_prot |= VMA_PROT_EXEC;
+  else
     pflags |= PAGING_NO_EXECUTE;
+
+  vma_flags = is_private ? VMA_FLAG_PRIVATE : VMA_FLAG_SHARED;
+  if (anonymous)
+    vma_flags |= VMA_FLAG_ANONYMOUS;
+  else
+    vma_flags |= VMA_FLAG_FILE;
+
+  mm = task_current_mm();
+  if (mm == NULL)
+    return -ENOMEM;
+
+  /*
+   * File-backed VFS/block mappings are demand-paged: reserve the range and
+   * record a VMA, but do not populate pages eagerly. Anonymous and GPU
+   * mappings stay eager to keep the change bounded.
+   */
+  if (!anonymous && !gpu) {
+    if (vma_add(mm, map_addr, map_addr + pages * ATTO_PAGE_SIZE, vma_prot,
+                vma_flags, file, offset) < 0)
+      return -ENOMEM;
+    if (addr == 0)
+      task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
+    return (int64_t)map_addr;
+  }
 
   for (i = 0; i < pages; i++) {
     uint64_t phys = 0;
@@ -2451,28 +2455,11 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         goto fail;
       }
     } else {
-      int64_t read_result = 0;
-      uint64_t file_off = offset + i * ATTO_PAGE_SIZE;
-      uint64_t want = ATTO_PAGE_SIZE;
-
       phys = phys_alloc_page();
       if (phys == 0)
         goto fail;
       page_ref_set(phys, 1);
       memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
-      if (!anonymous) {
-        if (file_off + want < file_off) {
-          page_ref_set(phys, 0);
-          phys_free_page(phys);
-          return -EINVAL;
-        }
-        read_result = mmap_read_file(file, phys_to_virt(phys), want, file_off);
-        if (read_result < 0) {
-          page_ref_set(phys, 0);
-          phys_free_page(phys);
-          return read_result;
-        }
-      }
       if (!paging_map_page_in(task_current_cr3(), va, phys, pflags)) {
         page_ref_set(phys, 0);
         phys_free_page(phys);
@@ -2480,6 +2467,10 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
       }
     }
   }
+
+  if (vma_add(mm, map_addr, map_addr + pages * ATTO_PAGE_SIZE, vma_prot,
+              vma_flags, file, offset) < 0)
+    goto fail;
   if (addr == 0)
     task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
   return (int64_t)map_addr;
@@ -2501,10 +2492,18 @@ fail:
 static int64_t syscall_munmap(uint64_t addr, uint64_t length) {
   uint64_t pages;
   uint64_t i;
+  uint64_t end;
+  struct task_mm *mm;
 
   if ((addr & (ATTO_PAGE_SIZE - 1)) != 0 || length == 0)
     return -EINVAL;
   pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
+  end = addr + pages * ATTO_PAGE_SIZE;
+  mm = task_current_mm();
+  if (mm != NULL)
+    (void)vma_remove(mm, addr, end, task_current_cr3());
+
+  /* Unmap any remaining pages (legacy mappings without VMAs). */
   for (i = 0; i < pages; i++) {
     uint64_t phys = 0;
     uint64_t va = addr + i * ATTO_PAGE_SIZE;
@@ -2522,24 +2521,63 @@ static int64_t syscall_mprotect(uint64_t addr, uint64_t length, uint64_t prot) {
   uint64_t i;
   uint64_t set_flags = PAGING_USER;
   uint64_t clear_flags = 0;
+  uint32_t vma_prot = 0;
+  struct task_mm *mm;
 
   if ((addr & (ATTO_PAGE_SIZE - 1)) != 0)
     return -EINVAL;
   if (length == 0)
     return 0;
   pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
-  if ((prot & LINUX_PROT_WRITE) != 0)
+  if ((prot & LINUX_PROT_READ) != 0)
+    vma_prot |= VMA_PROT_READ;
+  if ((prot & LINUX_PROT_WRITE) != 0) {
     set_flags |= PAGING_WRITABLE;
-  else
+    vma_prot |= VMA_PROT_WRITE;
+  } else {
     clear_flags |= PAGING_WRITABLE;
-  if ((prot & LINUX_PROT_EXEC) == 0)
-    set_flags |= PAGING_NO_EXECUTE;
+  }
+  if ((prot & LINUX_PROT_EXEC) != 0)
+    vma_prot |= VMA_PROT_EXEC;
   else
+    set_flags |= PAGING_NO_EXECUTE;
+  if ((prot & LINUX_PROT_EXEC) != 0)
     clear_flags |= PAGING_NO_EXECUTE;
+
+  mm = task_current_mm();
+  if (mm != NULL)
+    (void)vma_protect(mm, addr, addr + pages * ATTO_PAGE_SIZE, vma_prot,
+                      task_current_cr3());
+
   for (i = 0; i < pages; i++) {
     (void)paging_protect_page_in(task_current_cr3(), addr + i * ATTO_PAGE_SIZE,
                                  set_flags, clear_flags);
   }
+  return 0;
+}
+
+static int64_t syscall_msync(uint64_t addr, uint64_t length, uint64_t flags) {
+  struct task_mm *mm;
+  uint64_t end;
+
+  (void)flags;
+  if ((addr & (ATTO_PAGE_SIZE - 1)) != 0)
+    return -EINVAL;
+  if (length == 0)
+    return 0;
+  length = (length + ATTO_PAGE_SIZE - 1) & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+  end = addr + length;
+  if (end < addr)
+    return -ENOMEM;
+  mm = task_current_mm();
+  if (mm == NULL || !vma_lookup(mm, addr, NULL))
+    return -ENOMEM;
+  /*
+   * Private file-backed mappings are copied on fault; writes do not dirty the
+   * page cache. Shared file-backed writes are not supported, so there are no
+   * dirty file-cache pages to flush for mmap yet.
+   */
+  (void)end;
   return 0;
 }
 
@@ -2997,6 +3035,9 @@ void syscall_dispatch(struct syscall_frame *frame) {
     break;
   case SYS_munmap:
     ret = syscall_munmap(frame->arg1, frame->arg2);
+    break;
+  case SYS_msync:
+    ret = syscall_msync(frame->arg1, frame->arg2, frame->arg3);
     break;
   case SYS_brk:
     ret = syscall_brk(frame->arg1);

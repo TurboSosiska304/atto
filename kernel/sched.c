@@ -20,6 +20,7 @@
 #include <atto/syscall_abi.h>
 #include <atto/user.h>
 #include <atto/user_arch.h>
+#include <atto/vma.h>
 #include <atto/wait.h>
 
 #include <stdbool.h>
@@ -38,12 +39,6 @@ enum task_state {
   TASK_BLOCKED,
   TASK_STOPPED,
   TASK_ZOMBIE,
-};
-
-struct task_mm {
-  uint64_t cr3;
-  uint32_t refs;
-  struct spinlock lock;
 };
 
 struct task_files {
@@ -240,6 +235,7 @@ static void task_mm_put(struct task_mm *mm) {
 
   refs = __atomic_fetch_sub(&mm->refs, 1, __ATOMIC_ACQ_REL);
   if (refs == 1) {
+    vma_mm_destroy(mm);
     if (mm->cr3 != 0 && mm->cr3 != paging_kernel_cr3())
       paging_destroy_address_space(mm->cr3);
     kfree(mm);
@@ -255,6 +251,8 @@ static struct task_mm *task_mm_alloc(uint64_t cr3) {
   mm->cr3 = cr3;
   mm->refs = 1;
   mm->lock = (struct spinlock)SPINLOCK_INIT("mm");
+  mm->vmas = NULL;
+  vma_mm_init(mm);
   return mm;
 }
 
@@ -511,6 +509,10 @@ uint64_t task_current_cr3(void) {
   if (current->mm != NULL && current->mm->cr3 != 0)
     return current->mm->cr3;
   return current->cr3;
+}
+
+struct task_mm *task_current_mm(void) {
+  return current_task_local()->mm;
 }
 
 uint32_t task_current_pid(void) {
@@ -2813,6 +2815,12 @@ struct task *task_fork_current(uint64_t cr3,
   child->proc = task_proc_alloc(0);
   if (child->mm == NULL || child->shared_files == NULL ||
       child->shared_signals == NULL || child->proc == NULL) {
+    task_release_resources(child);
+    phys_free_pages(child->stack_phys, TASK_STACK_PAGES);
+    kfree(child);
+    return NULL;
+  }
+  if (current->mm != NULL && vma_clone_mm(child->mm, current->mm) < 0) {
     task_release_resources(child);
     phys_free_pages(child->stack_phys, TASK_STACK_PAGES);
     kfree(child);

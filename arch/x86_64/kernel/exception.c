@@ -3,12 +3,14 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/compiler.h>
+#include <atto/errno.h>
 #include <atto/exception.h>
 #include <atto/paging.h>
 #include <atto/panic.h>
 #include <atto/printk.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
+#include <atto/vma.h>
 
 #include <stdint.h>
 
@@ -62,13 +64,23 @@ bool exception_handler(struct interrupt_frame *frame) {
 
   if (vector == 14) {
     uint64_t address = read_cr2();
+    bool user = (frame->cs & 3) == 3;
 
     if (paging_handle_cow(address))
       return true;
 
-    printk("atto: page fault address=%p\n", (void *)address);
-    if ((frame->cs & 3) == 3)
-      task_exit(SIGSEGV);
+    {
+      struct task_mm *mm = task_current_mm();
+      int rc = vma_handle_fault(mm, address, frame->error_code);
+
+      if (rc == 0)
+        return true;
+
+      printk("atto: page fault address=%p error=0x%x%s\n", (void *)address,
+             (unsigned int)frame->error_code, rc == -EFAULT ? " (no vma)" : "");
+      if (user)
+        task_exit(SIGSEGV);
+    }
   } else if ((frame->cs & 3) == 3) {
     printk("atto: user exception %u (%s) error=0x%x rip=%p\n", vector, name,
            (unsigned int)frame->error_code, (void *)frame->rip);

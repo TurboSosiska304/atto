@@ -325,6 +325,7 @@ int set_fs_base(unsigned long base);
 int arch_prctl(int code, unsigned long addr);
 void *mmap(void *addr, size_t length, int prot, int flags, int fd, long offset);
 int munmap(void *addr, size_t length);
+int msync(void *addr, size_t length, int flags);
 int brk(void *addr);
 void exit_group(int status) __attribute__((noreturn));
 

@@ -13,6 +13,7 @@
 #define SYS_poll 7
 #define SYS_mmap 9
 #define SYS_munmap 11
+#define SYS_msync 26
 #define SYS_brk 12
 #define SYS_rt_sigaction 13
 #define SYS_rt_sigprocmask 14
@@ -555,6 +556,10 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
 
 int munmap(void *addr, size_t length) {
   return (int)syscall2(SYS_munmap, (long)addr, (long)length);
+}
+
+int msync(void *addr, size_t length, int flags) {
+  return (int)syscall3(SYS_msync, (long)addr, (long)length, (long)flags);
 }
 
 int brk(void *addr) {

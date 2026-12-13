@@ -219,6 +219,7 @@ add_executable(atto.elf
   mm/slab.c
   mm/page_cache.c
   mm/page_cache_kernel.c
+  mm/vma.c
 )
 
 if(ATTO_RUST_NET80211)
@@ -445,6 +446,7 @@ set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
 set(ATTO_SECURITYTEST_ELF "${CMAKE_BINARY_DIR}/securitytest.elf")
 set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
+set(ATTO_MMAPFAULT_ELF "${CMAKE_BINARY_DIR}/mmapfault.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
 set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
 set(ATTO_INTERPMAIN_ELF "${CMAKE_BINARY_DIR}/interpmain.elf")
@@ -1366,6 +1368,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_MMAPFAULT_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_MMAPFAULT_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/mmapfault.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/mmapfault.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user mmapfault"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_PIETEST_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           --target=x86_64-unknown-none-elf
@@ -1656,6 +1673,9 @@ add_custom_command(
           "${ATTO_MMAPFILE_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/mmapfile"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MMAPFAULT_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/mmapfault"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PIETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/pietest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1783,6 +1803,7 @@ add_custom_command(
           "${ATTO_PTHREADTEST_ELF}"
           "${ATTO_ABITEST_ELF}"
           "${ATTO_MMAPFILE_ELF}"
+          "${ATTO_MMAPFAULT_ELF}"
           "${ATTO_PIETEST_ELF}"
           "${ATTO_INTERPSTUB_ELF}"
           "${ATTO_INTERPMAIN_ELF}"
