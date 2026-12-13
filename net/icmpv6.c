@@ -132,16 +132,12 @@ void net_icmpv6_input(struct net_device *device, const struct net_ipv6 *source,
     struct net_ipv6 inner_src;
     struct net_ipv6 inner_dst;
     uint8_t inner_next;
-    uint16_t inner_payload;
     uint16_t src_port;
     uint16_t dst_port;
     int err = -ENETUNREACH;
 
     if ((inner[0] >> 4) != 6)
       return;
-    inner_payload = net_read_be16(inner + 4);
-    if ((size_t)NET_IPV6_HEADER + inner_payload > inner_len)
-      inner_payload = (uint16_t)(inner_len - NET_IPV6_HEADER);
     inner_next = inner[6];
     memcpy(inner_src.bytes, inner + 8, 16);
     memcpy(inner_dst.bytes, inner + 24, 16);

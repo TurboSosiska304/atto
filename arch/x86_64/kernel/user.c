@@ -594,7 +594,7 @@ bool user_load_program(const char *path, const struct user_args *args,
 
   memset(&aux, 0, sizeof(aux));
   aux.phdr = phdr_addr;
-  aux.phent = header->e_phentsize;
+  aux.phent = (uint64_t)sizeof(struct elf64_phdr);
   aux.phnum = header->e_phnum;
   aux.entry = main_entry;
   aux.base = 0;

@@ -420,7 +420,7 @@ static size_t append_text(char *buffer, size_t size, size_t used,
                           const char *text) {
   size_t length = strlen(text);
 
-  if (used < size) {
+  if (buffer != NULL && used < size) {
     size_t room = size - used - 1;
 
     if (length > room)

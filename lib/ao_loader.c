@@ -1054,10 +1054,9 @@ static void ao_autoload(void) {
   }
 
   /* Optional unload request: /ao-unload contains module name. */
-  data = NULL;
-  size = 0;
   {
     struct vfs_node *un = vfs_lookup("/ao-unload");
+
     data = NULL;
     size = 0;
     if (un != NULL && vfs_size(un) > 0 && vfs_data(un) != NULL) {
