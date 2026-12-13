@@ -216,6 +216,10 @@ int tcsetpgrp(int fd, int pgrp) {
   return (int)syscall3(SYS_ioctl, (long)fd, 0x5410L, (long)&pgrp);
 }
 
+int ioctl(int fd, unsigned long req, void *arg) {
+  return (int)syscall3(SYS_ioctl, (long)fd, (long)req, (long)arg);
+}
+
 int getpid(void) {
   return (int)syscall0(SYS_getpid);
 }

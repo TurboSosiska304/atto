@@ -7,11 +7,13 @@
 #include <atto/dma.h>
 #include <atto/errno.h>
 #include <atto/fb.h>
+#include <atto/paging.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
+#include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
 
 #include <stdbool.h>
@@ -203,6 +205,23 @@ struct virtio_queue {
   uint16_t notify_off;
 };
 
+#define VIRTIO_GPU_MAX_DUMBS 16
+
+struct virtio_gpu_dumb {
+  bool used;
+  uint32_t handle;
+  uint32_t width;
+  uint32_t height;
+  uint32_t pitch;
+  uint32_t size;
+  uint32_t format;
+  void *addr;
+  uint64_t phys;
+  size_t alloc_size;
+  uint32_t resource_id;
+  bool attached;
+};
+
 struct virtio_gpu {
   const struct pci_device *pci;
   volatile struct virtio_pci_common_cfg *common;
@@ -223,6 +242,9 @@ struct virtio_gpu {
   uint32_t *cursor;
   uint64_t cursor_phys;
   size_t cursor_size;
+  uint32_t next_resource_id;
+  uint32_t scanout_resource_id;
+  struct virtio_gpu_dumb dumbs[VIRTIO_GPU_MAX_DUMBS];
 };
 
 static struct virtio_gpu *virtio_gpu_device;
@@ -814,6 +836,8 @@ static bool virtio_gpu_probe_device(const struct pci_device *pci) {
                                                 common_off);
   dev->notify_base = (volatile uint8_t *)bars[notify_bar] + notify_off;
   dev->notify_off_multiplier = notify_mul;
+  dev->next_resource_id = 3;
+  dev->scanout_resource_id = 1;
 
   virtio_reset(dev);
   virtio_set_status(dev, VIRTIO_STATUS_ACKNOWLEDGE);
@@ -955,6 +979,24 @@ static bool virtio_gpu_probe_device(const struct pci_device *pci) {
   }
 
   virtio_gpu_device = dev;
+  {
+    struct vfs_node *dev_dir = vfs_lookup("/dev");
+    struct vfs_node *dri_dir = vfs_lookup("/dev/dri");
+    struct vfs_node *card;
+
+    if (dev_dir == NULL)
+      dev_dir = vfs_create("/dev", VFS_DIR);
+    if (dev_dir != NULL && dri_dir == NULL)
+      dri_dir = vfs_create("/dev/dri", VFS_DIR);
+    (void)dri_dir;
+    card = vfs_lookup("/dev/dri/card0");
+    if (card == NULL)
+      card = vfs_create("/dev/dri/card0", VFS_GPU);
+    if (card != NULL) {
+      card->mode = 0666;
+      printk("atto: virtio-gpu: /dev/dri/card0 ready\n");
+    }
+  }
   printk("atto: virtio-gpu ready %ux%u\n", (unsigned int)dev->width,
          (unsigned int)dev->height);
   return true;
@@ -973,6 +1015,246 @@ fail:
   virtio_set_status(dev, VIRTIO_STATUS_FAILED);
   kfree(dev);
   return false;
+}
+
+static struct virtio_gpu_dumb *virtio_gpu_find_dumb(struct virtio_gpu *dev,
+                                                    uint32_t handle) {
+  uint32_t i;
+
+  for (i = 0; i < VIRTIO_GPU_MAX_DUMBS; i++) {
+    if (dev->dumbs[i].used && dev->dumbs[i].handle == handle)
+      return &dev->dumbs[i];
+  }
+  return NULL;
+}
+
+static struct virtio_gpu_dumb *
+virtio_gpu_dumb_from_offset(struct virtio_gpu *dev, uint64_t offset) {
+  uint32_t handle = (uint32_t)(offset >> 20);
+
+  if (handle == 0)
+    return NULL;
+  return virtio_gpu_find_dumb(dev, handle);
+}
+
+bool virtio_gpu_available(void) {
+  return virtio_gpu_device != NULL;
+}
+
+uint32_t virtio_gpu_width(void) {
+  return virtio_gpu_device != NULL ? virtio_gpu_device->width : 0;
+}
+
+uint32_t virtio_gpu_height(void) {
+  return virtio_gpu_device != NULL ? virtio_gpu_device->height : 0;
+}
+
+uint32_t virtio_gpu_pitch(void) {
+  return virtio_gpu_device != NULL ? virtio_gpu_device->pitch : 0;
+}
+
+int virtio_gpu_mmap(uint64_t offset, uint64_t length, uint64_t *phys_out) {
+  struct virtio_gpu *dev = virtio_gpu_device;
+  struct virtio_gpu_dumb *dumb;
+  uint64_t base;
+
+  if (dev == NULL || phys_out == NULL)
+    return -ENODEV;
+  if ((offset & (ATTO_PAGE_SIZE - 1)) != 0 || length == 0)
+    return -EINVAL;
+
+  dumb = virtio_gpu_dumb_from_offset(dev, offset);
+  if (dumb == NULL)
+    return -EINVAL;
+
+  base = offset & ((1ULL << 20) - 1);
+  if (base + length > dumb->alloc_size || base + length < base)
+    return -EINVAL;
+
+  *phys_out = dumb->phys + base;
+  return 0;
+}
+
+static int virtio_gpu_create_dumb(struct virtio_gpu *dev,
+                                  struct atto_gpu_create_dumb *req) {
+  struct virtio_gpu_dumb *dumb = NULL;
+  uint32_t i;
+  uint32_t pitch;
+  uint64_t size;
+
+  if (req == NULL || req->width == 0 || req->height == 0)
+    return -EINVAL;
+  if (req->bpp != 32)
+    return -EINVAL;
+  if (req->width > 4096 || req->height > 4096)
+    return -EINVAL;
+
+  pitch = req->width * 4;
+  size = (uint64_t)pitch * req->height;
+  if (size == 0 || size > (uint64_t)16 * 1024 * 1024)
+    return -EINVAL;
+  size = (size + ATTO_PAGE_SIZE - 1) & ~((uint64_t)ATTO_PAGE_SIZE - 1);
+
+  for (i = 0; i < VIRTIO_GPU_MAX_DUMBS; i++) {
+    if (!dev->dumbs[i].used) {
+      dumb = &dev->dumbs[i];
+      dumb->handle = i + 1;
+      break;
+    }
+  }
+  if (dumb == NULL)
+    return -ENOMEM;
+
+  dumb->addr = dma_alloc((size_t)size, &dumb->phys);
+  if (dumb->addr == NULL)
+    return -ENOMEM;
+  memset(dumb->addr, 0, (size_t)size);
+
+  dumb->used = true;
+  dumb->width = req->width;
+  dumb->height = req->height;
+  dumb->pitch = pitch;
+  dumb->size = (uint32_t)size;
+  dumb->format = VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM;
+  dumb->alloc_size = (size_t)size;
+  dumb->resource_id = 0;
+  dumb->attached = false;
+
+  req->handle = dumb->handle;
+  req->pitch = pitch;
+  req->size = (uint32_t)size;
+  return 0;
+}
+
+static int virtio_gpu_ensure_resource(struct virtio_gpu *dev,
+                                      struct virtio_gpu_dumb *dumb) {
+  if (dumb->resource_id != 0)
+    return 0;
+
+  dumb->resource_id = dev->next_resource_id++;
+  if (!virtio_gpu_create_2d(dev, dumb->resource_id, dumb->format, dumb->width,
+                            dumb->height))
+    return -EIO;
+  if (!virtio_gpu_attach_backing(dev, dumb->resource_id, dumb->phys,
+                                 dumb->size)) {
+    dumb->resource_id = 0;
+    return -EIO;
+  }
+  dumb->attached = true;
+  return 0;
+}
+
+static int virtio_gpu_destroy_dumb(struct virtio_gpu *dev, uint32_t handle) {
+  struct virtio_gpu_dumb *dumb = virtio_gpu_find_dumb(dev, handle);
+
+  if (dumb == NULL)
+    return -ENOENT;
+
+  /* Resource destruction is not implemented; keep id unused by not reusing. */
+  if (dumb->addr != NULL)
+    dma_free(dumb->addr, dumb->alloc_size);
+  memset(dumb, 0, sizeof(*dumb));
+  return 0;
+}
+
+int virtio_gpu_ioctl(uint64_t req, void *arg) {
+  struct virtio_gpu *dev = virtio_gpu_device;
+
+  if (dev == NULL)
+    return -ENODEV;
+
+  switch (req) {
+  case ATTO_GPU_IOCTL_GET_INFO: {
+    struct atto_gpu_info *info = arg;
+
+    memset(info, 0, sizeof(*info));
+    info->width = dev->width;
+    info->height = dev->height;
+    info->pitch = dev->pitch;
+    info->bpp = 32;
+    info->format = ATTO_GPU_FORMAT_B8G8R8X8;
+    return 0;
+  }
+  case ATTO_GPU_IOCTL_CREATE_DUMB:
+    return virtio_gpu_create_dumb(dev, (struct atto_gpu_create_dumb *)arg);
+  case ATTO_GPU_IOCTL_MAP_DUMB: {
+    struct atto_gpu_map_dumb *map = arg;
+    struct virtio_gpu_dumb *dumb = virtio_gpu_find_dumb(dev, map->handle);
+
+    if (dumb == NULL)
+      return -ENOENT;
+    map->offset = (uint64_t)dumb->handle << 20;
+    return 0;
+  }
+  case ATTO_GPU_IOCTL_DESTROY_DUMB:
+    return virtio_gpu_destroy_dumb(dev,
+                                   ((struct atto_gpu_handle *)arg)->handle);
+  case ATTO_GPU_IOCTL_SET_SCANOUT: {
+    struct atto_gpu_scanout *scan = arg;
+    struct virtio_gpu_dumb *dumb = virtio_gpu_find_dumb(dev, scan->handle);
+    uint32_t width;
+    uint32_t height;
+    int ret;
+
+    if (dumb == NULL)
+      return -ENOENT;
+    ret = virtio_gpu_ensure_resource(dev, dumb);
+    if (ret != 0)
+      return ret;
+    width = scan->width != 0 ? scan->width : dumb->width;
+    height = scan->height != 0 ? scan->height : dumb->height;
+    if (width > dumb->width || height > dumb->height)
+      return -EINVAL;
+    if (!virtio_gpu_set_scanout(dev, 0, dumb->resource_id, scan->x, scan->y,
+                                width, height))
+      return -EIO;
+    dev->scanout_resource_id = dumb->resource_id;
+    return 0;
+  }
+  case ATTO_GPU_IOCTL_PAGE_FLIP: {
+    struct atto_gpu_handle *handle = arg;
+    struct virtio_gpu_dumb *dumb = virtio_gpu_find_dumb(dev, handle->handle);
+    int ret;
+
+    if (dumb == NULL)
+      return -ENOENT;
+    ret = virtio_gpu_ensure_resource(dev, dumb);
+    if (ret != 0)
+      return ret;
+    if (!virtio_gpu_transfer(dev, dumb->resource_id, 0, 0, dumb->width,
+                             dumb->height))
+      return -EIO;
+    if (!virtio_gpu_flush(dev, dumb->resource_id, 0, 0, dumb->width,
+                          dumb->height))
+      return -EIO;
+    return 0;
+  }
+  case ATTO_GPU_IOCTL_CURSOR_SET: {
+    struct atto_gpu_cursor *cur = arg;
+
+    if (cur->handle == 0) {
+      if (!virtio_gpu_update_cursor(dev, 0, 0, 0))
+        return -EIO;
+      return 0;
+    }
+    if (dev->cursor == NULL)
+      return -ENODEV;
+    if (!virtio_gpu_update_cursor(dev, 2, (uint32_t)cur->x, (uint32_t)cur->y))
+      return -EIO;
+    return 0;
+  }
+  case ATTO_GPU_IOCTL_CURSOR_MOVE: {
+    struct atto_gpu_cursor *cur = arg;
+
+    if (dev->cursor == NULL)
+      return -ENODEV;
+    if (!virtio_gpu_move_cursor(dev, 2, (uint32_t)cur->x, (uint32_t)cur->y))
+      return -EIO;
+    return 0;
+  }
+  default:
+    return -ENOTTY;
+  }
 }
 
 bool virtio_gpu_init(void) {
