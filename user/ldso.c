@@ -55,6 +55,7 @@
 #define PT_INTERP 3
 #define PT_PHDR 6
 #define PT_TLS 7
+#define PT_GNU_RELRO 0x6474e552
 
 #define DT_NULL 0
 #define DT_NEEDED 1
@@ -809,6 +810,27 @@ static void ld_relocate(struct dso *dso, const struct dso *dsos,
   }
 }
 
+static void ld_apply_relro(const struct dso *dso, uintptr_t page_size) {
+  size_t i;
+
+  for (i = 0; i < dso->phnum; i++) {
+    const elf64_phdr *ph = ld_phdr_at(dso, i);
+    uintptr_t start;
+    uintptr_t end;
+    uintptr_t addr;
+
+    if (ph->p_type != PT_GNU_RELRO)
+      continue;
+    addr = ld_dyn_ptr(dso, ph->p_vaddr);
+    start = ld_align_down(addr, page_size);
+    end = ld_align_up(addr + (uintptr_t)ph->p_memsz, page_size);
+    if (end > start)
+      (void)ld_mprotect((void *)start, (size_t)(end - start),
+                        1 /* PROT_READ */);
+    ld_write("relro: protected\n");
+  }
+}
+
 static void ld_setup_tls(const struct dso *main_dso, uintptr_t page_size) {
   size_t memsz;
   size_t align;
@@ -956,7 +978,13 @@ void ldso_main(uint64_t *sp) {
     ld_relocate(&dsos[i], dsos, dso_count);
   ld_relocate(main_dso, dsos, dso_count);
 
+  /* BIND_NOW is enforced by eager relocation above. */
+  ld_write("bindnow: eager\n");
+
   ld_setup_tls(main_dso, at_pagesz);
+
+  for (i = 0; i < dso_count; i++)
+    ld_apply_relro(&dsos[i], at_pagesz);
 
   ld_write("ld-atto: jump\n");
 

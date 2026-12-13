@@ -423,6 +423,7 @@ set(ATTO_ECHO_DYN_ELF "${CMAKE_BINARY_DIR}/echo-dyn.elf")
 set(ATTO_LIBDL_SO "${CMAKE_BINARY_DIR}/libdl.so")
 set(ATTO_LIBPLUGIN_SO "${CMAKE_BINARY_DIR}/libplugin.so")
 set(ATTO_DLTEST_ELF "${CMAKE_BINARY_DIR}/dltest.elf")
+set(ATTO_RELROTEST_ELF "${CMAKE_BINARY_DIR}/relrotest.elf")
 set(ATTO_DASH_DYN_BUILD "${CMAKE_BINARY_DIR}/dash-dyn-build")
 set(ATTO_DASH_DYN_ELF "${ATTO_DASH_DYN_BUILD}/dash.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
@@ -581,6 +582,22 @@ add_custom_command(
           "${CMAKE_SOURCE_DIR}/user/dltest.c"
   DEPENDS "${CMAKE_SOURCE_DIR}/user/dltest.c" "${ATTO_LIBDL_SO}"
   COMMENT "Building dltest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_RELROTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding -fno-builtin -fno-stack-protector
+          -fPIC -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-80387
+          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld
+          -Wl,-pie -Wl,-dynamic-linker,/lib/ld-atto.so
+          -Wl,-z,relro -Wl,-z,now -Wl,-e,_start -Wl,--build-id=none
+          -o "${ATTO_RELROTEST_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/relrotest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/relrotest.c"
+  COMMENT "Building relrotest"
   VERBATIM
 )
 
@@ -1366,6 +1383,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DLTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dltest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_RELROTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/relrotest"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ao-build-module.sh"
           "${CMAKE_BINARY_DIR}"
           "${CMAKE_C_COMPILER}"
@@ -1431,6 +1451,7 @@ add_custom_command(
           "${ATTO_LIBDL_SO}"
           "${ATTO_LIBPLUGIN_SO}"
           "${ATTO_DLTEST_ELF}"
+          "${ATTO_RELROTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${CMAKE_SOURCE_DIR}/tools/ao-build-module.sh"
           "${CMAKE_SOURCE_DIR}/tools/ao-mkmodinfo"

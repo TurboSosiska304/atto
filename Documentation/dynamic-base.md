@@ -125,3 +125,20 @@ is used.
 
 Per-process marker (one line on successful exec load): `aslr: exe=0x... lib=0x... stack=0x...`.
 When disabled (`-DATTO_ASLR=OFF`): `aslr: disabled`.
+
+## RELRO / BIND_NOW (stage 2)
+
+- `ld-atto` applies eager relocations (all JUMP_SLOT resolved before jump) and
+  prints `bindnow: eager`. It then applies `PT_GNU_RELRO`: the RELRO range is
+  page-aligned and `mprotect`ed read-only after relocations (`relro: protected`
+  marker per RELRO segment).
+- `libdl.so` applies the same RELRO protection for runtime-loaded plugins after
+  relocations.
+- Test: `relrotest` (ld-atto-loaded, linked with `-z relro -z now`) writes to a
+  RELRO-covered symbol in a child process; parent reports `relro: write faulted`
+  when the child is killed by SIGSEGV. A silent successful write is a failure.
+
+Limits: no lazy PLT resolver (eager by design), no partial/full RELRO
+distinction reported, no GNU hash lookup beyond symbol-count, no per-symbol
+bind-now reporting beyond the eager marker, RELRO fault marker comes from the
+test process (wait status), not a kernel log string.

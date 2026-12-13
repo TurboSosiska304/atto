@@ -27,6 +27,8 @@ trap 'rm -f "$log1" "$log2"' EXIT HUP INT TERM
   sleep 2
   printf 'dltest\r'
   sleep 2
+  printf 'relrotest\r'
+  sleep 2
   printf 'dash-dyn\n'
   sleep 3
   printf 'echo dash_noarg_ok\n'
@@ -48,6 +50,9 @@ for marker in \
   "dlcall: ok" \
   "dlbad: rejected" \
   "dlclose: ok" \
+  "bindnow: eager" \
+  "relro: protected" \
+  "relro: write faulted" \
   "dash_noarg_ok" \
   "atto: halting"; do
   if ! grep -q "$marker" "$log1"; then
@@ -57,13 +62,13 @@ for marker in \
   fi
 done
 
-if grep -q "PANIC:" "$log1"; then
+if grep -aq "PANIC:" "$log1"; then
   echo "dyn-userland-check: panic" >&2
   cat "$log1" >&2
   exit 1
 fi
 
-aslr1=$(grep -E "aslr: (disabled|exe=0x[0-9a-f]+ lib=0x[0-9a-f]+ stack=0x[0-9a-f]+)" "$log1" | head -1 || true)
+aslr1=$(grep -aE "aslr: (disabled|exe=0x[0-9a-f]+ lib=0x[0-9a-f]+ stack=0x[0-9a-f]+)" "$log1" | head -1 | tr -d '\r' || true)
 if [ -z "$aslr1" ]; then
   echo "dyn-userland-check: missing or malformed aslr marker" >&2
   cat "$log1" >&2
@@ -77,7 +82,7 @@ fi
   printf 'exit\r'
 } | "$(dirname "$0")/run-qemu.sh" "$iso" 45 "$log2" || true
 
-aslr2=$(grep -E "aslr: (disabled|exe=0x[0-9a-f]+ lib=0x[0-9a-f]+ stack=0x[0-9a-f]+)" "$log2" | head -1 || true)
+aslr2=$(grep -aE "aslr: (disabled|exe=0x[0-9a-f]+ lib=0x[0-9a-f]+ stack=0x[0-9a-f]+)" "$log2" | head -1 | tr -d '\r' || true)
 if [ -z "$aslr2" ]; then
   echo "dyn-userland-check: missing or malformed aslr marker on second boot" >&2
   cat "$log2" >&2
