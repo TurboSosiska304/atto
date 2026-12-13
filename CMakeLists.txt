@@ -172,7 +172,11 @@ add_executable(atto.elf
   kernel/sched.c
   kernel/printk.c
   lib/string.c
+  lib/ao_modinfo.c
   crypto/sha1.c
+  crypto/sha256.c
+  crypto/sha512.c
+  crypto/ed25519.c
   crypto/aes.c
   crypto/aes_ccm.c
   crypto/aes_keywrap.c

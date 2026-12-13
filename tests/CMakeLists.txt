@@ -33,13 +33,19 @@ add_executable(atto-unit-tests
   test_partition_parse.c
   test_ext2_bitmap.c
   test_crypto.c
+  test_ed25519.c
+  test_ao_modinfo.c
   test_wpa.c
   ${ATTO_ROOT}/crypto/sha1.c
+  ${ATTO_ROOT}/crypto/sha256.c
+  ${ATTO_ROOT}/crypto/sha512.c
+  ${ATTO_ROOT}/crypto/ed25519.c
   ${ATTO_ROOT}/crypto/aes.c
   ${ATTO_ROOT}/crypto/aes_ccm.c
   ${ATTO_ROOT}/crypto/aes_keywrap.c
   ${ATTO_ROOT}/net/wpa_supplicant.c
   ${ATTO_ROOT}/lib/string.c
+  ${ATTO_ROOT}/lib/ao_modinfo.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
   ${ATTO_ROOT}/drivers/net/iwlwifi/iwl8265_fw.c

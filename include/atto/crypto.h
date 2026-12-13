@@ -9,6 +9,10 @@
 
 #define ATTO_SHA1_DIGEST_LEN 20U
 #define ATTO_SHA1_BLOCK_LEN 64U
+#define ATTO_SHA256_DIGEST_LEN 32U
+#define ATTO_SHA256_BLOCK_LEN 64U
+#define ATTO_SHA512_DIGEST_LEN 64U
+#define ATTO_SHA512_BLOCK_LEN 128U
 #define ATTO_AES_BLOCK_LEN 16U
 #define ATTO_AES128_KEY_LEN 16U
 #define ATTO_AES256_KEY_LEN 32U
@@ -25,6 +29,36 @@ void atto_sha1_update(struct atto_sha1_ctx *ctx, const void *data, size_t len);
 void atto_sha1_final(struct atto_sha1_ctx *ctx,
                      uint8_t out[ATTO_SHA1_DIGEST_LEN]);
 void atto_sha1(const void *data, size_t len, uint8_t out[ATTO_SHA1_DIGEST_LEN]);
+
+struct atto_sha256_ctx {
+  uint32_t h[8];
+  uint64_t count;
+  uint8_t buf[ATTO_SHA256_BLOCK_LEN];
+  size_t buf_len;
+};
+
+void atto_sha256_init(struct atto_sha256_ctx *ctx);
+void atto_sha256_update(struct atto_sha256_ctx *ctx, const void *data,
+                        size_t len);
+void atto_sha256_final(struct atto_sha256_ctx *ctx,
+                       uint8_t out[ATTO_SHA256_DIGEST_LEN]);
+void atto_sha256(const void *data, size_t len,
+                 uint8_t out[ATTO_SHA256_DIGEST_LEN]);
+
+struct atto_sha512_ctx {
+  uint64_t h[8];
+  uint64_t count[2];
+  uint8_t buf[ATTO_SHA512_BLOCK_LEN];
+  size_t buf_len;
+};
+
+void atto_sha512_init(struct atto_sha512_ctx *ctx);
+void atto_sha512_update(struct atto_sha512_ctx *ctx, const void *data,
+                        size_t len);
+void atto_sha512_final(struct atto_sha512_ctx *ctx,
+                       uint8_t out[ATTO_SHA512_DIGEST_LEN]);
+void atto_sha512(const void *data, size_t len,
+                 uint8_t out[ATTO_SHA512_DIGEST_LEN]);
 
 void atto_hmac_sha1(const uint8_t *key, size_t key_len, const void *data,
                     size_t len, uint8_t out[ATTO_SHA1_DIGEST_LEN]);
