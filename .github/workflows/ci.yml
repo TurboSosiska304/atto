@@ -88,6 +88,9 @@ jobs:
       - name: Licence audit
         run: ./tools/license-audit.sh
 
+      - name: Attribution audit
+        run: ./tools/check-ai-attribution.sh
+
       - name: Static analysis (changed C files)
         shell: bash
         run: |
