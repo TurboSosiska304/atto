@@ -19,6 +19,8 @@ struct net80211_sta_ctx {
   void *drv_ctx;
   uint8_t started;
   uint8_t have_scan_req;
+  uint8_t open;
+  uint8_t _pad;
 };
 
 void net80211_sta_ctx_init(struct net80211_sta_ctx *ctx,
@@ -32,3 +34,4 @@ int net80211_sta_on_eapol(struct net80211_sta_ctx *ctx, const uint8_t *frame,
                           size_t len);
 int net80211_sta_ctx_tick(struct net80211_sta_ctx *ctx, uint32_t delta_ms);
 int net80211_sta_is_connected(const struct net80211_sta_ctx *ctx);
+int net80211_sta_scan_select_best(struct net80211_sta_ctx *ctx);

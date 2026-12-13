@@ -44,6 +44,9 @@
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
 #include <atto/virtio_net.h>
+#ifdef CONFIG_ATTO_WIFI_SIM
+#include <atto/wifi_sim.h>
+#endif
 #include <atto/xhci.h>
 
 #include <stddef.h>
@@ -359,6 +362,9 @@ void kernel_main(const struct boot_info *info) {
   (void)xhci_init();
   (void)e1000_init();
   (void)virtio_net_init();
+#ifdef CONFIG_ATTO_WIFI_SIM
+  (void)wifi_sim_init();
+#endif
 #ifdef CONFIG_ATTO_IWLWIFI
   (void)iwl8265_init();
 #endif
@@ -371,6 +377,11 @@ void kernel_main(const struct boot_info *info) {
   }
   net_configure_default();
   net_print_devices();
+#ifdef CONFIG_ATTO_WIFI_SIM_SELFTEST
+  if (wifi_sim_run_selftest() != 0) {
+    printk("atto: wifi-sim selftest FAILED\n");
+  }
+#endif
   partition_scan_all();
   block_publish_devices();
   block_print_devices();

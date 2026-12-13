@@ -29,6 +29,9 @@ option(ATTO_TEST_SMP "Run SMP stress self-test during boot" OFF)
 option(ATTO_TEST_SMP_LONG "Run the one-hour SMP stress at boot" OFF)
 
 option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
+option(ATTO_WIFI_SIM "Enable in-kernel Wi-Fi simulator (QEMU gate)" ON)
+option(ATTO_WIFI_SIM_SELFTEST "Run Wi-Fi simulator selftest during boot" OFF)
+set(ATTO_WIFI_SIM_SCENARIO "0" CACHE STRING "Wi-Fi simulator scenario (0=open,1=two-ap,2=disappear)")
 option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
 set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
 set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
@@ -135,6 +138,8 @@ add_executable(atto.elf
   drivers/net/usb_nic_ax88179.c
   drivers/net/usb_nic_ure.c
   drivers/net/virtio_net.c
+  drivers/net/wifi_sim.c
+  drivers/net/wifi_sim_proto.c
   drivers/nvme/nvme.c
   drivers/usb/hid.c
   drivers/usb/usb_cdc.c
@@ -332,6 +337,15 @@ endif()
 
 if(ATTO_TEST_AUDIO)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_AUDIO=1)
+endif()
+
+if(ATTO_WIFI_SIM)
+  target_compile_definitions(atto.elf PRIVATE
+    CONFIG_ATTO_WIFI_SIM=1
+    CONFIG_ATTO_WIFI_SIM_SCENARIO=${ATTO_WIFI_SIM_SCENARIO})
+  if(ATTO_WIFI_SIM_SELFTEST)
+    target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_WIFI_SIM_SELFTEST=1)
+  endif()
 endif()
 
 set_target_properties(atto.elf PROPERTIES
