@@ -99,6 +99,16 @@ void test_crypto(void);
 void test_ed25519(void);
 void test_ao_modinfo(void);
 void test_wpa(void);
+void test_ldso_validate_ehdr_ok(void);
+void test_ldso_validate_ehdr_rejects_bad_magic(void);
+void test_ldso_validate_ehdr_rejects_overflow(void);
+void test_ldso_reloc_relative(void);
+void test_ldso_reloc_symbolic(void);
+void test_ldso_reloc_unsupported(void);
+void test_ldso_lookup_symbol_and_weak(void);
+void test_ldso_collect_needed(void);
+void test_ldso_auxv_build(void);
+
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -190,6 +200,16 @@ int main(void) {
   RUN_TEST(test_usb_nic_frame_len_valid);
   RUN_TEST(test_usb_nic_parse_bulk_ep_desc);
   RUN_TEST(test_usb_nic_ax88179_parse_rx_hdr);
+
+  RUN_TEST(test_ldso_validate_ehdr_ok);
+  RUN_TEST(test_ldso_validate_ehdr_rejects_bad_magic);
+  RUN_TEST(test_ldso_validate_ehdr_rejects_overflow);
+  RUN_TEST(test_ldso_reloc_relative);
+  RUN_TEST(test_ldso_reloc_symbolic);
+  RUN_TEST(test_ldso_reloc_unsupported);
+  RUN_TEST(test_ldso_lookup_symbol_and_weak);
+  RUN_TEST(test_ldso_collect_needed);
+  RUN_TEST(test_ldso_auxv_build);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {
