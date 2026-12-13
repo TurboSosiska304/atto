@@ -105,6 +105,9 @@ jobs:
           else
             base="${{ github.event.before }}"
           fi
+          if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="${{ github.sha }}^"
+          fi
           ./tools/static-analysis.sh build/x86_64-debug "$base"
 
       - name: Smoke test
