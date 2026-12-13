@@ -21,6 +21,8 @@ virtio-gpu, a signed kernel-extension loader and complete IPv6. Real hardware
 | Graphics | **virtio-gpu KMS** with dumb buffers and page flip, Wayland compositor and clients on musl, software rendering. i915 is 0.5.0. |
 | `.ao` loader | Full loader with Ed25519 signature verification, trust store and `off`/`warn`/`enforce`, plus host tooling. |
 | Networking | TCPv6, DNS AAAA and SLAAC over virtio-net/e1000. |
+| Filesystems | FAT32 read-write and ISO9660 read-only on block devices, mounted through the `fs_driver` probe table. ext2 stays. btrfs/ext4/exFAT are not in 0.4.0. |
+| FS tools | Permissive BSD ports: NetBSD `makefs` (msdos, cd9660) and FreeBSD `fsck_msdosfs`; no GPL code. |
 | Validation | Maximum QEMU coverage, including an automated Wayland screenshot comparison. |
 
 ## Wi-Fi simulator
@@ -82,20 +84,47 @@ i915, GuC/HuC and real panels are out of scope; they belong to 0.5.0.
 - Bluetooth and a package manager (opportunistic, not gate items).
 - Architectures other than x86_64.
 
+## Status (2026-12-13)
+
+Done and merged into `mainline`:
+
+- Wi-Fi simulator, dynamic userland (including `dlopen`, ASLR and RELRO) and
+  the signed `.ao` loader, all with QEMU checks wired into CI.
+- TCPv6, DNS AAAA and SLAAC, with loopback and injected-RA checks.
+
+Still open:
+
+- Wayland on virtio-gpu: the code is on the `wayland` branch, but the first
+  real run failed at the dumb-buffer `mmap`, and no screenshot comparison has
+  passed yet.
+- FAT32 and ISO9660: the mount probe table landed, the two drivers are being
+  written with their host-image QEMU checks.
+- Utilities/licensing: original tools and the BSD-licensed dash are in tree,
+  but there is no CI license audit and no broader BSD utility port set.
+- Unit tests do not yet cover the Wayland protocol framing.
+- The QEMU hardware matrix has no rows for the 0.4.0 checks yet.
+- Nightly has not yet run on the merged 0.4.0 tree.
+
 ## 0.4.0 gate
 
-- [ ] Wi-Fi simulator: scan with multiple APs, open association, DHCP/DNS/TCP
+- [x] Wi-Fi simulator: scan with multiple APs, open association, DHCP/DNS/TCP
       through the simulated radio, reconnect after the AP disappears.
-- [ ] Dynamic userland: `libc.so`, `ld.so`, `dlopen`, ASLR, RELRO, dash and
+- [x] Dynamic userland: `libc.so`, `ld.so`, `dlopen`, ASLR, RELRO, dash and
       utilities linked against `libc.so`; ET_DYN handoff in the QEMU suite.
+- [ ] Filesystems: FAT32 read-write and ISO9660 read-only mount, read,
+      write (FAT32), long names, directories, delete; host-made images in
+      QEMU; `fsck.fat -n`/mtools verification after atto writes; corrupted BPB,
+      out-of-range cluster and cluster-loop images refused without a panic.
+- [ ] FS tools: BSD ports of `makefs` (msdos and cd9660) and `fsck_msdosfs`,
+      built into the atto userland, with notices and `LICENSES/` entries.
 - [ ] Utilities: original commands plus permissive BSD ports; no GPL code;
       license audit in CI.
 - [ ] Wayland on virtio-gpu: compositor and client run in QEMU, framebuffer
       screenshot matches the reference in CI.
-- [ ] `.ao` loader: ET_REL, relocations, export table, Ed25519, trust store,
+- [x] `.ao` loader: ET_REL, relocations, export table, Ed25519, trust store,
       `off`/`warn`/`enforce`, `atto-ld`/`atto-sign`/`atto-inspect`; valid and
       invalid signatures tested in QEMU.
-- [ ] TCPv6, DNS AAAA and SLAAC over virtio-net and e1000.
+- [x] TCPv6, DNS AAAA and SLAAC over virtio-net and e1000.
 - [ ] Unit tests: Ed25519, ELF loader/relocations, Wayland protocol, Wi-Fi
       scan/assoc state machines, crypto KATs.
 - [ ] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
