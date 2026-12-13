@@ -96,3 +96,15 @@ When `PT_INTERP` is present, the process starts at the interpreter entry and
 - The initramfs ships `/lib/ld-atto.so`, `/lib/libdyn.so`, `/lib/libc.so`,
   `/lib/ld-musl-x86_64.so.1`, and dynamically linked `muslhello-dyn`,
   `echo-dyn`, and `dash-dyn`.
+
+## dlopen/dlsym/dlclose (ld-atto path)
+
+`libdl.so` provides minimal `dlopen`/`dlsym`/`dlclose` for programs loaded by
+`ld-atto.so` (ET_DYN, PT_INTERP `/lib/ld-atto.so`, DT_NEEDED `libdl.so`).
+It loads an ET_DYN plugin, applies RELATIVE/GLOB_DAT/JUMP_SLOT/64 relocations,
+and resolves symbols from the plugin's dynsym. `dlclose` is refcount-only and
+does not unmap; constructors/destructors in `.init_array`/`.fini_array` are not
+run; no TLS, no dependency loading, no symbol versioning, no thread safety.
+
+Musl-linked programs use musl's own `ld-musl-x86_64.so.1`/`libc.so` loader path;
+`libdl.so` is not the musl dl implementation.

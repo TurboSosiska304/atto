@@ -24,6 +24,8 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   sleep 2
   printf 'dash-dyn -c true\r'
   sleep 2
+  printf 'dltest\r'
+  sleep 2
   printf 'dash-dyn\n'
   sleep 3
   printf 'echo dash_noarg_ok\n'
@@ -40,6 +42,11 @@ for marker in \
   "dyn: hello ok" \
   "musl hello ok" \
   "dyn echo ok" \
+  "dlopen: ok" \
+  "dlsym: ok" \
+  "dlcall: ok" \
+  "dlbad: rejected" \
+  "dlclose: ok" \
   "dash_noarg_ok" \
   "atto: halting"; do
   if ! grep -q "$marker" "$log"; then

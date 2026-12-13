@@ -383,6 +383,9 @@ set(ATTO_LIBDYN_SO "${CMAKE_BINARY_DIR}/libdyn.so")
 set(ATTO_DYNTEST_ELF "${CMAKE_BINARY_DIR}/dyntest.elf")
 set(ATTO_MUSLHELLO_DYN_ELF "${CMAKE_BINARY_DIR}/muslhello-dyn.elf")
 set(ATTO_ECHO_DYN_ELF "${CMAKE_BINARY_DIR}/echo-dyn.elf")
+set(ATTO_LIBDL_SO "${CMAKE_BINARY_DIR}/libdl.so")
+set(ATTO_LIBPLUGIN_SO "${CMAKE_BINARY_DIR}/libplugin.so")
+set(ATTO_DLTEST_ELF "${CMAKE_BINARY_DIR}/dltest.elf")
 set(ATTO_DASH_DYN_BUILD "${CMAKE_BINARY_DIR}/dash-dyn-build")
 set(ATTO_DASH_DYN_ELF "${ATTO_DASH_DYN_BUILD}/dash.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
@@ -494,6 +497,53 @@ add_custom_command(
   DEPENDS "${ATTO_MUSL_LIBC}"
           "${CMAKE_SOURCE_DIR}/user/echo.c"
   COMMENT "Building dynamic echo"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_LIBDL_SO}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding -fno-builtin -fno-stack-protector
+          -fPIC -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-80387
+          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld
+          -Wl,-shared -Wl,--soname,libdl.so -Wl,--no-undefined
+          -o "${ATTO_LIBDL_SO}"
+          "${CMAKE_SOURCE_DIR}/user/libdl.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/libdl.c"
+  COMMENT "Building libdl.so"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_LIBPLUGIN_SO}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-none-elf
+          -ffreestanding -fno-builtin -fno-stack-protector
+          -fPIC -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-80387
+          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld
+          -Wl,-shared -Wl,--soname,libplugin.so -Wl,--no-undefined
+          -o "${ATTO_LIBPLUGIN_SO}"
+          "${CMAKE_SOURCE_DIR}/user/plugin.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/plugin.c"
+  COMMENT "Building libplugin.so"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_DLTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -ffreestanding -fno-builtin -fno-stack-protector
+          -fPIC -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-80387
+          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld
+          -Wl,-pie -Wl,-dynamic-linker,/lib/ld-atto.so
+          -Wl,-e,_start -Wl,--build-id=none
+          "${ATTO_LIBDL_SO}"
+          -o "${ATTO_DLTEST_ELF}"
+          "${CMAKE_SOURCE_DIR}/user/dltest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/dltest.c" "${ATTO_LIBDL_SO}"
+  COMMENT "Building dltest"
   VERBATIM
 )
 
@@ -1268,6 +1318,15 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DASH_DYN_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dash-dyn"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_LIBDL_SO}"
+          "${ATTO_INITRAMFS_ROOT}/lib/libdl.so"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_LIBPLUGIN_SO}"
+          "${ATTO_INITRAMFS_ROOT}/lib/libplugin.so"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DLTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/dltest"
   COMMAND chmod 600 "${ATTO_INITRAMFS_ROOT}/secret.txt"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/install-iwlwifi-firmware.sh"
           "${ATTO_IWLWIFI_FIRMWARE}"
@@ -1316,6 +1375,9 @@ add_custom_command(
           "${ATTO_MUSLHELLO_DYN_ELF}"
           "${ATTO_ECHO_DYN_ELF}"
           "${ATTO_DASH_DYN_ELF}"
+          "${ATTO_LIBDL_SO}"
+          "${ATTO_LIBPLUGIN_SO}"
+          "${ATTO_DLTEST_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
   COMMENT "Building initramfs"
   VERBATIM
