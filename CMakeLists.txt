@@ -36,6 +36,10 @@ if(ATTO_WIFI_SIM)
   set(ATTO_RUST_NET80211 ON CACHE BOOL "Build and link the experimental Rust net80211 leaf" FORCE)
   message(STATUS "ATTO_WIFI_SIM enabled: forcing ATTO_RUST_NET80211=ON")
 endif()
+option(ATTO_ASLR "Randomize userland layout (ASLR)" ON)
+if(NOT ATTO_ASLR)
+  add_compile_definitions(ATTO_ASLR_DISABLED=1)
+endif()
 option(ATTO_IWLWIFI "Enable Intel 8265 iwlwifi driver (stage A)" ON)
 set(ATTO_IWLWIFI_FIRMWARE "" CACHE STRING "Path to iwlwifi-8265 ucode (.ucode or .ucode.zst) to embed")
 set(ATTO_IWLWIFI_FIRMWARE_NAME "iwlwifi-8265-36.ucode" CACHE STRING "Firmware filename in initramfs")
@@ -183,6 +187,7 @@ add_executable(atto.elf
   kernel/sched.c
   kernel/printk.c
   lib/string.c
+  lib/aslr.c
   lib/ao_modinfo.c
   lib/ao_exports.c
   lib/ao_sig.c

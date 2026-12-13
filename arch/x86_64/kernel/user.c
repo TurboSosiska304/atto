@@ -2,10 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/aslr.h>
 #include <atto/page_ref.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/sched.h>
 #include <atto/signal.h>
 #include <atto/string.h>
 #include <atto/user.h>
@@ -167,11 +169,12 @@ struct user_auxv_info {
   uint64_t gid;
 };
 
-static bool build_stack(uint64_t cr3, uint64_t stack_phys,
+static bool build_stack(uint64_t cr3, uint64_t stack_phys, uint64_t stack_top,
                         const struct user_args *args,
                         const struct user_auxv_info *aux, uint64_t *stack) {
   uint8_t *stack_memory = phys_to_virt(stack_phys);
   size_t stack_size = USER_STACK_PAGES * ATTO_PAGE_SIZE;
+  uint64_t stack_base = stack_top - USER_STACK_PAGES * ATTO_PAGE_SIZE;
   size_t stack_pointer = stack_size;
   uint64_t argument_offsets[USER_ARGS_MAX];
   uint64_t environment_offsets[USER_ARGS_MAX];
@@ -187,7 +190,7 @@ static bool build_stack(uint64_t cr3, uint64_t stack_phys,
 
   for (index = 0; index < USER_STACK_PAGES; index++) {
     page_ref_set(stack_phys + index * ATTO_PAGE_SIZE, 1);
-    if (!paging_map_page_in(cr3, USER_STACK_BASE + index * ATTO_PAGE_SIZE,
+    if (!paging_map_page_in(cr3, stack_base + index * ATTO_PAGE_SIZE,
                             stack_phys + index * ATTO_PAGE_SIZE,
                             PAGING_USER | PAGING_WRITABLE | PAGING_NO_EXECUTE))
       return false;
@@ -259,9 +262,9 @@ static bool build_stack(uint64_t cr3, uint64_t stack_phys,
   auxv[auxc++] = AT_SECURE;
   auxv[auxc++] = 0;
   auxv[auxc++] = AT_RANDOM;
-  auxv[auxc++] = USER_STACK_BASE + random_offset;
+  auxv[auxc++] = stack_base + random_offset;
   auxv[auxc++] = AT_EXECFN;
-  auxv[auxc++] = USER_STACK_BASE + execfn_offset;
+  auxv[auxc++] = stack_base + execfn_offset;
   auxv[auxc++] = AT_NULL;
   auxv[auxc++] = 0;
 
@@ -274,16 +277,15 @@ static bool build_stack(uint64_t cr3, uint64_t stack_phys,
   table = (uint64_t *)(stack_memory + stack_pointer);
   table[0] = (uint64_t)args->argc;
   for (index = 0; index < args->argc; index++)
-    table[1 + index] = USER_STACK_BASE + argument_offsets[index];
+    table[1 + index] = stack_base + argument_offsets[index];
   table[1 + args->argc] = 0;
   for (index = 0; index < args->envc; index++)
-    table[2 + args->argc + index] =
-        USER_STACK_BASE + environment_offsets[index];
+    table[2 + args->argc + index] = stack_base + environment_offsets[index];
   table[2 + args->argc + args->envc] = 0;
   for (index = 0; index < (int)auxc; index++)
     table[3 + args->argc + args->envc + index] = auxv[index];
 
-  *stack = USER_STACK_BASE + stack_pointer;
+  *stack = stack_base + stack_pointer;
   return true;
 }
 
@@ -460,6 +462,51 @@ static bool map_sigreturn_trampoline(uint64_t cr3) {
   return true;
 }
 
+#ifndef ATTO_ASLR_DISABLED
+static uint64_t g_aslr_seed;
+
+static uint64_t aslr_next_seed(void) {
+  uint32_t lo;
+  uint32_t hi;
+  uint64_t v;
+
+  __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+  v = ((uint64_t)hi << 32) | lo;
+  v ^= (uint64_t)(uintptr_t)&v * 0x9e3779b97f4a7c15ULL;
+  v ^= g_aslr_seed * 0xbf58476d1ce4e5b9ULL;
+  if (v == 0)
+    v = 1;
+  g_aslr_seed = v;
+  return v;
+}
+#endif
+
+static struct aslr_layout aslr_choose_layout(uint64_t mmap_base_default,
+                                             uint64_t *out_seed) {
+  struct aslr_layout layout;
+  uint64_t seed = 0;
+
+#ifndef ATTO_ASLR_DISABLED
+  seed = aslr_next_seed();
+  layout = aslr_pick_layout(&seed, USER_PIE_BASE, USER_STACK_TOP,
+                            mmap_base_default, ATTO_PAGE_SIZE);
+  if (layout.exe_base >= USER_LIMIT || layout.stack_top >= USER_LIMIT ||
+      layout.mmap_base >= USER_LIMIT) {
+    printk("aslr: fallback to fixed layout\n");
+    layout.exe_base = USER_PIE_BASE;
+    layout.stack_top = USER_STACK_TOP;
+    layout.mmap_base = mmap_base_default;
+  }
+#else
+  layout.exe_base = USER_PIE_BASE;
+  layout.stack_top = USER_STACK_TOP;
+  layout.mmap_base = mmap_base_default;
+#endif
+  if (out_seed != NULL)
+    *out_seed = seed;
+  return layout;
+}
+
 bool user_load_program(const char *path, const struct user_args *args,
                        uint64_t *cr3, uint64_t *entry, uint64_t *stack) {
   struct vfs_node *node = vfs_lookup(path);
@@ -480,6 +527,8 @@ bool user_load_program(const char *path, const struct user_args *args,
   bool found_load = false;
   bool has_interp = false;
   char interp_path[128];
+  struct aslr_layout layout;
+  uint64_t aslr_seed = 0;
 
   if (node == NULL)
     return false;
@@ -498,10 +547,21 @@ bool user_load_program(const char *path, const struct user_args *args,
     return false;
 
   header = (const struct elf64_ehdr *)image;
+  layout = aslr_choose_layout(task_current_mmap_next(), &aslr_seed);
+#ifndef ATTO_ASLR_DISABLED
+  task_set_current_mmap_next(layout.mmap_base);
+#else
+  (void)aslr_seed;
+#endif
+
   if (!elf_find_min_vaddr(image, image_size, &min_vaddr))
     return false;
-  if (!elf_load_bias(header, min_vaddr, USER_PIE_BASE, &main_bias))
-    return false;
+  if (!elf_load_bias(header, min_vaddr, layout.exe_base, &main_bias)) {
+    printk("aslr: fallback fixed exe base\n");
+    layout.exe_base = USER_PIE_BASE;
+    if (!elf_load_bias(header, min_vaddr, layout.exe_base, &main_bias))
+      return false;
+  }
 
   address_space = paging_create_address_space();
   if (address_space == 0)
@@ -585,8 +645,26 @@ bool user_load_program(const char *path, const struct user_args *args,
     goto fail;
 
   memset(phys_to_virt(stack_phys), 0, USER_STACK_PAGES * ATTO_PAGE_SIZE);
-  if (!build_stack(address_space, stack_phys, args, &aux, stack))
-    goto fail;
+  if (!build_stack(address_space, stack_phys, layout.stack_top, args, &aux,
+                   stack)) {
+    if (layout.stack_top != USER_STACK_TOP) {
+      printk("aslr: fallback fixed stack\n");
+      layout.stack_top = USER_STACK_TOP;
+      if (!build_stack(address_space, stack_phys, layout.stack_top, args, &aux,
+                       stack))
+        goto fail;
+    } else {
+      goto fail;
+    }
+  }
+
+#ifndef ATTO_ASLR_DISABLED
+  printk("aslr: exe=0x%lx lib=0x%lx stack=0x%lx\n",
+         (unsigned long)layout.exe_base, (unsigned long)layout.mmap_base,
+         (unsigned long)layout.stack_top);
+#else
+  printk("aslr: disabled\n");
+#endif
 
   *cr3 = address_space;
   *entry = has_interp ? interp_entry : main_entry;

@@ -108,3 +108,20 @@ run; no TLS, no dependency loading, no symbol versioning, no thread safety.
 
 Musl-linked programs use musl's own `ld-musl-x86_64.so.1`/`libc.so` loader path;
 `libdl.so` is not the musl dl implementation.
+
+## ASLR (stage 2)
+
+When `ATTO_ASLR` is enabled (default ON), the kernel randomizes ET_DYN main
+executable base, the user mmap base (used by ld-atto for DSO/library mappings),
+and the initial user stack top. Bases are page-aligned and kept within the
+user half with non-overlapping ranges; on invalid/overlapping layout selection
+the loader falls back to the fixed layout and logs `aslr: fallback ...`.
+
+Entropy/seed: a kernel PRNG (`lib/aslr.c`, xorshift64*) is seeded from `RDTSC`
+mixed with the previous seed and a stack-address value. This is **not
+cryptographic entropy**; it is a boot-varying seed intended for layout
+randomization in QEMU and may be predictable. No dedicated hardware RNG source
+is used.
+
+Per-process marker (one line on successful exec load): `aslr: exe=0x... lib=0x... stack=0x...`.
+When disabled (`-DATTO_ASLR=OFF`): `aslr: disabled`.
