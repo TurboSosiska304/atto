@@ -14,7 +14,7 @@ struct block_device;
 struct vfs_node;
 struct vfs_ops;
 
-#define VFS_NAME_SIZE 32
+#define VFS_NAME_SIZE 256
 
 #define VFS_ACCESS_EXEC 1
 #define VFS_ACCESS_WRITE 2
@@ -43,6 +43,8 @@ struct vfs_ops {
                 uint32_t mode, struct vfs_node **result);
   int (*unlink)(struct vfs_node *dir, const char *name);
   bool (*stat)(struct vfs_node *node, struct atto_stat *result);
+  int (*readdir)(struct vfs_node *dir, uint64_t index, char *name,
+                 size_t name_size, enum vfs_type *type);
   int (*sync)(struct vfs_node *node);
   void (*destroy)(struct vfs_node *node);
 };

@@ -520,9 +520,6 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   }
   if (node == NULL)
     return -ENOENT;
-  if (vfs_type_of(node) == VFS_DIR)
-    return -EISDIR;
-
   if (mode == 0)
     access = VFS_ACCESS_READ;
   else if (mode == USER_O_WRONLY)
@@ -532,8 +529,13 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   else
     return -EINVAL;
 
+  if (vfs_type_of(node) == VFS_DIR && (access & VFS_ACCESS_WRITE) != 0)
+    return -EISDIR;
+
   if (!vfs_access(node, task_current_uid(), task_current_gid(), access))
     return -EACCES;
+  if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
+    return -EROFS;
 
   if ((access & VFS_ACCESS_READ) != 0)
     file_flags |= FILE_READ;
@@ -2161,7 +2163,6 @@ static int64_t syscall_pipe2(int *user_fds, uint64_t flags) {
 static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
   struct file *file = task_get_file((int)fd);
   struct vfs_node *node;
-  struct vfs_node *child;
   uint8_t *out;
   uint64_t pos = 0;
   uint64_t index = 0;
@@ -2179,33 +2180,87 @@ static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
 
   out = (uint8_t *)dirp;
   want = (uint64_t)file->offset;
-  /* iterate children in list order */
-  for (child = node->children; child != NULL; child = child->next) {
-    struct linux_dirent64 *de;
-    size_t name_len = strlen(child->name);
-    size_t reclen = sizeof(struct linux_dirent64) + name_len + 1;
-    reclen = (reclen + 7U) & ~(size_t)7U;
 
-    if (index < want) {
+  if (node->ops != NULL && node->ops->readdir != NULL) {
+    for (;;) {
+      char name[VFS_NAME_SIZE];
+      enum vfs_type type = VFS_FILE;
+      struct linux_dirent64 *de;
+      size_t name_len;
+      size_t reclen;
+      int r;
+
+      if (index < want) {
+        r = node->ops->readdir(node, index, name, sizeof(name), &type);
+        if (r == -ENOENT)
+          break;
+        if (r < 0)
+          return (pos > 0) ? (int64_t)pos : r;
+        index++;
+        continue;
+      }
+
+      r = node->ops->readdir(node, index, name, sizeof(name), &type);
+      if (r == -ENOENT)
+        break;
+      if (r < 0)
+        return (pos > 0) ? (int64_t)pos : r;
+
+      name_len = strlen(name);
+      reclen = sizeof(struct linux_dirent64) + name_len + 1;
+      reclen = (reclen + 7U) & ~(size_t)7U;
+      if (pos + reclen > count || pos + reclen > USER_IO_LIMIT)
+        break;
+
+      de = (struct linux_dirent64 *)(out + pos);
+      cpu_stac();
+      de->d_ino = 1;
+      de->d_off = (int64_t)(index + 1);
+      de->d_reclen = (uint16_t)reclen;
+      de->d_type = type == VFS_DIR     ? LINUX_DT_DIR
+                   : type == VFS_BLOCK ? LINUX_DT_BLK
+                                       : LINUX_DT_REG;
+      memcpy(de->d_name, name, name_len + 1);
+      cpu_clac();
+      pos += reclen;
       index++;
-      continue;
     }
-    if (pos + reclen > count)
-      break;
-    if (pos + reclen > USER_IO_LIMIT)
-      break;
-    de = (struct linux_dirent64 *)(out + pos);
-    cpu_stac();
-    de->d_ino = 1;
-    de->d_off = (int64_t)(index + 1);
-    de->d_reclen = (uint16_t)reclen;
-    de->d_type = vfs_type_of(child) == VFS_DIR     ? LINUX_DT_DIR
-                 : vfs_type_of(child) == VFS_BLOCK ? LINUX_DT_BLK
-                                                   : LINUX_DT_REG;
-    memcpy(de->d_name, child->name, name_len + 1);
-    cpu_clac();
-    pos += reclen;
-    index++;
+    if (pos > 0)
+      file->offset = (uint64_t)index;
+    return (int64_t)pos;
+  }
+
+  /* iterate children in list order */
+  {
+    struct vfs_node *child;
+
+    for (child = node->children; child != NULL; child = child->next) {
+      struct linux_dirent64 *de;
+      size_t name_len = strlen(child->name);
+      size_t reclen = sizeof(struct linux_dirent64) + name_len + 1;
+      reclen = (reclen + 7U) & ~(size_t)7U;
+
+      if (index < want) {
+        index++;
+        continue;
+      }
+      if (pos + reclen > count)
+        break;
+      if (pos + reclen > USER_IO_LIMIT)
+        break;
+      de = (struct linux_dirent64 *)(out + pos);
+      cpu_stac();
+      de->d_ino = 1;
+      de->d_off = (int64_t)(index + 1);
+      de->d_reclen = (uint16_t)reclen;
+      de->d_type = vfs_type_of(child) == VFS_DIR     ? LINUX_DT_DIR
+                   : vfs_type_of(child) == VFS_BLOCK ? LINUX_DT_BLK
+                                                     : LINUX_DT_REG;
+      memcpy(de->d_name, child->name, name_len + 1);
+      cpu_clac();
+      pos += reclen;
+      index++;
+    }
   }
   if (pos > 0)
     file->offset = (uint64_t)index;

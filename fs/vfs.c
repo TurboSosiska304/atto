@@ -260,6 +260,12 @@ struct vfs_node *vfs_root(void) {
   return root;
 }
 
+static struct vfs_node *follow_mount(struct vfs_node *node) {
+  if (node != NULL && node->mount_root != NULL)
+    return node->mount_root;
+  return node;
+}
+
 static struct vfs_node *vfs_lookup_unlocked(const char *path) {
   struct vfs_node *node = root;
   const char *cursor = path;
@@ -296,7 +302,7 @@ static struct vfs_node *vfs_lookup_unlocked(const char *path) {
 
 struct vfs_node *vfs_lookup(const char *path) {
   uint64_t flags = spin_lock_irqsave(&vfs_lock);
-  struct vfs_node *node = vfs_lookup_unlocked(path);
+  struct vfs_node *node = follow_mount(vfs_lookup_unlocked(path));
   spin_unlock_irqrestore(&vfs_lock, flags);
   return node;
 }
@@ -369,7 +375,7 @@ bool vfs_mount(const char *path, struct vfs_node *new_root) {
     return false;
 
   flags = spin_lock_irqsave(&vfs_lock);
-  node = vfs_lookup_unlocked(path);
+  node = follow_mount(vfs_lookup_unlocked(path));
   if (node == NULL || node->type != VFS_DIR || node->mount_root != NULL) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return false;
