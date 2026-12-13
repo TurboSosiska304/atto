@@ -520,7 +520,7 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   }
   if (node == NULL)
     return -ENOENT;
-  if (vfs_type_of(node) == VFS_DIR)
+  if (vfs_type_of(node) == VFS_DIR && mode != 0)
     return -EISDIR;
 
   if (mode == 0)

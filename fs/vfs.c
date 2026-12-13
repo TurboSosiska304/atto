@@ -295,6 +295,8 @@ static struct vfs_node *vfs_lookup_unlocked(const char *path) {
       cursor++;
   }
 
+  if (node->mount_root != NULL)
+    node = node->mount_root;
   return node;
 }
 
