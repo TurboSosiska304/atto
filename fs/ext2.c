@@ -1369,6 +1369,22 @@ static struct vfs_node *ext2_lookup(struct vfs_node *dir, const char *name,
   return node;
 }
 
+struct ext2_load_context {
+  struct ext2_node *en;
+  struct ext2_inode *inode;
+};
+
+static int ext2_cache_load(void *context, const void *owner, uint64_t index,
+                           void *page) {
+  struct ext2_load_context *load = context;
+  int result;
+
+  (void)owner;
+  result = ext2_inode_read(load->en->fs, load->inode, load->en->ino, page,
+                           ATTO_PAGE_SIZE, index * ATTO_PAGE_SIZE);
+  return result < 0 ? result : 0;
+}
+
 static int ext2_cache_read(struct vfs_node *node, struct ext2_node *en,
                            struct ext2_inode *inode, void *buffer, size_t size,
                            size_t offset) {
@@ -1389,36 +1405,20 @@ static int ext2_cache_read(struct vfs_node *node, struct ext2_node *en,
     size_t chunk = ATTO_PAGE_SIZE - in_page;
     struct page_cache_page *page;
     const uint8_t *data;
-    int loaded;
 
     if (chunk > size - done)
       chunk = size - done;
     if (file_offset >= inode->i_size)
       break;
 
-    page = page_cache_lookup(cache, node, page_index);
-    if (page == NULL) {
-      uint64_t phys = phys_alloc_page();
-      uint8_t *fresh;
-      bool inserted = false;
+    {
+      struct ext2_load_context load = {.en = en, .inode = inode};
+      int error = 0;
 
-      if (phys == 0)
-        return done > 0 ? (int)done : -ENOMEM;
-      fresh = phys_to_virt(phys);
-      memset(fresh, 0, ATTO_PAGE_SIZE);
-      loaded = ext2_inode_read(en->fs, inode, en->ino, fresh, ATTO_PAGE_SIZE,
-                               page_index * ATTO_PAGE_SIZE);
-      if (loaded < 0) {
-        phys_free_page(phys);
-        return done > 0 ? (int)done : loaded;
-      }
-      page = page_cache_insert(cache, node, page_index, phys, false, &inserted);
-      if (page == NULL) {
-        phys_free_page(phys);
-        return done > 0 ? (int)done : -ENOMEM;
-      }
-      if (!inserted)
-        phys_free_page(phys);
+      page = page_cache_get_page(cache, node, page_index, ext2_cache_load,
+                                 &load, &error);
+      if (page == NULL)
+        return done > 0 ? (int)done : error;
     }
 
     data = page_cache_map(cache, page);

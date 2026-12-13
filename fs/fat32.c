@@ -1457,6 +1457,16 @@ static int fat32_file_read(struct fat32_node *fn, void *buffer, size_t size,
   return (int)copied;
 }
 
+static int fat32_cache_load(void *context, const void *owner, uint64_t index,
+                            void *page) {
+  struct fat32_node *fn = context;
+  int result;
+
+  (void)owner;
+  result = fat32_file_read(fn, page, ATTO_PAGE_SIZE, index * ATTO_PAGE_SIZE);
+  return result < 0 ? result : 0;
+}
+
 static int fat32_read_op(struct vfs_node *node, void *buffer, size_t size,
                          size_t offset) {
   struct fat32_node *fn = fat32_node_of(node);
@@ -1481,34 +1491,17 @@ static int fat32_read_op(struct vfs_node *node, void *buffer, size_t size,
     size_t chunk = ATTO_PAGE_SIZE - in_page;
     struct page_cache_page *page;
     const uint8_t *data;
-    int loaded;
 
     if (chunk > size - done)
       chunk = size - done;
 
-    page = page_cache_lookup(cache, node, page_index);
-    if (page == NULL) {
-      uint64_t phys = phys_alloc_page();
-      uint8_t *fresh;
-      bool inserted = false;
+    {
+      int error = 0;
 
-      if (phys == 0)
-        return done > 0 ? (int)done : -ENOMEM;
-      fresh = phys_to_virt(phys);
-      memset(fresh, 0, ATTO_PAGE_SIZE);
-      loaded = fat32_file_read(fn, fresh, ATTO_PAGE_SIZE,
-                               page_index * ATTO_PAGE_SIZE);
-      if (loaded < 0) {
-        phys_free_page(phys);
-        return done > 0 ? (int)done : loaded;
-      }
-      page = page_cache_insert(cache, node, page_index, phys, false, &inserted);
-      if (page == NULL) {
-        phys_free_page(phys);
-        return done > 0 ? (int)done : -ENOMEM;
-      }
-      if (!inserted)
-        phys_free_page(phys);
+      page = page_cache_get_page(cache, node, page_index, fat32_cache_load, fn,
+                                 &error);
+      if (page == NULL)
+        return done > 0 ? (int)done : error;
     }
 
     data = page_cache_map(cache, page);

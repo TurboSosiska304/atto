@@ -38,6 +38,8 @@ struct page_cache;
 
 /** Page operations the cache needs from the platform or the test. */
 struct page_cache_ops {
+  /** Allocate one physical page, or 0 on failure. */
+  uint64_t (*alloc)(void *context);
   /** Map a physical page into kernel address space. */
   void *(*map)(void *context, uint64_t phys);
   /** Release a physical page owned by the cache. */
@@ -90,6 +92,17 @@ bool page_cache_init(struct page_cache *cache, struct page_cache_page *entries,
  */
 struct page_cache_page *page_cache_lookup(struct page_cache *cache,
                                           const void *owner, uint64_t index);
+
+/**
+ * Return a pinned page, loading it on a miss.
+ *
+ * \p load receives the mapped page and must fill it completely; a negative
+ * return aborts the operation. On success \p error is set to 0.
+ */
+struct page_cache_page *page_cache_get_page(
+    struct page_cache *cache, const void *owner, uint64_t index,
+    int (*load)(void *context, const void *owner, uint64_t index, void *page),
+    void *context, int *error);
 
 /**
  * Insert a loaded page.

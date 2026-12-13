@@ -33,7 +33,8 @@ static void fake_free(void *context, uint64_t phys) {
   free((void *)(uintptr_t)phys);
 }
 
-static uint64_t fake_alloc(void) {
+static uint64_t fake_alloc(void *context) {
+  (void)context;
   struct fake_page *page = malloc(sizeof(*page));
 
   if (page == NULL)
@@ -53,6 +54,7 @@ static bool fake_write(void *context, const void *owner, uint64_t index,
 }
 
 static const struct page_cache_ops fake_ops = {
+    .alloc = fake_alloc,
     .map = fake_map,
     .free = fake_free,
 };
@@ -70,7 +72,7 @@ static uint64_t insert(struct page_cache *cache, const void *owner,
                        uint64_t index, bool dirty) {
   bool inserted = false;
   struct page_cache_page *page;
-  uint64_t phys = fake_alloc();
+  uint64_t phys = fake_alloc(NULL);
 
   assert(phys != 0);
   page = page_cache_insert(cache, owner, index, phys, dirty, &inserted);
@@ -240,13 +242,63 @@ void test_page_cache_invalidate_dirty(void) {
   TEST_ASSERT(page_cache_invalidate(&cache, &owner, 0));
 }
 
+static int fake_load(void *context, const void *owner, uint64_t index,
+                     void *page) {
+  int *calls = context;
+
+  (void)owner;
+  (*calls)++;
+  memset(page, (int)(index + 1), 4096);
+  return 0;
+}
+
+static int fake_load_fail(void *context, const void *owner, uint64_t index,
+                          void *page) {
+  (void)context;
+  (void)owner;
+  (void)index;
+  (void)page;
+  return -5;
+}
+
+void test_page_cache_get_page(void) {
+  struct page_cache cache;
+  struct page_cache_page entries[TEST_CAPACITY];
+  int buckets[TEST_BUCKETS];
+  int owner = 10;
+  int calls = 0;
+  int error = 0;
+  struct page_cache_page *page;
+  uint8_t *data;
+
+  setup(&cache, entries, buckets);
+  page = page_cache_get_page(&cache, &owner, 3, fake_load, &calls, &error);
+  TEST_ASSERT(page != NULL);
+  TEST_ASSERT_EQ_INT(0, error);
+  TEST_ASSERT_EQ_INT(1, calls);
+  data = page_cache_map(&cache, page);
+  TEST_ASSERT(data != NULL);
+  TEST_ASSERT_EQ_UINT(4, data[0]);
+  page_cache_put(&cache, page);
+
+  page = page_cache_get_page(&cache, &owner, 3, fake_load, &calls, &error);
+  TEST_ASSERT(page != NULL);
+  TEST_ASSERT_EQ_INT(1, calls);
+  page_cache_put(&cache, page);
+
+  page = page_cache_get_page(&cache, &owner, 4, fake_load_fail, NULL, &error);
+  TEST_ASSERT(page == NULL);
+  TEST_ASSERT_EQ_INT(-5, error);
+  TEST_ASSERT_EQ_UINT(1, fake_frees);
+}
+
 void test_page_cache_duplicate_insert(void) {
   struct page_cache cache;
   struct page_cache_page entries[TEST_CAPACITY];
   int buckets[TEST_BUCKETS];
   int owner = 8;
-  uint64_t first = fake_alloc();
-  uint64_t second = fake_alloc();
+  uint64_t first = fake_alloc(NULL);
+  uint64_t second = fake_alloc(NULL);
   struct page_cache_page *page;
   bool inserted = true;
 

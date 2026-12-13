@@ -27,6 +27,11 @@ static int *kernel_buckets;
 static uint64_t kernel_phys;
 static bool kernel_ready;
 
+static uint64_t kernel_alloc(void *context) {
+  (void)context;
+  return phys_alloc_page();
+}
+
 static void *kernel_map(void *context, uint64_t phys) {
   (void)context;
   return phys_to_virt(phys);
@@ -38,6 +43,7 @@ static void kernel_free(void *context, uint64_t phys) {
 }
 
 static const struct page_cache_ops kernel_ops = {
+    .alloc = kernel_alloc,
     .map = kernel_map,
     .free = kernel_free,
 };

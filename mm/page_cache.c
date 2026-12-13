@@ -15,9 +15,11 @@
  * The map and free callbacks must not call back into the same cache.
  */
 
+#include <atto/errno.h>
 #include <atto/page_cache.h>
 #include <atto/phys.h>
 #include <atto/spinlock.h>
+#include <atto/string.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -221,6 +223,68 @@ struct page_cache_page *page_cache_lookup(struct page_cache *cache,
   cache->stats.hits++;
   spin_unlock(&page_cache_lock);
   return entry;
+}
+
+struct page_cache_page *page_cache_get_page(
+    struct page_cache *cache, const void *owner, uint64_t index,
+    int (*load)(void *context, const void *owner, uint64_t index, void *page),
+    void *context, int *error) {
+  struct page_cache_page *page;
+  uint64_t phys;
+  void *data;
+  int result;
+
+  if (error != NULL)
+    *error = 0;
+  if (cache == NULL || owner == NULL || load == NULL) {
+    if (error != NULL)
+      *error = -EINVAL;
+    return NULL;
+  }
+
+  page = page_cache_lookup(cache, owner, index);
+  if (page != NULL)
+    return page;
+
+  phys = cache->ops->alloc(cache->context);
+  if (phys == 0) {
+    if (error != NULL)
+      *error = -ENOMEM;
+    return NULL;
+  }
+  data = cache->ops->map(cache->context, phys);
+  if (data == NULL) {
+    if (cache->ops->free != NULL)
+      cache->ops->free(cache->context, phys);
+    if (error != NULL)
+      *error = -EIO;
+    return NULL;
+  }
+  memset(data, 0, ATTO_PAGE_SIZE);
+  result = load(context, owner, index, data);
+  if (result < 0) {
+    if (cache->ops->free != NULL)
+      cache->ops->free(cache->context, phys);
+    if (error != NULL)
+      *error = result;
+    return NULL;
+  }
+
+  {
+    bool inserted = false;
+
+    page = page_cache_insert(cache, owner, index, phys, false, &inserted);
+    if (page == NULL) {
+      if (cache->ops->free != NULL)
+        cache->ops->free(cache->context, phys);
+      if (error != NULL)
+        *error = -ENOMEM;
+      return NULL;
+    }
+    if (!inserted && cache->ops->free != NULL)
+      cache->ops->free(cache->context, phys);
+  }
+  return page;
 }
 
 struct page_cache_page *page_cache_insert(struct page_cache *cache,
