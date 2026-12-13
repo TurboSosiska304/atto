@@ -115,10 +115,12 @@ Still open:
       write (FAT32), long names, directories, delete; host-made images in
       QEMU; `fsck.fat -n`/mtools verification after atto writes; corrupted BPB,
       out-of-range cluster and cluster-loop images refused without a panic.
-- [ ] FS tools: BSD-2 `fsck_msdosfs` ported into the atto userland, with
-      notices and `LICENSES/` entries. `makefs` (BSD-4-Clause) is deferred.
-- [ ] Utilities: original commands plus permissive BSD ports; no GPL code;
-      license audit in CI.
+- [x] FS tools: BSD-2 `fsck_msdosfs` ported into the atto userland with
+      notices and `LICENSES/` entries; clean check, corruption detection and
+      in-place repair are covered by `tools/fsck-msdosfs-check.sh`. `makefs`
+      (BSD-4-Clause) is deferred.
+- [x] Utilities: original commands plus permissive BSD ports; no GPL code;
+      licence audit in CI.
 - [x] Wayland on virtio-gpu: compositor and clients run in QEMU, the
       framebuffer screenshot matches the reviewed reference in CI.
 - [x] `.ao` loader: ET_REL, relocations, export table, Ed25519, trust store,
