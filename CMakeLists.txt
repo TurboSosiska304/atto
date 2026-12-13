@@ -30,6 +30,7 @@ option(ATTO_TEST_SMP_LONG "Run the one-hour SMP stress at boot" OFF)
 
 option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
 option(ATTO_WIFI_SIM "Enable in-kernel Wi-Fi simulator (QEMU gate)" ON)
+option(ATTO_FAT32 "Enable FAT32 filesystem driver" ON)
 option(ATTO_WIFI_SIM_SELFTEST "Run Wi-Fi simulator selftest during boot" OFF)
 set(ATTO_WIFI_SIM_SCENARIO "0" CACHE STRING "Wi-Fi simulator scenario (0=open,1=two-ap,2=disappear)")
 if(ATTO_WIFI_SIM)
@@ -160,6 +161,7 @@ add_executable(atto.elf
   drivers/video/virtio_gpu.c
   drivers/gpu/i915.c
   fs/ext2.c
+  fs/fat32.c
   fs/fs.c
   fs/ext2_bitmap.c
   fs/file.c
@@ -250,6 +252,10 @@ if(ATTO_ACPI_VERBOSE)
 endif()
 if(ATTO_ACPI_POWER)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ACPI_POWER=1)
+endif()
+
+if(ATTO_FAT32)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_FAT32=1)
 endif()
 
 if(ATTO_AO_SIG_POLICY STREQUAL "off")
@@ -402,6 +408,7 @@ set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
 set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
+set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
@@ -894,6 +901,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_FAT32TEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_FAT32TEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/fat32test.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/fat32test.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user fat32test"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_PING_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1328,6 +1350,9 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_FAT32TEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/fat32test"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PING_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ping"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1463,6 +1488,7 @@ add_custom_command(
           "${ATTO_USBTEST_ELF}"
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
+          "${ATTO_FAT32TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_PING6_ELF}"

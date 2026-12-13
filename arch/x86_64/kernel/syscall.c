@@ -520,7 +520,7 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   }
   if (node == NULL)
     return -ENOENT;
-  if (vfs_type_of(node) == VFS_DIR)
+  if (vfs_type_of(node) == VFS_DIR && (flags & USER_O_ACCMODE) != 0)
     return -EISDIR;
 
   if (mode == 0)
@@ -2179,6 +2179,45 @@ static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
 
   out = (uint8_t *)dirp;
   want = (uint64_t)file->offset;
+
+  if (node->ops != NULL && node->ops->readdir != NULL) {
+    while (1) {
+      char name[VFS_NAME_SIZE];
+      enum vfs_type type = VFS_FILE;
+      struct linux_dirent64 *de;
+      size_t name_len;
+      size_t reclen;
+      int result = node->ops->readdir(node, want, name, sizeof(name), &type);
+
+      if (result == -ENOENT)
+        break;
+      if (result < 0)
+        return result;
+      name[VFS_NAME_SIZE - 1] = '\0';
+      name_len = strlen(name);
+      reclen = sizeof(struct linux_dirent64) + name_len + 1;
+      reclen = (reclen + 7U) & ~(size_t)7U;
+      if (pos + reclen > count)
+        break;
+      if (pos + reclen > USER_IO_LIMIT)
+        break;
+      de = (struct linux_dirent64 *)(out + pos);
+      cpu_stac();
+      de->d_ino = 1;
+      de->d_off = (int64_t)(want + 1);
+      de->d_reclen = (uint16_t)reclen;
+      de->d_type = type == VFS_DIR     ? LINUX_DT_DIR
+                   : type == VFS_BLOCK ? LINUX_DT_BLK
+                                       : LINUX_DT_REG;
+      memcpy(de->d_name, name, name_len + 1);
+      cpu_clac();
+      pos += reclen;
+      want++;
+    }
+    file->offset = (uint64_t)want;
+    return (int64_t)pos;
+  }
+
   /* iterate children in list order */
   for (child = node->children; child != NULL; child = child->next) {
     struct linux_dirent64 *de;
@@ -2952,7 +2991,8 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = syscall_fcntl(frame->arg1, frame->arg2, frame->arg3);
     break;
   case SYS_fsync:
-    ret = 0;
+    (void)frame->arg1;
+    ret = vfs_sync();
     break;
   case SYS_getdents:
   case SYS_getdents64:

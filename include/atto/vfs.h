@@ -44,6 +44,8 @@ struct vfs_ops {
   int (*unlink)(struct vfs_node *dir, const char *name);
   bool (*stat)(struct vfs_node *node, struct atto_stat *result);
   int (*sync)(struct vfs_node *node);
+  int (*readdir)(struct vfs_node *dir, uint64_t index, char *name,
+                 size_t name_size, enum vfs_type *type);
   void (*destroy)(struct vfs_node *node);
 };
 
