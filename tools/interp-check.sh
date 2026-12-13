@@ -14,10 +14,17 @@ iso=$1
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT HUP INT TERM
 
+# CI runners can take longer than a couple of seconds to reach the shell.
+# Feed the command a few times so a slow boot does not lose it; extra runs
+# only repeat the same check.
 {
-  sleep 2
+  sleep 4
   printf 'interpmain\r'
-  sleep 8
+  sleep 4
+  printf 'interpmain\r'
+  sleep 4
+  printf 'interpmain\r'
+  sleep 4
   printf 'exit\r'
 } | "$(dirname "$0")/run-qemu.sh" "$iso" 45 "$log" || true
 
