@@ -257,6 +257,53 @@ static void cmd_cat(const char *path) {
   close(fd);
 }
 
+struct sh_dirent64 {
+  uint64_t ino;
+  int64_t off;
+  uint16_t reclen;
+  uint8_t type;
+  char name[];
+};
+
+static void cmd_ls(const char *path) {
+  char buffer[512];
+  int fd;
+  long count;
+
+  if (path == NULL || path[0] == '\0')
+    path = "/";
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    write_str("sh: cannot open ");
+    write_str(path);
+    write_str("\n");
+    return;
+  }
+
+  for (;;) {
+    size_t offset = 0;
+
+    count = getdents64(fd, buffer, sizeof(buffer));
+    if (count < 0) {
+      write_str("sh: ls failed\n");
+      break;
+    }
+    if (count == 0)
+      break;
+    while (offset < (size_t)count) {
+      struct sh_dirent64 *entry = (struct sh_dirent64 *)(buffer + offset);
+
+      if (entry->reclen == 0)
+        break;
+      write_str(entry->name);
+      write_str("  ");
+      offset += entry->reclen;
+    }
+  }
+  close(fd);
+  write_str("\n");
+}
+
 static void cmd_pwd(void) {
   char buf[128];
   long n;
@@ -519,7 +566,7 @@ static void run_line(char *line) {
     exit(0);
   } else if (strcmp(cmd, "help") == 0) {
     write_str("built-ins: bg, cat, cd, drop, echo, exit, fg, help, id, "
-              "jobs, kill, mkdir, pwd, rm, stat, sync, wifi\n");
+              "jobs, kill, ls, mkdir, pwd, rm, stat, sync, wifi\n");
   } else if (strcmp(cmd, "echo") == 0) {
     write_str(arg);
     write_str("\n");
@@ -534,6 +581,8 @@ static void run_line(char *line) {
       write_str("sh: operation not permitted\n");
   } else if (strcmp(cmd, "cat") == 0) {
     cmd_cat(arg);
+  } else if (strcmp(cmd, "ls") == 0) {
+    cmd_ls(arg);
   } else if (strcmp(cmd, "cd") == 0) {
     if (arg[0] == '\0' || chdir(arg) < 0)
       write_str("sh: cd failed\n");
