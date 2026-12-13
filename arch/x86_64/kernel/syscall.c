@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/block.h>
+#include <atto/capability.h>
 #include <atto/compiler.h>
 #include <atto/console.h>
 #include <atto/cpu.h>
@@ -536,7 +537,8 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   if (vfs_type_of(node) == VFS_DIR && (access & VFS_ACCESS_WRITE) != 0)
     return -EISDIR;
 
-  if (!vfs_access(node, task_current_uid(), task_current_gid(), access))
+  if (!vfs_access(node, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(), access))
     return -EACCES;
   if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
     return -EROFS;
@@ -770,7 +772,7 @@ static int64_t syscall_execve(struct syscall_frame *frame) {
     return -ENOENT;
 
   if (!vfs_access(node, task_current_uid(), task_current_gid(),
-                  VFS_ACCESS_EXEC))
+                  task_current_cap_effective(), VFS_ACCESS_EXEC))
     return -EACCES;
 
   if (!fill_user_args(&args, path, (const char *const *)frame->arg2,
@@ -849,6 +851,7 @@ static int64_t syscall_mkdir(const char *path, uint64_t mode) {
   if (parent == NULL)
     return -ENOENT;
   if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(),
                   VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
     return -EACCES;
 
@@ -880,6 +883,7 @@ static int64_t syscall_unlink(const char *path) {
   if (parent == NULL)
     return -ENOENT;
   if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(),
                   VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
     return -EACCES;
 
@@ -2210,8 +2214,8 @@ static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
     size_t reclen;
 
     if (node->ops != NULL && node->ops->readdir != NULL) {
-      int result = node->ops->readdir(node, index, generated,
-                                      sizeof(generated), &type);
+      int result =
+          node->ops->readdir(node, index, generated, sizeof(generated), &type);
 
       if (result < 0)
         break;
@@ -3130,7 +3134,7 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = (int64_t)task_current_setuid((uint32_t)frame->arg1);
     break;
   case SYS_setgid:
-    ret = 0;
+    ret = task_current_setgid((uint32_t)frame->arg1);
     break;
   case SYS_getppid:
     ret = (int64_t)task_current_ppid();
@@ -3267,7 +3271,10 @@ void syscall_dispatch(struct syscall_frame *frame) {
                              (void *)frame->arg3);
     break;
   case SYS_atto_net_inject_ra:
-    ret = syscall_net_inject_ra((const void *)frame->arg1, frame->arg2);
+    if (!task_current_has_cap(ATTO_CAP_NET_ADMIN))
+      ret = -EPERM;
+    else
+      ret = syscall_net_inject_ra((const void *)frame->arg1, frame->arg2);
     break;
   case SYS_atto_dhcp:
     ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,
@@ -3275,8 +3282,39 @@ void syscall_dispatch(struct syscall_frame *frame) {
                        (const char *)frame->arg5);
     break;
   case SYS_atto_wifi:
-    ret = syscall_atto_wifi(frame->arg1);
+    if (!task_current_has_cap(ATTO_CAP_NET_ADMIN))
+      ret = -EPERM;
+    else
+      ret = syscall_atto_wifi(frame->arg1);
     break;
+  case SYS_atto_capget: {
+    struct atto_cap_set caps;
+
+    if (!valid_user_pointer((void *)frame->arg1, sizeof(caps))) {
+      ret = -EFAULT;
+      break;
+    }
+    task_current_get_caps(&caps.effective, &caps.permitted, &caps.inheritable);
+    cpu_stac();
+    memcpy((void *)frame->arg1, &caps, sizeof(caps));
+    cpu_clac();
+    ret = 0;
+    break;
+  }
+  case SYS_atto_capset: {
+    struct atto_cap_set caps;
+
+    if (!valid_user_pointer((const void *)frame->arg1, sizeof(caps))) {
+      ret = -EFAULT;
+      break;
+    }
+    cpu_stac();
+    memcpy(&caps, (const void *)frame->arg1, sizeof(caps));
+    cpu_clac();
+    ret =
+        task_current_set_caps(caps.effective, caps.permitted, caps.inheritable);
+    break;
+  }
   default:
     ret = -ENOSYS;
     break;

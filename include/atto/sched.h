@@ -7,6 +7,7 @@
 #include <atto/compiler.h>
 #include <atto/user_arch.h>
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -46,6 +47,15 @@ uint32_t task_current_pid(void);
 uint32_t task_current_tid(void);
 uint32_t task_current_uid(void);
 uint32_t task_current_gid(void);
+uint64_t task_current_cap_effective(void);
+uint64_t task_current_cap_permitted(void);
+uint64_t task_current_cap_inheritable(void);
+bool task_current_has_cap(unsigned int cap);
+void task_current_get_caps(uint64_t *effective, uint64_t *permitted,
+                           uint64_t *inheritable);
+int task_current_set_caps(uint64_t effective, uint64_t permitted,
+                          uint64_t inheritable);
+int task_current_setgid(uint32_t gid);
 uint32_t task_pid(const struct task *task);
 uint32_t task_tid(const struct task *task);
 

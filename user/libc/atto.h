@@ -185,7 +185,11 @@ int getpid(void);
 int getppid(void);
 int gettid(void);
 int getuid(void);
+int geteuid(void);
+int getgid(void);
+int getegid(void);
 int setuid(unsigned int uid);
+int setgid(unsigned int gid);
 int pipe(int fds[2]);
 int dup(int oldfd);
 int dup2(int oldfd, int newfd);
@@ -251,6 +255,30 @@ int dns_resolve6(const char *name, uint8_t address[16]);
 #define ATTO_WIFI_CMD_DIAG 2
 #define ATTO_WIFI_CMD_PATH 3
 int atto_wifi(int cmd);
+
+#define ATTO_CAP_CHOWN 0
+#define ATTO_CAP_DAC_OVERRIDE 1
+#define ATTO_CAP_DAC_READ_SEARCH 2
+#define ATTO_CAP_FOWNER 3
+#define ATTO_CAP_KILL 5
+#define ATTO_CAP_SETGID 6
+#define ATTO_CAP_SETUID 7
+#define ATTO_CAP_NET_ADMIN 12
+#define ATTO_CAP_SYS_MODULE 16
+#define ATTO_CAP_SYS_RAWIO 17
+#define ATTO_CAP_SYS_ADMIN 21
+#define ATTO_CAP_SYS_RESOURCE 24
+
+#define ATTO_CAP_BIT(n) (1ULL << (n))
+
+struct atto_cap_set {
+  uint64_t effective;
+  uint64_t permitted;
+  uint64_t inheritable;
+};
+
+int atto_capget(struct atto_cap_set *caps);
+int atto_capset(const struct atto_cap_set *caps);
 int net_inject_ra(const void *packet, unsigned int length);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int dns_query6(const char *name, uint32_t server, uint8_t address[16]);

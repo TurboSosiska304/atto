@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <atto/capability.h>
 #include <atto/compiler.h>
 #include <atto/cpu.h>
 #include <atto/errno.h>
@@ -69,6 +70,9 @@ struct task_proc {
   uint32_t sid;
   uint32_t uid;
   uint32_t gid;
+  uint64_t cap_effective;
+  uint64_t cap_permitted;
+  uint64_t cap_inheritable;
   char cwd[TASK_CWD_SIZE];
   int exit_status;
   bool exit_status_set;
@@ -400,6 +404,9 @@ static struct task_proc *task_proc_alloc(uint32_t tgid) {
   proc->sid = tgid;
   proc->uid = 0;
   proc->gid = 0;
+  proc->cap_effective = ATTO_CAP_ALL;
+  proc->cap_permitted = ATTO_CAP_ALL;
+  proc->cap_inheritable = 0;
   copy_name(proc->cwd, "/", sizeof(proc->cwd));
   proc->live_threads = 1;
   proc->refs = 1;
@@ -977,19 +984,109 @@ uint32_t task_current_gid(void) {
   return current->gid;
 }
 
+uint64_t task_current_cap_effective(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc != NULL)
+    return current->proc->cap_effective;
+  return 0;
+}
+
+uint64_t task_current_cap_permitted(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc != NULL)
+    return current->proc->cap_permitted;
+  return 0;
+}
+
+uint64_t task_current_cap_inheritable(void) {
+  struct task *current = current_task_local();
+
+  if (current->proc != NULL)
+    return current->proc->cap_inheritable;
+  return 0;
+}
+
+void task_current_get_caps(uint64_t *effective, uint64_t *permitted,
+                           uint64_t *inheritable) {
+  struct task *current = current_task_local();
+  uint64_t e = 0;
+  uint64_t p = 0;
+  uint64_t i = 0;
+
+  if (current->proc != NULL) {
+    spin_lock(&current->proc->lock);
+    e = current->proc->cap_effective;
+    p = current->proc->cap_permitted;
+    i = current->proc->cap_inheritable;
+    spin_unlock(&current->proc->lock);
+  }
+
+  if (effective != NULL)
+    *effective = e;
+  if (permitted != NULL)
+    *permitted = p;
+  if (inheritable != NULL)
+    *inheritable = i;
+}
+
+bool task_current_has_cap(unsigned int cap) {
+  struct task *current = current_task_local();
+  uint64_t effective;
+  bool has;
+
+  if (current->proc == NULL)
+    return false;
+
+  spin_lock(&current->proc->lock);
+  effective = current->proc->cap_effective;
+  spin_unlock(&current->proc->lock);
+  has = atto_cap_has(effective, cap);
+  return has;
+}
+
+int task_current_set_caps(uint64_t effective, uint64_t permitted,
+                          uint64_t inheritable) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+
+  if (proc == NULL)
+    return -EPERM;
+
+  spin_lock(&proc->lock);
+  /*
+   * A process may only raise bits that are already in its permitted set.
+   * Effective is bounded by permitted; inheritable is bounded by the union of
+   * inheritable and permitted (simple conservative rule).
+   */
+  if ((effective & ~proc->cap_permitted) != 0 ||
+      (permitted & ~(proc->cap_permitted | proc->cap_inheritable)) != 0 ||
+      (inheritable & ~(proc->cap_permitted | proc->cap_inheritable)) != 0) {
+    spin_unlock(&proc->lock);
+    return -EPERM;
+  }
+
+  proc->cap_effective = effective & permitted;
+  proc->cap_permitted = permitted;
+  proc->cap_inheritable = inheritable;
+  spin_unlock(&proc->lock);
+  return 0;
+}
+
 static void fill_task_info(const struct task *task, struct task_info *out) {
   size_t index;
 
   memset(out, 0, sizeof(*out));
   out->pid = task->pid;
   out->ppid = task->parent != NULL ? task->parent->pid : 0;
-  out->uid = task->uid;
-  out->gid = task->gid;
+  out->uid = task->proc != NULL ? task->proc->uid : task->uid;
+  out->gid = task->proc != NULL ? task->proc->gid : task->gid;
   out->state = (int)task->state;
   out->is_user = task->is_user;
   out->ticks = task->ticks;
-  for (index = 0; index + 1 < sizeof(out->name) &&
-                  index < sizeof(task->name) && task->name[index] != '\0';
+  for (index = 0; index + 1 < sizeof(out->name) && index < sizeof(task->name) &&
+                  task->name[index] != '\0';
        index++) {
     out->name[index] = task->name[index];
   }
@@ -1104,6 +1201,7 @@ bool task_current_is_init(void) {
 int task_current_setuid(uint32_t uid) {
   struct task *current = current_task_local();
   struct task_proc *proc = current->proc;
+  uint64_t effective;
 
   if (proc == NULL) {
     if (current->uid != 0)
@@ -1114,12 +1212,63 @@ int task_current_setuid(uint32_t uid) {
   }
 
   spin_lock(&proc->lock);
-  if (proc->uid != 0) {
+  effective = proc->cap_effective;
+  if (!atto_cap_has(effective, ATTO_CAP_SETUID)) {
     spin_unlock(&proc->lock);
     return -EPERM;
   }
+
   proc->uid = uid;
-  proc->gid = uid;
+  if (uid != 0) {
+    /*
+     * Privilege drop: clear capability sets so a non-root process does not
+     * retain root-equivalent authority. This is the documented compatibility
+     * path for the existing root-to-user shell transition.
+     */
+    proc->cap_effective = 0;
+    proc->cap_permitted = 0;
+    proc->cap_inheritable = 0;
+  } else {
+    /* Returning to root restores effective from permitted. */
+    proc->cap_effective = proc->cap_permitted;
+  }
+  spin_unlock(&proc->lock);
+  (void)effective;
+  return 0;
+}
+
+int task_current_setgid(uint32_t gid) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+
+  if (proc == NULL) {
+    if (current->uid != 0 && current->gid != gid)
+      return -EPERM;
+    current->gid = gid;
+    return 0;
+  }
+
+  spin_lock(&proc->lock);
+  if (!atto_cap_has(proc->cap_effective, ATTO_CAP_SETGID)) {
+    /* Allow no-op. */
+    if (proc->gid == gid) {
+      spin_unlock(&proc->lock);
+      return 0;
+    }
+    spin_unlock(&proc->lock);
+    return -EPERM;
+  }
+
+  proc->gid = gid;
+  if (gid != 0 && proc->uid != 0) {
+    /*
+     * A non-root identity change clears effective caps. Full drops are the
+     * expected path; privileged gid transitions are explicit.
+     */
+    proc->cap_effective = 0;
+    proc->cap_permitted = 0;
+    proc->cap_inheritable = 0;
+  }
   spin_unlock(&proc->lock);
   return 0;
 }
@@ -1378,6 +1527,32 @@ static struct task *pick_signal_target_locked(uint32_t tgid, int sig) {
   return fallback;
 }
 
+static bool task_signal_perm_ok(const struct task *sender,
+                                const struct task *target) {
+  uint32_t sender_uid = 0;
+  uint32_t target_uid = 0;
+  uint64_t sender_caps = 0;
+
+  if (sender == NULL || target == NULL)
+    return false;
+  if (sender->proc != NULL) {
+    sender_uid = sender->proc->uid;
+    sender_caps = sender->proc->cap_effective;
+  } else {
+    sender_uid = sender->uid;
+  }
+  if (target->proc != NULL)
+    target_uid = target->proc->uid;
+  else
+    target_uid = target->uid;
+
+  if (sender_uid == target_uid)
+    return true;
+  if (atto_cap_has(sender_caps, ATTO_CAP_KILL))
+    return true;
+  return false;
+}
+
 int task_signal_send(int pid, int sig, int code, uint32_t sender_pid) {
   uint64_t flags = spin_lock_irqsave(&sched_lock);
   struct task *target;
@@ -1400,6 +1575,10 @@ int task_signal_send(int pid, int sig, int code, uint32_t sender_pid) {
     while (task != NULL) {
       uint32_t tgid = task->proc != NULL ? task->proc->tgid : task->pid;
       if (tgid == (uint32_t)pid || task->tid == (uint32_t)pid) {
+        if (!task_signal_perm_ok(current, task)) {
+          spin_unlock_irqrestore(&sched_lock, flags);
+          return -EPERM;
+        }
         spin_unlock_irqrestore(&sched_lock, flags);
         return 0;
       }
@@ -1429,6 +1608,11 @@ int task_signal_send(int pid, int sig, int code, uint32_t sender_pid) {
   if (target == NULL) {
     spin_unlock_irqrestore(&sched_lock, flags);
     return -ESRCH;
+  }
+
+  if (!task_signal_perm_ok(current, target)) {
+    spin_unlock_irqrestore(&sched_lock, flags);
+    return -EPERM;
   }
 
   /* SIGCONT continues the whole process group, even if ignored/caught. */
@@ -1510,6 +1694,10 @@ int task_tgkill(int tgid, int tid, int sig) {
     while (task != NULL) {
       uint32_t task_tgid = task->proc != NULL ? task->proc->tgid : task->pid;
       if (task_tgid == (uint32_t)tgid && task->tid == (uint32_t)tid) {
+        if (!task_signal_perm_ok(current, task)) {
+          spin_unlock_irqrestore(&sched_lock, flags);
+          return -EPERM;
+        }
         spin_unlock_irqrestore(&sched_lock, flags);
         return 0;
       }
@@ -1528,6 +1716,10 @@ int task_tgkill(int tgid, int tid, int sig) {
 
     if (task_tgid == (uint32_t)tgid && task->tid == (uint32_t)tid &&
         task->state != TASK_ZOMBIE) {
+      if (!task_signal_perm_ok(current, task)) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return -EPERM;
+      }
       if (!sig_uncatchable(sig) &&
           signal_can_ignore(sig, task_signal_handler(task, sig))) {
         spin_unlock_irqrestore(&sched_lock, flags);
@@ -2513,9 +2705,15 @@ struct task *task_fork_current(uint64_t cr3,
   if (current->proc != NULL) {
     child->proc->pgid = current->proc->pgid;
     child->proc->sid = current->proc->sid;
+    child->proc->cap_effective = current->proc->cap_effective;
+    child->proc->cap_permitted = current->proc->cap_permitted;
+    child->proc->cap_inheritable = current->proc->cap_inheritable;
   } else {
     child->proc->pgid = child->pid;
     child->proc->sid = child->pid;
+    child->proc->cap_effective = 0;
+    child->proc->cap_permitted = 0;
+    child->proc->cap_inheritable = 0;
   }
   copy_name(child->proc->cwd,
             current->proc != NULL ? current->proc->cwd : current->cwd,

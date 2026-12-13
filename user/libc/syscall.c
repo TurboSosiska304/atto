@@ -53,7 +53,11 @@
 #define SYS_unlink 87
 #define SYS_getdents64 217
 #define SYS_getuid 102
+#define SYS_getgid 104
 #define SYS_setuid 105
+#define SYS_setgid 106
+#define SYS_geteuid 107
+#define SYS_getegid 108
 #define SYS_getppid 110
 #define SYS_setpgid 109
 #define SYS_getpgid 121
@@ -75,6 +79,8 @@
 #define SYS_atto_net_inject_ra 506
 #define SYS_atto_dhcp 502
 #define SYS_atto_wifi 503
+#define SYS_atto_capget 507
+#define SYS_atto_capset 508
 
 static inline long syscall0(long n) {
   long ret;
@@ -244,8 +250,32 @@ int getuid(void) {
   return (int)syscall0(SYS_getuid);
 }
 
+int geteuid(void) {
+  return (int)syscall0(SYS_geteuid);
+}
+
+int getgid(void) {
+  return (int)syscall0(SYS_getgid);
+}
+
+int getegid(void) {
+  return (int)syscall0(SYS_getegid);
+}
+
 int setuid(unsigned int uid) {
   return (int)syscall1(SYS_setuid, (long)uid);
+}
+
+int setgid(unsigned int gid) {
+  return (int)syscall1(SYS_setgid, (long)gid);
+}
+
+int atto_capget(struct atto_cap_set *caps) {
+  return (int)syscall1(SYS_atto_capget, (long)caps);
+}
+
+int atto_capset(const struct atto_cap_set *caps) {
+  return (int)syscall1(SYS_atto_capset, (long)caps);
 }
 
 int pipe(int fds[2]) {
