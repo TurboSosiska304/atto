@@ -202,8 +202,8 @@ static bool parse_pid(const char *name, size_t length, uint32_t *pid) {
 static struct vfs_node *proc_node_create(enum proc_kind kind, uint32_t pid,
                                          const char *name, size_t length) {
   struct proc_node *info;
-  enum vfs_type type = kind == PROC_ROOT || kind == PROC_PID_DIR ? VFS_DIR
-                                                                : VFS_FILE;
+  enum vfs_type type =
+      kind == PROC_ROOT || kind == PROC_PID_DIR ? VFS_DIR : VFS_FILE;
   struct vfs_node *node;
 
   info = kmalloc(sizeof(*info));
@@ -233,8 +233,7 @@ static struct vfs_node *proc_cached(struct vfs_node *dir, const char *name,
   struct vfs_node *child;
 
   for (child = dir->children; child != NULL; child = child->next) {
-    if (strlen(child->name) == length &&
-        memcmp(child->name, name, length) == 0)
+    if (strlen(child->name) == length && memcmp(child->name, name, length) == 0)
       return child;
   }
   return NULL;
