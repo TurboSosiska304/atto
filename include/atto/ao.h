@@ -154,9 +154,20 @@ struct ao_module {
   struct ao_module *next;
 };
 
+/** Snapshot of a loaded module for debugfs, decoupled from struct ao_module. */
+struct ao_module_info {
+  char name[33];
+  uint32_t version_major;
+  uint32_t version_minor;
+  uint32_t version_patch;
+  uint32_t refcount;
+};
+
 int ao_load_elf(const void *elf, size_t elf_len, enum ao_sig_policy policy,
                 struct ao_module **out);
 int ao_unload_module(const char *name);
 struct ao_module *ao_find_module(const char *name);
 void ao_list_modules(void);
+/** Copy up to \p max loaded modules. \returns the count. */
+size_t ao_collect_info(struct ao_module_info *out, size_t max);
 void ao_init(void);

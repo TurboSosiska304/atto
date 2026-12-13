@@ -135,6 +135,10 @@ void test_aslr_prng_nonzero(void);
 void test_aslr_layout_aligned_and_in_range(void);
 void test_aslr_layout_fallback_on_zero_seed(void);
 
+void test_debugfs_root_lookup(void);
+void test_debugfs_file_lookup(void);
+void test_debugfs_lookup_rejects_unknown(void);
+
 int main(void) {
   RUN_TEST(test_strlen_basic);
   RUN_TEST(test_strcmp_ordering);
@@ -161,6 +165,9 @@ int main(void) {
   RUN_TEST(test_crypto);
   RUN_TEST(test_ed25519);
   RUN_TEST(test_ao_modinfo);
+  RUN_TEST(test_debugfs_root_lookup);
+  RUN_TEST(test_debugfs_file_lookup);
+  RUN_TEST(test_debugfs_lookup_rejects_unknown);
   RUN_TEST(test_wpa);
   RUN_TEST(test_wifi_sim);
   RUN_TEST(test_wl_msg_header);
