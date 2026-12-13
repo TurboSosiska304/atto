@@ -70,6 +70,21 @@ that arbitrary Toybox applets work on atto.
 Upstream Toybox sources are kept unchanged except for the narrow test-mode shim
 listed in `userland/toybox/README.atto`. No GPL code is imported.
 
+## Known defect found during bring-up
+
+The first version of the test captured every applet output with shell command
+substitution (`x=$(toybox head ...)`). After several such commands, dash (the
+static musl shell) faulted in `listvars` while reading a variable whose page
+lived at `0x10000000a8`, an mmap-backed heap page. The page was gone even
+though the applet had succeeded, so this is not a Toybox crash.
+
+The check now writes applet output to files and uses pipelines for comparison,
+which exercises the same applets without the fragile shell-variable path and
+passes. A small standalone `mmap + fork + child munmap/exec` experiment did not
+reproduce the page loss, so the root cause is still open: dash/musl allocator
+lifetime, or a kernel fork/exec/mmap interaction. It is tracked as a POSIX
+defect for 0.6.0/0.7.0, not hidden as a Toybox gap.
+
 ## Deviations / gaps
 
 - The exercised subset is intentionally small. Many Toybox applets need Linux

@@ -6,6 +6,7 @@
 set -eu
 
 TB=/bin/toybox
+work=/tmp/tbwork
 fail() {
   echo "toybox: FAIL: $1"
   exit 1
@@ -13,31 +14,26 @@ fail() {
 
 echo "toybox: start"
 
-# echo
-out=$($TB echo hello)
-[ "$out" = "hello" ] || fail "echo"
+$TB mkdir -p "$work/sub"
+
+$TB echo hello > "$work/echo.out"
+$TB grep -qx hello "$work/echo.out" || fail "echo"
 echo "toybox: echo ok"
 
-# true / false
 $TB true || fail "true"
 if $TB false; then fail "false"; fi
 echo "toybox: truefalse ok"
 
-# Work on ramfs for applet semantics; ext2 write/verify comes later.
-work=/tmp/tbwork
-$TB mkdir -p "$work/sub"
 echo "toybox: mkdir ok"
 
 $TB printf 'alpha\nbravo\ncharlie\n' > "$work/a.txt"
 $TB cat "$work/a.txt" > "$work/cat.out"
-lines=$($TB wc -l < "$work/a.txt")
-lines=$(echo $lines)
-[ "$lines" = "3" ] || fail "wc"
+$TB grep -qx bravo "$work/cat.out" || fail "cat"
+$TB wc -l "$work/a.txt" > "$work/wc.out"
+$TB grep -q 3 "$work/wc.out" || fail "wc"
 echo "toybox: cat ok"
 echo "toybox: wc ok"
 
-# cp/mv: atto stat() currently returns colliding inode/dev metadata on some
-# filesystems, which trips toybox same-file detection. Record the gap honestly.
 if $TB cp "$work/a.txt" "$work/b.txt" 2>"$work/cp.err"; then
   if $TB mv "$work/b.txt" "$work/sub/c.txt"; then
     [ -f "$work/sub/c.txt" ] || fail "mv missing"
@@ -50,7 +46,6 @@ if $TB cp "$work/a.txt" "$work/b.txt" 2>"$work/cp.err"; then
   fi
 else
   echo "toybox: cp skip (atto stat/inode gap)"
-  # fallback: verify copy/move semantics via cat/rm for data path
   $TB cat "$work/a.txt" > "$work/b.txt"
   $TB cat "$work/b.txt" > "$work/sub/c.txt"
   $TB rm "$work/b.txt"
@@ -58,10 +53,10 @@ else
   echo "toybox: mv skip (atto stat/inode gap)"
 fi
 
-headv=$($TB head -n 1 "$work/a.txt")
-tailv=$($TB tail -n 1 "$work/a.txt")
-[ "$headv" = "alpha" ] || fail "head"
-[ "$tailv" = "charlie" ] || fail "tail"
+$TB head -n 1 "$work/a.txt" > "$work/head.out"
+$TB grep -qx alpha "$work/head.out" || fail "head"
+$TB tail -n 1 "$work/a.txt" > "$work/tail.out"
+$TB grep -qx charlie "$work/tail.out" || fail "tail"
 echo "toybox: head ok"
 echo "toybox: tail ok"
 
@@ -73,20 +68,17 @@ $TB rm "$work/sub/c.txt"
 [ ! -f "$work/sub/c.txt" ] || fail "rm"
 echo "toybox: rm ok"
 
-# sleep
 $TB sleep 1
 echo "toybox: sleep ok"
 
-# sh -c
-out=$($TB sh -c 'echo SHOK')
-[ "$out" = "SHOK" ] || fail "sh-c"
+$TB sh -c 'echo SHOK' > "$work/sh.out"
+$TB grep -qx SHOK "$work/sh.out" || fail "sh-c"
 echo "toybox: sh ok"
 
-# ext2 write test and verify result
 $TB mkdir -p /mnt/tbdir
 $TB printf 'persist\n' > /mnt/tbdir/persist.txt
-v=$($TB cat /mnt/tbdir/persist.txt)
-[ "$v" = "persist" ] || fail "persist"
+$TB cat /mnt/tbdir/persist.txt > "$work/persist.out"
+$TB grep -qx persist "$work/persist.out" || fail "persist"
 sync || true
 echo "toybox: ext2 ok"
 
