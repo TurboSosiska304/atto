@@ -172,6 +172,7 @@ void net_nd_input(struct net_device *device, const struct net_ipv6 *source,
 bool net_nd_resolve(struct net_device *device, const struct net_ipv6 *address,
                     uint8_t mac[NET_MAC_SIZE]);
 void net_nd_request(struct net_device *device, const struct net_ipv6 *address);
+void net_nd_tick(void);
 void net_nd_send_rs(struct net_device *device);
 
 struct net_ra_info {

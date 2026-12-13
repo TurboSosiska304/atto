@@ -167,6 +167,7 @@ void net_poll(void) {
     dhcp_tick_running = false;
   }
   net_tcp_tick();
+  net_nd_tick();
 }
 
 void net_receive(struct net_device *device, const void *frame, size_t length) {

@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/errno.h>
+#include <atto/lapic.h>
 #include <atto/net.h>
 #include <atto/printk.h>
 #include <atto/string.h>
@@ -18,11 +19,17 @@
 #define ND_OPT_TARGET_LL 2
 #define ND_OPT_PREFIX 3
 #define ND_OPT_RDNSS 25
+#define ND_MAX_RETRIES 3
+#define ND_RETRY_TICKS 100
+#define ND_REACHABLE_TICKS 30000
 
 struct nd_entry {
   struct net_ipv6 address;
   uint8_t mac[NET_MAC_SIZE];
   bool valid;
+  bool reachable;
+  uint8_t retries;
+  uint32_t last_tick;
 };
 
 static struct nd_entry entries[ND_ENTRIES];
@@ -57,7 +64,7 @@ bool net_nd_resolve(struct net_device *device, const struct net_ipv6 *address,
   (void)device;
 
   for (index = 0; index < ND_ENTRIES; index++) {
-    if (entries[index].valid &&
+    if (entries[index].valid && entries[index].reachable &&
         net_ipv6_equal(&entries[index].address, address)) {
       memcpy(mac, entries[index].mac, NET_MAC_SIZE);
       return true;
@@ -73,15 +80,16 @@ static void learn(const struct net_ipv6 *address,
   entry->address = *address;
   memcpy(entry->mac, mac, NET_MAC_SIZE);
   entry->valid = true;
+  entry->reachable = true;
+  entry->retries = 0;
+  entry->last_tick = (uint32_t)lapic_timer_ticks();
 }
 
-void net_nd_request(struct net_device *device, const struct net_ipv6 *address) {
+static void nd_send_ns(struct net_device *device,
+                       const struct net_ipv6 *address) {
   uint8_t packet[32];
   struct net_ipv6 source;
   struct net_ipv6 destination;
-
-  if (device == NULL || address == NULL || !device->ipv6_enabled)
-    return;
 
   net_ipv6_solicited_node(address, &destination);
   source = device->ipv6_link_local;
@@ -89,8 +97,6 @@ void net_nd_request(struct net_device *device, const struct net_ipv6 *address) {
   memset(packet, 0, sizeof(packet));
   packet[0] = 135; /* Neighbor Solicitation */
   packet[1] = 0;
-  /* checksum at 2..3 filled below */
-  /* reserved 4..7 */
   memcpy(packet + 8, address->bytes, 16);
   packet[24] = ND_OPT_SOURCE_LL;
   packet[25] = 1; /* 8 bytes */
@@ -103,6 +109,72 @@ void net_nd_request(struct net_device *device, const struct net_ipv6 *address) {
 
   (void)net_send_ipv6_from(device, &source, &destination, NET_IPPROTO_ICMPV6,
                            packet, sizeof(packet));
+}
+
+void net_nd_request(struct net_device *device, const struct net_ipv6 *address) {
+  struct nd_entry *entry;
+  uint32_t now;
+
+  if (device == NULL || address == NULL || !device->ipv6_enabled)
+    return;
+
+  now = (uint32_t)lapic_timer_ticks();
+  entry = entry_for(address);
+  if (!entry->valid || !net_ipv6_equal(&entry->address, address)) {
+    memset(entry, 0, sizeof(*entry));
+    entry->address = *address;
+    entry->valid = true;
+    entry->reachable = false;
+    entry->retries = 0;
+    entry->last_tick = now;
+  } else if (entry->reachable) {
+    return;
+  } else {
+    if ((uint32_t)(now - entry->last_tick) < ND_RETRY_TICKS)
+      return;
+  }
+
+  if (entry->retries >= ND_MAX_RETRIES) {
+    entry->valid = false;
+    return;
+  }
+
+  entry->retries++;
+  entry->last_tick = now;
+  nd_send_ns(device, address);
+}
+
+void net_nd_tick(void) {
+  uint32_t now = (uint32_t)lapic_timer_ticks();
+  uint32_t index;
+  struct net_device *device = net_default();
+
+  if (device == NULL || !device->ipv6_enabled)
+    return;
+
+  for (index = 0; index < ND_ENTRIES; index++) {
+    struct nd_entry *entry = &entries[index];
+
+    if (!entry->valid)
+      continue;
+    if (!entry->reachable) {
+      if (entry->retries >= ND_MAX_RETRIES) {
+        entry->valid = false;
+        continue;
+      }
+      if ((uint32_t)(now - entry->last_tick) >= ND_RETRY_TICKS) {
+        entry->retries++;
+        entry->last_tick = now;
+        nd_send_ns(device, &entry->address);
+      }
+    } else {
+      if ((uint32_t)(now - entry->last_tick) >= ND_REACHABLE_TICKS) {
+        entry->reachable = false;
+        entry->retries = 0;
+        entry->last_tick = now;
+      }
+    }
+  }
 }
 
 void net_nd_send_rs(struct net_device *device) {
@@ -287,6 +359,12 @@ void net_nd_input(struct net_device *device, const struct net_ipv6 *source,
 
   if (type == 136) {
     /* Neighbor Advertisement */
+    if (net_ipv6_equal(&target, &device->ipv6_link_local) ||
+        (!net_ipv6_is_unspecified(&device->ipv6_global) &&
+         net_ipv6_equal(&target, &device->ipv6_global))) {
+      printk("atto: net %s nd6 dad conflict\n", device->name);
+      return;
+    }
     option = find_option(packet + 24, length - 24, ND_OPT_TARGET_LL);
     if (option != NULL && option[1] == 1)
       learn(&target, option + 2);
