@@ -142,8 +142,9 @@ implementation over virtio-net and e1000 devices, with a POSIX
 `AF_INET`/`SOCK_DGRAM`/`SOCK_STREAM` socket subset, loopback, `ping`, a UDP
 echo program, and a TCP echo test. A DHCP client and a DNS A-record resolver
 are available as `dhcp` and `nslookup`. IPv6 provides link-local and static
-global addressing, Neighbor Discovery, ICMPv6 echo, UDPv6, and `ping6`/
-`udpecho6`.
+global addressing, Neighbor Discovery, ICMPv6 echo, UDPv6, TCPv6, DNS AAAA
+resolution, SLAAC from router advertisements, and `ping6`/`udpecho6`/
+`tcpecho6`.
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
@@ -188,7 +189,7 @@ the serial port.
 - [x] TCP over IPv4 with listen/accept, loopback and host echo checks
 - [x] DHCPv4 client and DNS A-record resolver with user tools
 - [x] IPv6: link-local/global addressing, ND, ICMPv6, UDPv6, loopback
-- [ ] TCP over IPv6
+- [x] TCP over IPv6, DNS AAAA, SLAAC
 - [ ] Ports to multiple architectures
 
 ## Building
