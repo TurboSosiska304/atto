@@ -158,6 +158,36 @@ jobs:
       - name: Debug IPv6 e1000 check
         run: ./tools/net6-e1000-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug TCPv6 check
+        run: ./tools/tcp6-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug SLAAC check
+        run: ./tools/slaac-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug ISO9660 check
+        run: ./tools/iso9660-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug FAT32 check
+        run: ./tools/fat32-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug fsck_msdosfs check
+        run: ./tools/fsck-msdosfs-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug procfs check
+        run: ./tools/procfs-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug dynamic userland check
+        run: ./tools/dyn-userland-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug .ao loader check
+        run: ./tools/ao-check.sh build/x86_64-debug
+
+      - name: Debug virtio-gpu KMS check
+        run: ./tools/virtio-gpu-kms-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug Wayland check
+        run: ./tools/wayland-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug Linux ABI check
         run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
 
