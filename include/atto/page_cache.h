@@ -132,6 +132,9 @@ uint64_t page_cache_phys(const struct page_cache_page *page);
 void *page_cache_map(struct page_cache *cache,
                      const struct page_cache_page *page);
 
+/** Number of pages currently cached. */
+size_t page_cache_count(struct page_cache *cache);
+
 /** Snapshot the counters. */
 void page_cache_get_stats(struct page_cache *cache,
                           struct page_cache_stats *stats);

@@ -391,6 +391,17 @@ void *page_cache_map(struct page_cache *cache,
   return cache->ops->map(cache->context, page->phys);
 }
 
+size_t page_cache_count(struct page_cache *cache) {
+  size_t count;
+
+  if (cache == NULL)
+    return 0;
+  spin_lock(&page_cache_lock);
+  count = cache->count;
+  spin_unlock(&page_cache_lock);
+  return count;
+}
+
 void page_cache_get_stats(struct page_cache *cache,
                           struct page_cache_stats *stats) {
   if (cache == NULL || stats == NULL)
