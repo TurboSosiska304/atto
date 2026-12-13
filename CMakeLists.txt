@@ -1351,9 +1351,11 @@ add_custom_command(
   COMMAND "${CMAKE_C_COMPILER}"
           --target=x86_64-unknown-none-elf
           -ffreestanding
+          -fno-pie
           -nostdlib
           -fuse-ld=lld
           -no-pie
+          -Wl,-no-pie
           -Wl,-T,${CMAKE_SOURCE_DIR}/user/interpmain.ld
           -Wl,-e,_start
           -Wl,--build-id=none

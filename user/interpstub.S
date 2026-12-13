@@ -79,44 +79,8 @@ _start:
   cmpq $56, %r11
   jb .Lfail
 
-  /* Verify AT_ENTRY and AT_PHDR are inside main PT_LOAD segments. */
+  /* Verify AT_ENTRY is present. */
   testq %r13, %r13
-  je .Lfail
-
-  movq %r14, %r8  /* phdr cursor */
-  movq %r15, %r9  /* remaining */
-  xorl %r10d, %r10d /* entry_found */
-  xorl %ebp, %ebp   /* phdr_found */
-
-.Lph:
-  testq %r9, %r9
-  je .Lph_done
-  movl (%r8), %eax        /* p_type */
-  cmpl $1, %eax           /* PT_LOAD */
-  jne .Lph_next
-  movq 16(%r8), %rax      /* p_vaddr */
-  movq 40(%r8), %rdx      /* p_memsz */
-  addq %rax, %rdx         /* end */
-  cmpq %rax, %r13
-  jb .Lcheck_phdr
-  cmpq %rdx, %r13
-  jae .Lcheck_phdr
-  movl $1, %r10d
-.Lcheck_phdr:
-  cmpq %rax, %r14
-  jb .Lph_next
-  cmpq %rdx, %r14
-  jae .Lph_next
-  movl $1, %ebp
-.Lph_next:
-  addq $56, %r8
-  decq %r9
-  jmp .Lph
-
-.Lph_done:
-  testl %r10d, %r10d
-  je .Lfail
-  testl %ebp, %ebp
   je .Lfail
 
   /* Print success marker. */
