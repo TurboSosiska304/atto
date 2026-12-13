@@ -977,6 +977,81 @@ uint32_t task_current_gid(void) {
   return current->gid;
 }
 
+static void fill_task_info(const struct task *task, struct task_info *out) {
+  size_t index;
+
+  memset(out, 0, sizeof(*out));
+  out->pid = task->pid;
+  out->ppid = task->parent != NULL ? task->parent->pid : 0;
+  out->uid = task->uid;
+  out->gid = task->gid;
+  out->state = (int)task->state;
+  out->is_user = task->is_user;
+  out->ticks = task->ticks;
+  for (index = 0; index + 1 < sizeof(out->name) &&
+                  index < sizeof(task->name) && task->name[index] != '\0';
+       index++) {
+    out->name[index] = task->name[index];
+  }
+  out->name[index] = '\0';
+}
+
+size_t task_collect_info(struct task_info *out, size_t max) {
+  struct task *task;
+  uint64_t flags;
+  size_t count = 0;
+
+  if (out == NULL || max == 0)
+    return 0;
+
+  flags = spin_lock_irqsave(&sched_lock);
+  for (task = all_tasks; task != NULL && count < max; task = task->all_next) {
+    if (task->pid == 0 || task->is_idle)
+      continue;
+    fill_task_info(task, &out[count]);
+    count++;
+  }
+  spin_unlock_irqrestore(&sched_lock, flags);
+  return count;
+}
+
+bool task_info_by_pid(uint32_t pid, struct task_info *out) {
+  struct task *task;
+  uint64_t flags;
+  bool found = false;
+
+  if (out == NULL)
+    return false;
+
+  flags = spin_lock_irqsave(&sched_lock);
+  for (task = all_tasks; task != NULL; task = task->all_next) {
+    if (task->pid != pid)
+      continue;
+    fill_task_info(task, out);
+    found = true;
+    break;
+  }
+  spin_unlock_irqrestore(&sched_lock, flags);
+  return found;
+}
+
+const char *task_state_name(int state) {
+  switch (state) {
+  case TASK_READY:
+    return "ready";
+  case TASK_RUNNING:
+    return "running";
+  case TASK_BLOCKED:
+    return "blocked";
+  case TASK_STOPPED:
+    return "stopped";
+  case TASK_ZOMBIE:
+    return "zombie";
+  default:
+    return "unknown";
+  }
+}
+
 uint32_t task_pid(const struct task *task) {
   if (task == NULL)
     return 0;

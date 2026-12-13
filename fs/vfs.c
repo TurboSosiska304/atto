@@ -19,8 +19,11 @@
 static struct vfs_node *root;
 static struct spinlock vfs_lock = SPINLOCK_INIT("vfs");
 
+#define VFS_MOUNT_PATH_SIZE 64
+
 struct vfs_mount {
   struct vfs_node *root;
+  char path[VFS_MOUNT_PATH_SIZE];
   struct vfs_mount *next;
 };
 
@@ -236,6 +239,7 @@ static void ram_destroy(struct vfs_node *node) {
 }
 
 static const struct vfs_ops ram_ops = {
+    .fs_type = "ramfs",
     .lookup = ram_lookup,
     .read = ram_read,
     .write = ram_write,
@@ -382,6 +386,14 @@ bool vfs_mount(const char *path, struct vfs_node *new_root) {
   }
 
   mount->root = new_root;
+  {
+    size_t path_length = strlen(path);
+
+    if (path_length >= sizeof(mount->path))
+      path_length = sizeof(mount->path) - 1;
+    memcpy(mount->path, path, path_length);
+    mount->path[path_length] = '\0';
+  }
   mount->next = mounts;
   mounts = mount;
 
@@ -389,6 +401,59 @@ bool vfs_mount(const char *path, struct vfs_node *new_root) {
   new_root->parent = node;
   spin_unlock_irqrestore(&vfs_lock, flags);
   return true;
+}
+
+static size_t append_text(char *buffer, size_t size, size_t used,
+                          const char *text) {
+  size_t length = strlen(text);
+
+  if (used < size) {
+    size_t room = size - used - 1;
+
+    if (length > room)
+      length = room;
+    memcpy(buffer + used, text, length);
+  }
+  return used + strlen(text);
+}
+
+size_t vfs_mounts_text(char *buffer, size_t size) {
+  struct vfs_mount *mount;
+  uint64_t flags;
+  size_t used = 0;
+
+  if (buffer != NULL && size > 0)
+    buffer[0] = '\0';
+
+  flags = spin_lock_irqsave(&vfs_lock);
+  for (mount = mounts; mount != NULL; mount = mount->next) {
+    const char *type = "unknown";
+    const char *source = "none";
+    const char *options = "rw";
+
+    if (mount->root->ops != NULL && mount->root->ops->fs_type != NULL)
+      type = mount->root->ops->fs_type;
+    if (mount->root->block != NULL)
+      source = mount->root->block->name;
+    if (mount->root->read_only)
+      options = "ro";
+    used = append_text(buffer, size, used, source);
+    used = append_text(buffer, size, used, " ");
+    used = append_text(buffer, size, used, mount->path);
+    used = append_text(buffer, size, used, " ");
+    used = append_text(buffer, size, used, type);
+    used = append_text(buffer, size, used, " ");
+    used = append_text(buffer, size, used, options);
+    used = append_text(buffer, size, used, " 0 0\n");
+  }
+  spin_unlock_irqrestore(&vfs_lock, flags);
+
+  if (buffer != NULL && size > 0) {
+    size_t end = used < size ? used : size - 1;
+
+    buffer[end] = '\0';
+  }
+  return used;
 }
 
 int vfs_sync(void) {

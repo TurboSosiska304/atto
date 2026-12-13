@@ -1759,6 +1759,7 @@ static int ext2_sync_op(struct vfs_node *node) {
 }
 
 static const struct vfs_ops ext2_ops = {
+    .fs_type = "ext2",
     .lookup = ext2_lookup,
     .read = ext2_read_op,
     .write = ext2_write_op,
@@ -1948,6 +1949,7 @@ bool ext2_mount(struct block_device *device, const char *mount_path) {
   root->name[0] = '/';
   root->name[1] = '\0';
   root->parent = root;
+  root->block = device;
 
   if (!vfs_mount(mount_path, root)) {
     /* Leave node cached; mount failure is fatal for this device. */

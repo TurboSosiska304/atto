@@ -7,6 +7,7 @@
 #include <atto/compiler.h>
 #include <atto/user_arch.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
 struct task;
@@ -47,6 +48,25 @@ uint32_t task_current_uid(void);
 uint32_t task_current_gid(void);
 uint32_t task_pid(const struct task *task);
 uint32_t task_tid(const struct task *task);
+
+/** Snapshot of a task for /proc, decoupled from the private struct task. */
+struct task_info {
+  uint32_t pid;
+  uint32_t ppid;
+  uint32_t uid;
+  uint32_t gid;
+  int state;
+  bool is_user;
+  uint64_t ticks;
+  char name[32];
+};
+
+/** Copy up to \p max live tasks, newest first. \returns the count. */
+size_t task_collect_info(struct task_info *out, size_t max);
+/** Look up one task by pid. \returns false when it does not exist. */
+bool task_info_by_pid(uint32_t pid, struct task_info *out);
+/** Human-readable state name for \p state ("running", "blocked", ...). */
+const char *task_state_name(int state);
 const char *task_current_cwd(void);
 void task_set_cwd(const char *path);
 int task_current_setuid(uint32_t uid);

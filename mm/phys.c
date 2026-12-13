@@ -410,6 +410,26 @@ void phys_free_pages(uint64_t page, uint64_t count) {
     phys_free_order(page, order);
 }
 
+void phys_stats_get(struct phys_stats *out) {
+  uint64_t flags;
+  uint64_t free_bytes = 0;
+  unsigned int order;
+
+  if (out == NULL)
+    return;
+
+  flags = spin_lock_irqsave(&phys_lock);
+  for (order = 0; order < ATTO_MAX_ORDER; order++) {
+    struct free_block *block;
+
+    for (block = free_lists[order]; block != NULL; block = block->next)
+      free_bytes += order_size(order);
+  }
+  out->total_bytes = region_end > region_start ? region_end - region_start : 0;
+  out->free_bytes = free_bytes;
+  spin_unlock_irqrestore(&phys_lock, flags);
+}
+
 void *phys_to_virt(uint64_t address) {
   return (void *)(uintptr_t)(address + hhdm_offset);
 }

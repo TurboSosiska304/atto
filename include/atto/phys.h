@@ -26,5 +26,13 @@ void phys_free_pages(uint64_t page, uint64_t count);
 
 uint64_t phys_total_usable(const struct boot_info *info);
 
+/** Current physical memory accounting in bytes for /proc/meminfo. */
+struct phys_stats {
+  uint64_t total_bytes;
+  uint64_t free_bytes;
+};
+
+void phys_stats_get(struct phys_stats *out);
+
 void *phys_to_virt(uint64_t address);
 uint64_t virt_to_phys(const void *address);

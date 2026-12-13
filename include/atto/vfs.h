@@ -45,6 +45,17 @@ struct vfs_ops {
   bool (*stat)(struct vfs_node *node, struct atto_stat *result);
   int (*sync)(struct vfs_node *node);
   void (*destroy)(struct vfs_node *node);
+  /**
+   * Return entry \p index of a directory, or -ENOENT at the end.
+   *
+   * File systems with generated directories (procfs) fill \p name and
+   * \p type instead of keeping a static child list. File systems with real
+   * children leave this NULL.
+   */
+  int (*readdir)(struct vfs_node *dir, size_t index, char *name,
+                 size_t name_size, enum vfs_type *type);
+  /** Name printed in /proc/mounts, for example "ext2" or "proc". */
+  const char *fs_type;
 };
 
 struct vfs_node {
@@ -83,6 +94,13 @@ void vfs_free_node(struct vfs_node *node);
 
 /** Mount a filesystem root on an existing directory node. */
 bool vfs_mount(const char *path, struct vfs_node *new_root);
+
+/**
+ * Format the mount table for /proc/mounts.
+ *
+ * \returns the number of bytes that would be written, like snprintf.
+ */
+size_t vfs_mounts_text(char *buffer, size_t size);
 
 /** Flush all mounted filesystems that provide a sync operation. */
 int vfs_sync(void);
