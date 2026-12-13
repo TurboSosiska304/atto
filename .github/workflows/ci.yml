@@ -97,6 +97,8 @@ jobs:
           ./tools/static-analysis.sh build/x86_64-debug "$base"
 
       - name: Smoke test
+        env:
+          ATTO_SMOKE_TIMEOUT: 30
         run: ./tools/smoke.sh build/x86_64-debug/atto.iso boot
 
       - name: Shell check
