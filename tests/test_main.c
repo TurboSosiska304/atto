@@ -109,6 +109,10 @@ void test_ldso_lookup_symbol_and_weak(void);
 void test_ldso_collect_needed(void);
 void test_ldso_auxv_build(void);
 void test_wifi_sim(void);
+void test_aslr_prng_deterministic(void);
+void test_aslr_prng_nonzero(void);
+void test_aslr_layout_aligned_and_in_range(void);
+void test_aslr_layout_fallback_on_zero_seed(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -211,6 +215,10 @@ int main(void) {
   RUN_TEST(test_ldso_lookup_symbol_and_weak);
   RUN_TEST(test_ldso_collect_needed);
   RUN_TEST(test_ldso_auxv_build);
+  RUN_TEST(test_aslr_prng_deterministic);
+  RUN_TEST(test_aslr_prng_nonzero);
+  RUN_TEST(test_aslr_layout_aligned_and_in_range);
+  RUN_TEST(test_aslr_layout_fallback_on_zero_seed);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

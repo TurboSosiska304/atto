@@ -445,6 +445,24 @@ void *dlopen(const char *path, int mode) {
     (void)sysc3(SYS_mprotect, (long)seg_start, (long)(seg_end - seg_start),
                 prot);
   }
+  /* GNU_RELRO: make RELRO range read-only after relocations. */
+  {
+    size_t j;
+    for (j = 0; j < eh->e_phnum; j++) {
+      const Phdr *ph =
+          (const Phdr *)((const uint8_t *)phdrs + j * eh->e_phentsize);
+      uintptr_t start, end;
+      if (ph->p_type != 0x6474e552)
+        continue;
+      start = align_down(h->load_bias + (uintptr_t)ph->p_vaddr, page);
+      end = align_up(
+          h->load_bias + (uintptr_t)ph->p_vaddr + (uintptr_t)ph->p_memsz, page);
+      if (end > start) {
+        (void)sysc3(SYS_mprotect, (long)start, (long)(end - start), PROT_READ);
+        (void)sysc3(SYS_write, 1, (long)"relro: protected\n", 18);
+      }
+    }
+  }
   sysc1(SYS_close, fd);
   return h;
 }

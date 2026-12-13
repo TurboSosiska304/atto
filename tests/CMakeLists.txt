@@ -38,6 +38,7 @@ add_executable(atto-unit-tests
   test_wpa.c
   test_ldso_util.c
   test_wifi_sim.c
+  test_aslr.c
   ${ATTO_ROOT}/drivers/net/wifi_sim_proto.c
   ${ATTO_ROOT}/crypto/sha1.c
   ${ATTO_ROOT}/crypto/sha256.c
@@ -50,6 +51,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/lib/string.c
   ${ATTO_ROOT}/lib/ao_modinfo.c
   ${ATTO_ROOT}/lib/ldso_util.c
+  ${ATTO_ROOT}/lib/aslr.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/net/checksum.c
   ${ATTO_ROOT}/drivers/net/iwlwifi/iwl8265_fw.c
