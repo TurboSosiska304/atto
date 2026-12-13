@@ -649,8 +649,14 @@ int net_tcp_send(struct net_socket *socket, const void *data, size_t length) {
     while (socket->tcp.tx_pending) {
       if (socket->tcp.reset)
         return sent > 0 ? (int)sent : -ECONNRESET;
+      /*
+       * The chunk was already transmitted and armed for retransmission, so
+       * a non-blocking caller must not see -EAGAIN: it would resend the same
+       * bytes. Report how much was accepted instead; the next chunk is
+       * throttled by the first loop above while the segment is unacked.
+       */
       if (socket->nonblock)
-        return sent > 0 ? (int)sent : -EAGAIN;
+        break;
       tcp_poll_wait(socket);
     }
 

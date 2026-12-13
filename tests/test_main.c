@@ -108,7 +108,7 @@ void test_ldso_reloc_unsupported(void);
 void test_ldso_lookup_symbol_and_weak(void);
 void test_ldso_collect_needed(void);
 void test_ldso_auxv_build(void);
-
+void test_wifi_sim(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -137,6 +137,7 @@ int main(void) {
   RUN_TEST(test_ed25519);
   RUN_TEST(test_ao_modinfo);
   RUN_TEST(test_wpa);
+  RUN_TEST(test_wifi_sim);
 
   RUN_TEST(test_iwl_fw_header_only);
   RUN_TEST(test_iwl_fw_tlvs);

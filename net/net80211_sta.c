@@ -23,14 +23,17 @@ int net80211_sta_connect(struct net80211_sta_ctx *ctx, const uint8_t local[6],
                          size_t ssid_len) {
   int rc;
 
-  if (ctx == NULL || local == NULL || passphrase == NULL || ssid == NULL) {
+  if (ctx == NULL || local == NULL || ssid == NULL) {
     return NET80211_ERR_INVAL;
   }
+  ctx->open = (passphrase == NULL || passphrase[0] == '\0') ? 1 : 0;
   net80211_sta_set_local(&ctx->sta, local);
   net80211_sta_set_ssid(&ctx->sta, ssid, ssid_len);
-  rc = wpa_derive_pmk(passphrase, ssid, ssid_len, ctx->supp.pmk);
-  if (rc != 0) {
-    return rc;
+  if (ctx->open == 0) {
+    rc = wpa_derive_pmk(passphrase, ssid, ssid_len, ctx->supp.pmk);
+    if (rc != 0) {
+      return rc;
+    }
   }
   memcpy(ctx->supp.spa, local, 6);
   rc = net80211_sta_scan_start(&ctx->sta, 5000);
@@ -61,15 +64,18 @@ static int net80211_sta_send_auth(struct net80211_sta_ctx *ctx) {
 static int net80211_sta_send_assoc(struct net80211_sta_ctx *ctx) {
   uint8_t frame[256];
   uint8_t rsn[32];
-  int rsn_len;
+  int rsn_len = 0;
   int len;
 
-  rsn_len = wpa_build_rsn_ie(rsn, sizeof(rsn));
-  if (rsn_len < 0) {
-    return rsn_len;
+  if (ctx->open == 0) {
+    rsn_len = wpa_build_rsn_ie(rsn, sizeof(rsn));
+    if (rsn_len < 0) {
+      return rsn_len;
+    }
   }
-  len = net80211_sta_build_assoc(&ctx->sta, frame, sizeof(frame), 2, rsn,
-                                 (size_t)rsn_len);
+  len = net80211_sta_build_assoc(&ctx->sta, frame, sizeof(frame), 2,
+                                 ctx->open == 0 ? rsn : NULL,
+                                 ctx->open == 0 ? (size_t)rsn_len : 0U);
   if (len < 0) {
     return len;
   }
@@ -77,6 +83,57 @@ static int net80211_sta_send_assoc(struct net80211_sta_ctx *ctx) {
     return NET80211_ERR_INVAL;
   }
   return ctx->drv->tx_mgmt(ctx->drv_ctx, frame, (size_t)len);
+}
+
+int net80211_sta_scan_select_best(struct net80211_sta_ctx *ctx) {
+  uint8_t best = 0;
+  int8_t best_rssi = -128;
+  uint8_t count;
+  uint8_t i;
+  int found_match = 0;
+  int rc;
+
+  if (ctx == NULL) {
+    return NET80211_ERR_INVAL;
+  }
+  if (net80211_sta_state(&ctx->sta) != NET80211_STA_FOUND) {
+    return NET80211_ERR_STATE;
+  }
+  count = net80211_sta_scan_count(&ctx->sta);
+  for (i = 0; i < count; i++) {
+    struct net80211_scan_result r;
+
+    if (net80211_sta_scan_result(&ctx->sta, i, &r) != NET80211_OK) {
+      continue;
+    }
+    {
+      int ssid_match = (ctx->sta.ssid_len == 0) ||
+                       (r.ssid_len == ctx->sta.ssid_len &&
+                        memcmp(r.ssid, ctx->sta.ssid, r.ssid_len) == 0);
+
+      if (ssid_match == 0) {
+        continue;
+      }
+      if (found_match == 0 || r.rssi > best_rssi) {
+        best = i;
+        best_rssi = r.rssi;
+        found_match = 1;
+      }
+    }
+  }
+  if (found_match == 0) {
+    return NET80211_ERR_STATE;
+  }
+  rc = net80211_sta_select(&ctx->sta, best);
+  if (rc != NET80211_OK) {
+    return rc;
+  }
+  memcpy(ctx->supp.aa, ctx->sta.bssid, 6);
+  rc = net80211_sta_begin_auth(&ctx->sta, 1000);
+  if (rc != NET80211_OK) {
+    return rc;
+  }
+  return net80211_sta_send_auth(ctx);
 }
 
 int net80211_sta_on_mgmt(struct net80211_sta_ctx *ctx, const uint8_t *frame,
@@ -91,24 +148,7 @@ int net80211_sta_on_mgmt(struct net80211_sta_ctx *ctx, const uint8_t *frame,
   state = net80211_sta_state(&ctx->sta);
   if (state == NET80211_STA_SCANNING || state == NET80211_STA_FOUND) {
     rc = net80211_sta_scan_feed_rssi(&ctx->sta, frame, len, rssi);
-    if (rc != NET80211_OK) {
-      return rc;
-    }
-    if (net80211_sta_state(&ctx->sta) == NET80211_STA_FOUND &&
-        net80211_sta_scan_count(&ctx->sta) > 0) {
-      /* Policy: select first result. */
-      rc = net80211_sta_select(&ctx->sta, 0);
-      if (rc != NET80211_OK) {
-        return rc;
-      }
-      memcpy(ctx->supp.aa, ctx->sta.bssid, 6);
-      rc = net80211_sta_begin_auth(&ctx->sta, 1000);
-      if (rc != NET80211_OK) {
-        return rc;
-      }
-      return net80211_sta_send_auth(ctx);
-    }
-    return NET80211_OK;
+    return rc;
   }
 
   if (state == NET80211_STA_AUTHENTICATING) {
@@ -132,7 +172,9 @@ int net80211_sta_on_mgmt(struct net80211_sta_ctx *ctx, const uint8_t *frame,
       return rc;
     }
     if (net80211_sta_state(&ctx->sta) == NET80211_STA_ASSOCIATED) {
-      net80211_wpa_start(&ctx->wpa);
+      if (ctx->open == 0) {
+        net80211_wpa_start(&ctx->wpa);
+      }
     }
     return NET80211_OK;
   }
@@ -274,6 +316,11 @@ int net80211_sta_is_connected(const struct net80211_sta_ctx *ctx) {
   if (ctx == NULL) {
     return 0;
   }
-  return net80211_sta_state(&ctx->sta) == NET80211_STA_ASSOCIATED &&
-         net80211_wpa_state(&ctx->wpa) == NET80211_WPA_COMPLETE;
+  if (net80211_sta_state(&ctx->sta) != NET80211_STA_ASSOCIATED) {
+    return 0;
+  }
+  if (ctx->open != 0) {
+    return 1;
+  }
+  return net80211_wpa_state(&ctx->wpa) == NET80211_WPA_COMPLETE;
 }
