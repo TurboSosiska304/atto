@@ -1332,6 +1332,26 @@ static int64_t syscall_dns_resolve(const char *name, uint32_t *user_address) {
   return 0;
 }
 
+static int64_t syscall_dns_resolve6(const char *name, void *user_address) {
+  char kernel_name[256];
+  struct net_ipv6 address;
+  int result;
+
+  if (!copy_user_string(kernel_name, name, sizeof(kernel_name)))
+    return -EFAULT;
+  if (user_address == NULL || !valid_user_pointer(user_address, 16))
+    return -EFAULT;
+
+  result = net_dns_resolve_aaaa(kernel_name, &address);
+  if (result < 0)
+    return result;
+
+  cpu_stac();
+  memcpy(user_address, address.bytes, 16);
+  cpu_clac();
+  return 0;
+}
+
 #define USER_F_GETFL 3
 #define USER_F_SETFL 4
 #define USER_O_NONBLOCK 00004000
@@ -1872,6 +1892,27 @@ static int64_t syscall_dns_query(const char *name, uint32_t server,
 
   cpu_stac();
   *user_address = address;
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_dns_query6(const char *name, uint32_t server,
+                                  void *user_address) {
+  char kernel_name[256];
+  struct net_ipv6 address;
+  int result;
+
+  if (!copy_user_string(kernel_name, name, sizeof(kernel_name)))
+    return -EFAULT;
+  if (user_address == NULL || !valid_user_pointer(user_address, 16))
+    return -EFAULT;
+
+  result = net_dns_query_aaaa(kernel_name, server, &address);
+  if (result < 0)
+    return result;
+
+  cpu_stac();
+  memcpy(user_address, address.bytes, 16);
   cpu_clac();
   return 0;
 }
@@ -3077,6 +3118,13 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_atto_dns_query:
     ret = syscall_dns_query((const char *)frame->arg1, (uint32_t)frame->arg2,
                             (uint32_t *)frame->arg3);
+    break;
+  case SYS_atto_dns_resolve6:
+    ret = syscall_dns_resolve6((const char *)frame->arg1, (void *)frame->arg2);
+    break;
+  case SYS_atto_dns_query6:
+    ret = syscall_dns_query6((const char *)frame->arg1, (uint32_t)frame->arg2,
+                             (void *)frame->arg3);
     break;
   case SYS_atto_dhcp:
     ret = syscall_dhcp((void *)frame->arg1, (void *)frame->arg2,

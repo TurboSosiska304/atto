@@ -299,3 +299,6 @@ size_t net_dns_encode_name(uint8_t *buffer, size_t size, const char *name);
 size_t net_dns_skip_name(const uint8_t *packet, size_t length, size_t offset);
 bool net_dns_name_equals(const uint8_t *packet, size_t length, size_t offset,
                          const char *name);
+int net_dns_parse_aaaa_response(const uint8_t *reply, size_t length,
+                                uint16_t id, const char *name,
+                                struct net_ipv6 *address);

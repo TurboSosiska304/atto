@@ -69,28 +69,60 @@ static void write_ip(uint32_t address) {
   write(1, text, position);
 }
 
+static void write_ip6(const uint8_t address[16]) {
+  char text[40];
+  size_t pos = 0;
+  size_t i;
+
+  for (i = 0; i < 16; i++) {
+    uint8_t v = address[i];
+    uint8_t hi = (uint8_t)(v >> 4);
+    uint8_t lo = (uint8_t)(v & 0x0fU);
+
+    text[pos++] = (char)(hi < 10 ? ('0' + hi) : ('a' + hi - 10));
+    text[pos++] = (char)(lo < 10 ? ('0' + lo) : ('a' + lo - 10));
+    if ((i % 2U) == 1U && i != 15)
+      text[pos++] = ':';
+  }
+  write(1, text, pos);
+}
+
 int main(int argc, char **argv, char **envp) {
   uint32_t address = 0;
+  uint8_t address6[16];
   uint32_t server = 0;
   const char *name;
   int result;
+  int want_aaaa = 0;
+  int argi = 1;
 
   (void)envp;
 
-  if (argc < 2 || argv[1] == NULL || argv[1][0] == '\0') {
+  if (argc > 1 && argv[1] != NULL && strcmp(argv[1], "-6") == 0) {
+    want_aaaa = 1;
+    argi = 2;
+  }
+
+  if (argi >= argc || argv[argi] == NULL || argv[argi][0] == '\0') {
     write(1, "nslookup: missing name\n", 23);
     return 1;
   }
 
-  name = argv[1];
-  if (argc > 2 && argv[2] != NULL) {
-    if (!parse_ip(argv[2], &server)) {
+  name = argv[argi];
+  if (argi + 1 < argc && argv[argi + 1] != NULL) {
+    if (!parse_ip(argv[argi + 1], &server)) {
       write(1, "nslookup: bad server\n", 21);
       return 1;
     }
-    result = dns_query(name, server, &address);
+    if (want_aaaa)
+      result = dns_query6(name, server, address6);
+    else
+      result = dns_query(name, server, &address);
   } else {
-    result = dns_resolve(name, &address);
+    if (want_aaaa)
+      result = dns_resolve6(name, address6);
+    else
+      result = dns_resolve(name, &address);
   }
 
   if (result < 0) {
@@ -100,7 +132,10 @@ int main(int argc, char **argv, char **envp) {
 
   write(1, name, strlen(name));
   write(1, " -> ", 4);
-  write_ip(address);
+  if (want_aaaa)
+    write_ip6(address6);
+  else
+    write_ip(address);
   write(1, "\n", 1);
   return 0;
 }

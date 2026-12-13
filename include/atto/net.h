@@ -139,6 +139,9 @@ int net_dhcp_configure(struct net_device *device, uint32_t *ip,
                        uint32_t *netmask, uint32_t *gateway, uint32_t *dns);
 int net_dns_resolve(const char *name, uint32_t *address);
 int net_dns_query(const char *name, uint32_t server, uint32_t *address);
+int net_dns_resolve_aaaa(const char *name, struct net_ipv6 *address);
+int net_dns_query_aaaa(const char *name, uint32_t server,
+                       struct net_ipv6 *address);
 
 void net_ipv6_make_link_local(struct net_ipv6 *address,
                               const uint8_t mac[NET_MAC_SIZE]);

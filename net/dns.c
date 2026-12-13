@@ -193,3 +193,121 @@ int net_dns_resolve(const char *name, uint32_t *address) {
     server = NET_IPV4(10, 0, 2, 3);
   return net_dns_query(name, server, address);
 }
+
+int net_dns_query_aaaa(const char *name, uint32_t server,
+                       struct net_ipv6 *address) {
+  struct net_socket *socket;
+  uint8_t packet[DNS_MAX_PACKET];
+  uint8_t reply[DNS_MAX_PACKET];
+  size_t name_length;
+  size_t length;
+  uint16_t id;
+  int attempt;
+  int result = -ETIMEDOUT;
+
+  if (name == NULL || address == NULL)
+    return -EINVAL;
+  if (server == 0)
+    return -ENETUNREACH;
+
+  socket = net_socket_alloc(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (socket == NULL)
+    return -ENOMEM;
+
+  result = net_socket_bind(socket, AF_INET, NULL, 0);
+  if (result < 0) {
+    net_socket_free(socket);
+    return result;
+  }
+
+  for (attempt = 0; attempt < 3; attempt++) {
+    unsigned int spin = 0;
+    unsigned int next_send = 0;
+    const unsigned int limit = 3000;
+
+    memset(packet, 0, sizeof(packet));
+    id = ++dns_id_counter;
+    net_write_be16(packet + 0, id);
+    net_write_be16(packet + 2, 0x0100); /* RD */
+    net_write_be16(packet + 4, 1);
+    net_write_be16(packet + 6, 0);
+    net_write_be16(packet + 8, 0);
+    net_write_be16(packet + 10, 0);
+
+    name_length = net_dns_encode_name(
+        packet + DNS_HEADER_SIZE, sizeof(packet) - DNS_HEADER_SIZE - 4, name);
+    if (name_length == 0) {
+      net_socket_free(socket);
+      return -EINVAL;
+    }
+    length = DNS_HEADER_SIZE + name_length;
+    net_write_be16(packet + length, 28); /* AAAA */
+    net_write_be16(packet + length + 2, DNS_CLASS_IN);
+    length += 4;
+
+    while (spin < limit) {
+      if (spin >= next_send) {
+        (void)net_socket_sendto(socket, AF_INET, &server, DNS_PORT, packet,
+                                length);
+        next_send = spin + 300;
+      }
+
+      for (;;) {
+        int family = 0;
+        uint32_t source = 0;
+        uint16_t source_port = 0;
+        int parse_result;
+
+        result = net_socket_recvfrom(socket, reply, sizeof(reply), &family,
+                                     &source, &source_port);
+        if (result == -EAGAIN)
+          break;
+        if (result < 0)
+          continue;
+        if ((size_t)result < DNS_HEADER_SIZE)
+          continue;
+        if (family != AF_INET || source != server || source_port != DNS_PORT)
+          continue;
+
+        parse_result = net_dns_parse_aaaa_response(reply, (size_t)result, id,
+                                                   name, address);
+        if (parse_result == 0) {
+          net_socket_free(socket);
+          return 0;
+        }
+        if (parse_result == -2) {
+          net_socket_free(socket);
+          return -ENOENT;
+        }
+      }
+
+      cpu_enable_interrupts();
+      net_poll();
+      {
+        unsigned int delay;
+
+        for (delay = 0; delay < 5000; delay++)
+          __asm__ volatile("pause");
+      }
+      cpu_disable_interrupts();
+      spin++;
+    }
+
+    result = -ETIMEDOUT;
+  }
+
+  net_socket_free(socket);
+  return result;
+}
+
+int net_dns_resolve_aaaa(const char *name, struct net_ipv6 *address) {
+  struct net_device *device = net_default();
+  uint32_t server;
+
+  if (device == NULL)
+    return -ENETUNREACH;
+  server = device->dns;
+  if (server == 0)
+    server = NET_IPV4(10, 0, 2, 3);
+  return net_dns_query_aaaa(name, server, address);
+}
