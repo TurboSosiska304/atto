@@ -1,0 +1,43 @@
+fsck_msdosfs (vendored for atto)
+
+Upstream project: FreeBSD fsck_msdosfs
+Upstream source: https://github.com/freebsd/freebsd-src/tree/releng/14.1/sbin/fsck_msdosfs
+Upstream version: FreeBSD 14.1 (releng/14.1)
+Upstream commit reference: 63a7e799b32cd9a5dcc3158677330edf8ea313bb (fsck_msdosfs path history)
+License: BSD-2-Clause (see source file headers and LICENSES/BSD-2-Clause.txt at repo root)
+SPDX-License-Identifier: BSD-2-Clause
+
+Files included (from sbin/fsck_msdosfs):
+  boot.c
+  check.c
+  dir.c
+  dosfs.h
+  ext.h
+  fat.c
+  main.c
+  fsck_msdosfs.8
+
+Local modifications:
+  - fat.c: replaced the two pread()/pwrite() calls in cleardirty() with
+    lseek()+read()/write() because atto does not implement the pread64/pwrite64
+    syscalls. The fsck is single-threaded so the behavior is equivalent.
+  - fat.c: replaced the single TAILQ_LAST() use with a small forward walk to
+    avoid depending on a full BSD <sys/queue.h> macro set.
+  - check.c: added #include <stdint.h> for intmax_t used in the non-libhumanize
+    print path.
+  - dir.c: replaced strlcpy() with snprintf() to avoid a BSD-only libc symbol.
+
+atto integration (not part of upstream source):
+  compat/sys/cdefs.h, compat/sys/endian.h, compat/sys/limits.h,
+  compat/sys/param.h, compat/sys/queue.h provide small FreeBSD compatibility
+  shims for the musl/atto build.
+  compat/fsutil.h and compat/atto_compat.c provide the minimal pfatal/perr/pwarn
+  and setcdevname helpers expected by the upstream code.
+  compat/sys/cdefs.h also redirects read()/write() to looped wrappers because
+  atto's read/write syscalls currently cap a single call at 4096 bytes while
+  fsck_msdosfs issues larger reads/writes (FSInfo, FAT, directory buffers).
+
+Notes:
+  Built as a static x86_64 Linux ABI binary against the atto musl sysroot.
+  Only the options needed by atto are exercised (-n, -y, -f, -p). mmap is
+  attempted but the code falls back to read() when mmap() fails.

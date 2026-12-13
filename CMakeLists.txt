@@ -420,6 +420,7 @@ set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
 set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
 set(ATTO_KMSTEST_ELF "${CMAKE_BINARY_DIR}/kmstest.elf")
+set(ATTO_FSCK_MSDOSFS_TEST_ELF "${CMAKE_BINARY_DIR}/fsck_msdosfs_test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
@@ -448,6 +449,10 @@ set(ATTO_DLTEST_ELF "${CMAKE_BINARY_DIR}/dltest.elf")
 set(ATTO_RELROTEST_ELF "${CMAKE_BINARY_DIR}/relrotest.elf")
 set(ATTO_DASH_DYN_BUILD "${CMAKE_BINARY_DIR}/dash-dyn-build")
 set(ATTO_DASH_DYN_ELF "${ATTO_DASH_DYN_BUILD}/dash.elf")
+
+set(ATTO_FSCK_MSDOSFS_SRC "${CMAKE_SOURCE_DIR}/userland/fsck_msdosfs")
+set(ATTO_FSCK_MSDOSFS_BUILD "${CMAKE_BINARY_DIR}/fsck-msdosfs-build")
+set(ATTO_FSCK_MSDOSFS_ELF "${ATTO_FSCK_MSDOSFS_BUILD}/fsck_msdosfs.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
@@ -720,6 +725,33 @@ add_custom_command(
           "${ATTO_DASH_SRC}/COPYING"
           "${ATTO_DASH_SRC}/src/main.c"
   COMMENT "Building dynamic dash"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_FSCK_MSDOSFS_ELF}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/build-fsck-msdosfs.sh"
+          "${ATTO_FSCK_MSDOSFS_SRC}"
+          "${ATTO_FSCK_MSDOSFS_BUILD}"
+          "${ATTO_MUSL_SYSROOT}"
+          "${CMAKE_C_COMPILER}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/tools/build-fsck-msdosfs.sh"
+          "${ATTO_FSCK_MSDOSFS_SRC}/boot.c"
+          "${ATTO_FSCK_MSDOSFS_SRC}/check.c"
+          "${ATTO_FSCK_MSDOSFS_SRC}/dir.c"
+          "${ATTO_FSCK_MSDOSFS_SRC}/fat.c"
+          "${ATTO_FSCK_MSDOSFS_SRC}/main.c"
+          "${ATTO_FSCK_MSDOSFS_SRC}/ext.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/dosfs.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/fsutil.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/atto_compat.c"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/cdefs.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/endian.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/limits.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/param.h"
+          "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/queue.h"
+  COMMENT "Building fsck_msdosfs"
   VERBATIM
 )
 
@@ -1050,6 +1082,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user kmstest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/fsck_msdosfs_test.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/fsck_msdosfs_test.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user fsck_msdosfs_test"
   VERBATIM
 )
 
@@ -1500,6 +1547,9 @@ add_custom_command(
           "${ATTO_KMSTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/kmstest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/fsck_msdosfs_test"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PING_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ping"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1571,6 +1621,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DASH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dash"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_FSCK_MSDOSFS_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/fsck_msdosfs"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_LDSO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/lib/ld-atto.so"
@@ -1648,6 +1701,7 @@ add_custom_command(
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_KMSTEST_ELF}"
+          "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_PING6_ELF}"
@@ -1672,6 +1726,7 @@ add_custom_command(
           "${ATTO_WL_TERM_ELF}"
           "${ATTO_WL_VIEW_ELF}"
           "${ATTO_DASH_ELF}"
+          "${ATTO_FSCK_MSDOSFS_ELF}"
           "${ATTO_LDSO_ELF}"
           "${ATTO_LIBDYN_SO}"
           "${ATTO_DYNTEST_ELF}"
@@ -1817,6 +1872,12 @@ add_custom_target(ext2-check
 
 add_custom_target(iso9660-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/iso9660-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(fsck-msdosfs-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/fsck-msdosfs-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
