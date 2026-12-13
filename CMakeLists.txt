@@ -524,7 +524,7 @@ add_custom_command(
           --target=x86_64-unknown-none-elf
           -ffreestanding -fno-builtin -fno-stack-protector
           -fPIC -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-80387
-          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld
+          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld -Wl,-no-pie
           -Wl,-shared -Wl,--soname,libdl.so -Wl,--no-undefined
           -o "${ATTO_LIBDL_SO}"
           "${CMAKE_SOURCE_DIR}/user/libdl.c"
@@ -539,7 +539,7 @@ add_custom_command(
           --target=x86_64-unknown-none-elf
           -ffreestanding -fno-builtin -fno-stack-protector
           -fPIC -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-80387
-          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld
+          -Wall -Wextra -Werror -O2 -nostdlib -fuse-ld=lld -Wl,-no-pie
           -Wl,-shared -Wl,--soname,libplugin.so -Wl,--no-undefined
           -o "${ATTO_LIBPLUGIN_SO}"
           "${CMAKE_SOURCE_DIR}/user/plugin.c"
@@ -1142,6 +1142,7 @@ add_custom_command(
           -O2
           -nostdlib
           -fuse-ld=lld
+          -Wl,-no-pie
           -Wl,-shared
           -Wl,--soname,libdyn.so
           -Wl,--no-undefined
