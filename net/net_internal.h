@@ -59,8 +59,10 @@ struct net_datagram {
 struct net_tcp {
   enum net_tcp_state state;
   uint32_t local_address;
+  struct net_ipv6 local_address6;
   uint16_t local_port;
   uint32_t remote_address;
+  struct net_ipv6 remote_address6;
   uint16_t remote_port;
   uint32_t snd_una;
   uint32_t snd_nxt;
@@ -192,10 +194,17 @@ void net_udp6_receive(const struct net_ipv6 *source,
 
 void net_tcp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
                    size_t length);
+void net_tcp_input6(const struct net_ipv6 *source,
+                    const struct net_ipv6 *destination, const uint8_t *packet,
+                    size_t length);
 int net_tcp_connect(struct net_socket *socket, uint32_t address, uint16_t port);
+int net_tcp_connect6(struct net_socket *socket, const struct net_ipv6 *address,
+                     uint16_t port);
 int net_tcp_listen(struct net_socket *socket, int backlog);
 struct net_socket *net_tcp_accept(struct net_socket *socket, uint32_t *address,
                                   uint16_t *port);
+struct net_socket *net_tcp_accept6(struct net_socket *socket,
+                                   struct net_ipv6 *address, uint16_t *port);
 int net_tcp_send(struct net_socket *socket, const void *data, size_t length);
 int net_tcp_recv(struct net_socket *socket, void *data, size_t length);
 int net_tcp_close(struct net_socket *socket);
@@ -212,10 +221,19 @@ void net_dhcp_tick(void);
 struct net_socket *net_socket_first(void);
 struct net_socket *net_socket_find_tcp_listener(uint16_t port,
                                                 uint32_t local_address);
+struct net_socket *net_socket_find_tcp_listener6(uint16_t port,
+                                                 const struct net_ipv6 *local);
 struct net_socket *net_socket_find_tcp(uint32_t local_address,
                                        uint16_t local_port,
                                        uint32_t remote_address,
                                        uint16_t remote_port);
+struct net_socket *net_socket_find_tcp6(const struct net_ipv6 *local_address,
+                                        uint16_t local_port,
+                                        const struct net_ipv6 *remote_address,
+                                        uint16_t remote_port);
+void net_tcp_notify_error6(const struct net_ipv6 *local, uint16_t local_port,
+                           const struct net_ipv6 *remote, uint16_t remote_port,
+                           int error);
 
 static inline uint16_t net_read_be16(const uint8_t *data) {
   return (uint16_t)(((uint16_t)data[0] << 8) | data[1]);

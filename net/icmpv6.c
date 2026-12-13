@@ -124,4 +124,42 @@ void net_icmpv6_input(struct net_device *device, const struct net_ipv6 *source,
     net_nd_input(device, source, destination, packet, length);
     return;
   }
+
+  if (type == 1 && length >= 8 + NET_IPV6_HEADER + 4) {
+    /* Destination Unreachable: try to notify TCP sockets. */
+    const uint8_t *inner = packet + 8;
+    size_t inner_len = length - 8;
+    struct net_ipv6 inner_src;
+    struct net_ipv6 inner_dst;
+    uint8_t inner_next;
+    uint16_t inner_payload;
+    uint16_t src_port;
+    uint16_t dst_port;
+    int err = -ENETUNREACH;
+
+    if ((inner[0] >> 4) != 6)
+      return;
+    inner_payload = net_read_be16(inner + 4);
+    if ((size_t)NET_IPV6_HEADER + inner_payload > inner_len)
+      inner_payload = (uint16_t)(inner_len - NET_IPV6_HEADER);
+    inner_next = inner[6];
+    memcpy(inner_src.bytes, inner + 8, 16);
+    memcpy(inner_dst.bytes, inner + 24, 16);
+    if (inner_next != NET_IPPROTO_TCP)
+      return;
+    if (inner_len < NET_IPV6_HEADER + 4)
+      return;
+    src_port = net_read_be16(inner + NET_IPV6_HEADER + 0);
+    dst_port = net_read_be16(inner + NET_IPV6_HEADER + 2);
+    if (packet[1] == 4)
+      err = -ECONNREFUSED;
+    else if (packet[1] == 1)
+      err = -EACCES;
+    else if (packet[1] == 0)
+      err = -ENETUNREACH;
+    else if (packet[1] == 3)
+      err = -ENETUNREACH;
+    net_tcp_notify_error6(&inner_src, src_port, &inner_dst, dst_port, err);
+    return;
+  }
 }
