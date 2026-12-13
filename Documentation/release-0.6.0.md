@@ -106,20 +106,24 @@ parked, but it becomes a 1.0 requirement (see below).
    filesystem.
 4. **Stable ABI**: syscall ABI, `.ao` and `.apkg` formats documented and
    frozen.
-5. **Real hardware**: atto boots and is usable on the reference machine. This
-   is a hard gate, not a demo:
+5. **Real hardware**: atto boots and is usable on the reference machine
+   (ThinkPad X1, Kaby Lake). This is a hard gate, not a demo:
    - CPU and SMP, all installed RAM, SATA/NVMe storage, USB;
    - internal keyboard, touchpad and external USB input;
    - internal panel and an external display through i915;
    - Wi-Fi: scan, WPA2 association, DHCP, DNS and TCP;
-   - Bluetooth: at least HID input, with audio if the reference stack supports
-     it;
+   - Bluetooth HID (keyboard and mouse); BT audio and BLE are not required;
    - audio playback through the internal speakers and microphone capture;
-   - battery, AC, lid, thermal reporting and suspend/resume;
-   - Ethernet if the machine has it;
-   - a multi-hour daily-driver run with no data loss or panic.
-   Every item needs a recorded hardware check and a serial log, not a code
-   path that merely exists.
+     the headphone jack and volume hotkeys are best effort;
+   - battery, AC, lid, thermal reporting and S3 suspend/resume;
+   - Ethernet if the machine has it.
+   The user's work PC is a bonus target, not a release blocker.
+
+   Acceptance is a five-hour soak in GitHub Actions when the runner can host
+   it, otherwise five hours on a local machine, plus a manual checklist of
+   30-50 edge cases on the X1: boot, input, display, network, audio, sleep,
+   storage, package install and failure paths. Every hardware item needs a
+   recorded check and a serial log, not a code path that merely exists.
 
 ## Non-goals for 0.6.0
 
@@ -128,3 +132,4 @@ parked, but it becomes a 1.0 requirement (see below).
 - sysfs, a kobject-like device model, or network/user namespaces.
 - New filesystem formats, `makefs`, Bluetooth, or a GUI package store.
 - kTLS, IPsec, or a general-purpose firewall.
+- Bluetooth audio, BLE, hibernation (S4) and a second mandatory machine.
