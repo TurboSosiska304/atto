@@ -10,6 +10,7 @@
 #include <atto/lapic.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
+#include <atto/rlimit.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
 #include <atto/slab.h>
@@ -73,6 +74,8 @@ struct task_proc {
   uint64_t cap_effective;
   uint64_t cap_permitted;
   uint64_t cap_inheritable;
+  struct atto_rlimit rlimits[ATTO_RLIMIT_COUNT];
+  uint64_t cpu_ticks;
   char cwd[TASK_CWD_SIZE];
   int exit_status;
   bool exit_status_set;
@@ -414,6 +417,18 @@ static struct task_proc *task_proc_alloc(uint32_t tgid) {
   proc->brk_base = 0x0000000040000000ULL;
   proc->brk = proc->brk_base;
   proc->mmap_next = 0x0000001000000000ULL;
+  for (int i = 0; i < ATTO_RLIMIT_COUNT; i++) {
+    proc->rlimits[i].rlim_cur = RLIM_INFINITY;
+    proc->rlimits[i].rlim_max = RLIM_INFINITY;
+  }
+  proc->rlimits[RLIMIT_NOFILE].rlim_cur = TASK_MAX_FDS;
+  proc->rlimits[RLIMIT_NOFILE].rlim_max = TASK_MAX_FDS;
+  proc->rlimits[RLIMIT_NPROC].rlim_cur = 64;
+  proc->rlimits[RLIMIT_NPROC].rlim_max = 128;
+  proc->rlimits[RLIMIT_AS].rlim_cur = RLIM_INFINITY;
+  proc->rlimits[RLIMIT_AS].rlim_max = RLIM_INFINITY;
+  proc->rlimits[RLIMIT_CPU].rlim_cur = RLIM_INFINITY;
+  proc->rlimits[RLIMIT_CPU].rlim_max = RLIM_INFINITY;
   return proc;
 }
 
@@ -1214,6 +1229,78 @@ bool task_current_is_init(void) {
          current->proc->tgid == init_task->proc->tgid;
 }
 
+static bool rlimit_valid(int resource) {
+  return resource >= 0 && resource < ATTO_RLIMIT_COUNT;
+}
+
+int task_rlimit_get(int resource, struct atto_rlimit *out) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+
+  if (out == NULL || !rlimit_valid(resource))
+    return -EINVAL;
+  if (proc == NULL) {
+    out->rlim_cur = RLIM_INFINITY;
+    out->rlim_max = RLIM_INFINITY;
+    return 0;
+  }
+
+  spin_lock(&proc->lock);
+  *out = proc->rlimits[resource];
+  spin_unlock(&proc->lock);
+  return 0;
+}
+
+uint64_t task_rlimit_cur(int resource) {
+  struct atto_rlimit lim;
+
+  if (task_rlimit_get(resource, &lim) < 0)
+    return RLIM_INFINITY;
+  return lim.rlim_cur;
+}
+
+int task_rlimit_count_proc(void) {
+  struct task *task = all_tasks;
+  uint64_t flags;
+  int count = 0;
+
+  flags = spin_lock_irqsave(&sched_lock);
+  for (task = all_tasks; task != NULL; task = task->all_next) {
+    if (task->is_thread || task->is_idle)
+      continue;
+    if (task->state == TASK_ZOMBIE)
+      continue;
+    if (task->proc != NULL)
+      count++;
+  }
+  spin_unlock_irqrestore(&sched_lock, flags);
+  return count;
+}
+
+int task_rlimit_set(int resource, const struct atto_rlimit *lim) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+  struct atto_rlimit old;
+
+  if (lim == NULL || !rlimit_valid(resource))
+    return -EINVAL;
+  if (proc == NULL)
+    return -EPERM;
+  if (lim->rlim_cur > lim->rlim_max)
+    return -EINVAL;
+
+  spin_lock(&proc->lock);
+  old = proc->rlimits[resource];
+  if (lim->rlim_max > old.rlim_max &&
+      !atto_cap_has(proc->cap_effective, ATTO_CAP_SYS_RESOURCE)) {
+    spin_unlock(&proc->lock);
+    return -EPERM;
+  }
+  proc->rlimits[resource] = *lim;
+  spin_unlock(&proc->lock);
+  return 0;
+}
+
 int task_current_setuid(uint32_t uid) {
   struct task *current = current_task_local();
   struct task_proc *proc = current->proc;
@@ -1330,13 +1417,17 @@ int task_alloc_file(struct file *file) {
   struct task *current = current_task_local();
   struct task_files *files = current->shared_files;
   int fd;
+  int limit = TASK_MAX_FDS;
+  uint64_t nofile = task_rlimit_cur(RLIMIT_NOFILE);
 
   if (file == NULL)
     return -EINVAL;
+  if (nofile < (uint64_t)limit)
+    limit = (int)nofile;
 
   if (files != NULL) {
     spin_lock(&files->lock);
-    for (fd = 3; fd < TASK_MAX_FDS; fd++) {
+    for (fd = 3; fd < limit; fd++) {
       if (files->files[fd] != NULL)
         continue;
       files->files[fd] = file;
@@ -1347,7 +1438,7 @@ int task_alloc_file(struct file *file) {
     return -EMFILE;
   }
 
-  for (fd = 3; fd < TASK_MAX_FDS; fd++) {
+  for (fd = 3; fd < limit; fd++) {
     if (current->files[fd] != NULL)
       continue;
     current->files[fd] = file;
@@ -1405,8 +1496,11 @@ int task_dup2_file(int oldfd, int newfd) {
   struct task_files *files = current->shared_files;
   struct file *file = task_get_file(oldfd);
   struct file *old;
+  uint64_t nofile = task_rlimit_cur(RLIMIT_NOFILE);
 
   if (file == NULL || newfd < 0 || newfd >= TASK_MAX_FDS)
+    return -EBADF;
+  if ((uint64_t)newfd >= nofile)
     return -EBADF;
   if (oldfd == newfd)
     return newfd;
@@ -1434,13 +1528,17 @@ int task_dup_min(int oldfd, int minfd) {
   struct task_files *files = current->shared_files;
   struct file *file = task_get_file(oldfd);
   int fd;
+  int limit = TASK_MAX_FDS;
+  uint64_t nofile = task_rlimit_cur(RLIMIT_NOFILE);
 
   if (file == NULL || minfd < 0 || minfd >= TASK_MAX_FDS)
     return -EBADF;
+  if (nofile < (uint64_t)limit)
+    limit = (int)nofile;
 
   if (files != NULL) {
     spin_lock(&files->lock);
-    for (fd = minfd; fd < TASK_MAX_FDS; fd++) {
+    for (fd = minfd; fd < limit; fd++) {
       if (files->files[fd] != NULL)
         continue;
       file_ref(file);
@@ -1452,7 +1550,7 @@ int task_dup_min(int oldfd, int minfd) {
     return -EMFILE;
   }
 
-  for (fd = minfd; fd < TASK_MAX_FDS; fd++) {
+  for (fd = minfd; fd < limit; fd++) {
     if (current->files[fd] != NULL)
       continue;
     file_ref(file);
@@ -2514,6 +2612,18 @@ void sched_tick(void) {
   if (current == NULL)
     return;
 
+  if (current->proc != NULL) {
+    uint64_t limit = current->proc->rlimits[RLIMIT_CPU].rlim_cur;
+
+    if (limit != RLIM_INFINITY) {
+      current->proc->cpu_ticks++;
+      if (current->proc->cpu_ticks >= limit * (uint64_t)LAPIC_TIMER_HZ) {
+        current->pending_signal = SIGKILL;
+        current->sig_pending_mask |= sig_bit(SIGKILL);
+      }
+    }
+  }
+
   if (current->pending_signal != 0 || current->sig_pending_mask != 0)
     task_deliver_pending_default();
 
@@ -2816,17 +2926,25 @@ struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
   }
   thread->tid = thread->pid;
 
-  if ((flags & 0x01000000ULL) != 0 && ctid != 0 &&
-      ctid < USER_ADDRESS_LIMIT) { /* CLONE_CHILD_SETTID */
-    cpu_stac();
-    *(uint32_t *)(uintptr_t)ctid = thread->tid;
-    cpu_clac();
+  if ((flags & 0x01000000ULL) != 0 && ctid != 0) { /* CLONE_CHILD_SETTID */
+    if (ctid >= USER_ADDRESS_LIMIT ||
+        sizeof(uint32_t) > USER_ADDRESS_LIMIT - ctid) {
+      /* invalid user pointer: ignore like Linux would fault, but keep safe */
+    } else {
+      cpu_stac();
+      *(uint32_t *)(uintptr_t)ctid = thread->tid;
+      cpu_clac();
+    }
   }
-  if ((flags & 0x00100000ULL) != 0 && ptid != 0 &&
-      ptid < USER_ADDRESS_LIMIT) { /* CLONE_PARENT_SETTID */
-    cpu_stac();
-    *(uint32_t *)(uintptr_t)ptid = thread->tid;
-    cpu_clac();
+  if ((flags & 0x00100000ULL) != 0 && ptid != 0) { /* CLONE_PARENT_SETTID */
+    if (ptid >= USER_ADDRESS_LIMIT ||
+        sizeof(uint32_t) > USER_ADDRESS_LIMIT - ptid) {
+      /* invalid user pointer: ignore */
+    } else {
+      cpu_stac();
+      *(uint32_t *)(uintptr_t)ptid = thread->tid;
+      cpu_clac();
+    }
   }
 
   spin_lock(&thread->proc->lock);
@@ -3037,20 +3155,21 @@ ATTO_NORETURN void task_exit_thread(int status) {
     task_exit(status);
   }
 
-  if (current->clear_child_tid != NULL &&
-      (uintptr_t)current->clear_child_tid < USER_ADDRESS_LIMIT) {
-    uint32_t zero = 0;
+  if (current->clear_child_tid != NULL) {
+    uintptr_t tidp = (uintptr_t)current->clear_child_tid;
     uint32_t woke = 0;
 
-    cpu_stac();
-    *current->clear_child_tid = 0;
-    cpu_clac();
+    if (tidp < USER_ADDRESS_LIMIT &&
+        sizeof(uint32_t) <= USER_ADDRESS_LIMIT - tidp) {
+      cpu_stac();
+      *current->clear_child_tid = 0;
+      cpu_clac();
 
-    flags = spin_lock_irqsave(&sched_lock);
-    wake_futex_locked(current->mm, current->clear_child_tid, 1, &woke);
-    spin_unlock_irqrestore(&sched_lock, flags);
-    (void)zero;
-    (void)woke;
+      flags = spin_lock_irqsave(&sched_lock);
+      wake_futex_locked(current->mm, current->clear_child_tid, 1, &woke);
+      spin_unlock_irqrestore(&sched_lock, flags);
+      (void)woke;
+    }
   }
 
   flags = spin_lock_irqsave(&sched_lock);

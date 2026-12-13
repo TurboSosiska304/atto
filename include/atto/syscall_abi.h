@@ -78,6 +78,7 @@
 #define SYS_fchown 93
 #define SYS_umask 95
 #define SYS_gettimeofday 96
+#define SYS_getrlimit 97
 #define SYS_getuid 102
 #define SYS_getgid 104
 #define SYS_setuid 105
@@ -93,6 +94,7 @@
 #define SYS_getresuid 118
 #define SYS_getresgid 120
 #define SYS_rt_sigpending 127
+#define SYS_setrlimit 160
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
 #define SYS_futex 202

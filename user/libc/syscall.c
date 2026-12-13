@@ -52,6 +52,7 @@
 #define SYS_mkdir 83
 #define SYS_unlink 87
 #define SYS_getdents64 217
+#define SYS_getrlimit 97
 #define SYS_getuid 102
 #define SYS_getgid 104
 #define SYS_setuid 105
@@ -64,12 +65,14 @@
 #define SYS_getpgrp 111
 #define SYS_setsid 112
 #define SYS_getsid 124
+#define SYS_setrlimit 160
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
 #define SYS_futex 202
 #define SYS_set_tid_address 218
 #define SYS_clock_gettime 228
 #define SYS_exit_group 231
+#define SYS_prlimit64 302
 #define SYS_getrandom 318
 
 #define SYS_atto_dns_resolve 500
@@ -281,6 +284,20 @@ int atto_capset(const struct atto_cap_set *caps) {
 
 int atto_setfcap(const char *path, const struct atto_cap_set *caps) {
   return (int)syscall2(SYS_atto_setfcap, (long)path, (long)caps);
+}
+
+int getrlimit(int resource, struct rlimit *rlim) {
+  return (int)syscall2(SYS_getrlimit, (long)resource, (long)rlim);
+}
+
+int setrlimit(int resource, const struct rlimit *rlim) {
+  return (int)syscall2(SYS_setrlimit, (long)resource, (long)rlim);
+}
+
+int prlimit64(int pid, int resource, const struct rlimit *new_limit,
+              struct rlimit *old_limit) {
+  return (int)syscall4(SYS_prlimit64, (long)pid, (long)resource,
+                       (long)new_limit, (long)old_limit);
 }
 
 int pipe(int fds[2]) {

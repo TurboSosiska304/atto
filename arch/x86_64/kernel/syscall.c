@@ -17,6 +17,7 @@
 #include <atto/phys.h>
 #include <atto/pipe.h>
 #include <atto/printk.h>
+#include <atto/rlimit.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
 #include <atto/smp.h>
@@ -630,9 +631,15 @@ static int64_t syscall_close(uint64_t fd) {
 }
 
 static int64_t syscall_fork(struct syscall_frame *frame) {
-  uint64_t child_cr3 = paging_copy_address_space(task_current_cr3());
+  uint64_t nproc = task_rlimit_cur(RLIMIT_NPROC);
+  uint64_t child_cr3;
   struct user_context context;
   struct task *child;
+
+  if (nproc != RLIM_INFINITY && (uint64_t)task_rlimit_count_proc() >= nproc)
+    return -EAGAIN;
+
+  child_cr3 = paging_copy_address_space(task_current_cr3());
 
   if (child_cr3 == 0) {
     return -ENOMEM;
@@ -1991,12 +1998,16 @@ static int64_t syscall_clone(struct syscall_frame *frame) {
   context.r9 = frame->arg6;
 
   if ((flags & LINUX_CLONE_THREAD) == 0) {
-    uint64_t child_cr3 = paging_copy_address_space(task_current_cr3());
+    uint64_t nproc = task_rlimit_cur(RLIMIT_NPROC);
+    uint64_t child_cr3;
     struct task *child;
 
     (void)ptid;
     (void)ctid;
     (void)tls;
+    if (nproc != RLIM_INFINITY && (uint64_t)task_rlimit_count_proc() >= nproc)
+      return -EAGAIN;
+    child_cr3 = paging_copy_address_space(task_current_cr3());
     if (child_cr3 == 0) {
       return -ENOMEM;
     }
@@ -2280,6 +2291,19 @@ static int64_t syscall_brk(uint64_t addr) {
     return (int64_t)cur;
   if (addr < base || addr >= USER_ADDRESS_LIMIT)
     return (int64_t)cur;
+  {
+    uint64_t as_limit = task_rlimit_cur(RLIMIT_AS);
+    uint64_t mmap_used = 0;
+    uint64_t mmap_next = task_current_mmap_next();
+
+    if (mmap_next > 0x0000001000000000ULL)
+      mmap_used = mmap_next - 0x0000001000000000ULL;
+    if (as_limit != RLIM_INFINITY) {
+      uint64_t brk_used = addr - base;
+      if (brk_used > as_limit || mmap_used > as_limit - brk_used)
+        return -ENOMEM;
+    }
+  }
 
   /* map pages as needed */
   {
@@ -2389,6 +2413,21 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
   if (map_addr + pages * ATTO_PAGE_SIZE < map_addr ||
       map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT)
     return -ENOMEM;
+  {
+    uint64_t as_limit = task_rlimit_cur(RLIMIT_AS);
+
+    if (as_limit != RLIM_INFINITY) {
+      uint64_t brk_used = 0;
+      uint64_t cur_brk = task_current_brk();
+      uint64_t base = 0x0000000040000000ULL;
+      uint64_t req = pages * ATTO_PAGE_SIZE;
+
+      if (cur_brk > base)
+        brk_used = cur_brk - base;
+      if (req > as_limit || brk_used > as_limit - req)
+        return -ENOMEM;
+    }
+  }
   if ((prot & LINUX_PROT_WRITE) != 0)
     pflags |= PAGING_WRITABLE;
   if ((prot & LINUX_PROT_EXEC) == 0)
@@ -3136,6 +3175,34 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_gettimeofday:
     ret = syscall_gettimeofday((void *)frame->arg1, (void *)frame->arg2);
     break;
+  case SYS_getrlimit: {
+    struct atto_rlimit lim;
+
+    if (!valid_user_pointer((void *)frame->arg2, sizeof(lim))) {
+      ret = -EFAULT;
+      break;
+    }
+    ret = task_rlimit_get((int)frame->arg1, &lim);
+    if (ret == 0) {
+      cpu_stac();
+      memcpy((void *)frame->arg2, &lim, sizeof(lim));
+      cpu_clac();
+    }
+    break;
+  }
+  case SYS_setrlimit: {
+    struct atto_rlimit lim;
+
+    if (!valid_user_pointer((const void *)frame->arg2, sizeof(lim))) {
+      ret = -EFAULT;
+      break;
+    }
+    cpu_stac();
+    memcpy(&lim, (const void *)frame->arg2, sizeof(lim));
+    cpu_clac();
+    ret = task_rlimit_set((int)frame->arg1, &lim);
+    break;
+  }
   case SYS_getuid:
   case SYS_geteuid:
     ret = (int64_t)task_current_uid();
@@ -3260,9 +3327,42 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_pipe2:
     ret = syscall_pipe2((int *)frame->arg1, frame->arg2);
     break;
-  case SYS_prlimit64:
-    ret = 0;
+  case SYS_prlimit64: {
+    struct atto_rlimit lim;
+    struct atto_rlimit old;
+    int resource = (int)frame->arg2;
+    uint32_t pid = (uint32_t)frame->arg1;
+
+    if (pid != 0 && pid != task_current_pid()) {
+      ret = -ESRCH;
+      break;
+    }
+    if (frame->arg4 != 0) {
+      if (!valid_user_pointer((void *)frame->arg4, sizeof(old))) {
+        ret = -EFAULT;
+        break;
+      }
+      ret = task_rlimit_get(resource, &old);
+      if (ret < 0)
+        break;
+      cpu_stac();
+      memcpy((void *)frame->arg4, &old, sizeof(old));
+      cpu_clac();
+    }
+    if (frame->arg3 != 0) {
+      if (!valid_user_pointer((const void *)frame->arg3, sizeof(lim))) {
+        ret = -EFAULT;
+        break;
+      }
+      cpu_stac();
+      memcpy(&lim, (const void *)frame->arg3, sizeof(lim));
+      cpu_clac();
+      ret = task_rlimit_set(resource, &lim);
+    } else {
+      ret = 0;
+    }
     break;
+  }
   case SYS_getrandom:
     ret = syscall_getrandom((void *)frame->arg1, frame->arg2, frame->arg3);
     break;

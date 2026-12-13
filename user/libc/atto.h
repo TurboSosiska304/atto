@@ -280,6 +280,27 @@ struct atto_cap_set {
 int atto_capget(struct atto_cap_set *caps);
 int atto_capset(const struct atto_cap_set *caps);
 int atto_setfcap(const char *path, const struct atto_cap_set *caps);
+
+#define RLIMIT_CPU 0
+#define RLIMIT_FSIZE 1
+#define RLIMIT_DATA 2
+#define RLIMIT_STACK 3
+#define RLIMIT_CORE 4
+#define RLIMIT_RSS 5
+#define RLIMIT_NPROC 6
+#define RLIMIT_NOFILE 7
+#define RLIMIT_AS 9
+#define RLIM_INFINITY ((unsigned long long)~0ULL)
+
+struct rlimit {
+  unsigned long long rlim_cur;
+  unsigned long long rlim_max;
+};
+
+int getrlimit(int resource, struct rlimit *rlim);
+int setrlimit(int resource, const struct rlimit *rlim);
+int prlimit64(int pid, int resource, const struct rlimit *new_limit,
+              struct rlimit *old_limit);
 int net_inject_ra(const void *packet, unsigned int length);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int dns_query6(const char *name, uint32_t server, uint8_t address[16]);
