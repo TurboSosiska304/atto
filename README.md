@@ -268,7 +268,8 @@ ATTO_SUDO_PASSWORD_FILE=/path/to/pass \
   ./tools/l2-check6.sh build/x86_64-debug/atto.iso virtio
 ```
 
-See [Documentation/storage.md](Documentation/storage.md),
+See the interactive [kernel map](Documentation/kernel-map.html) and
+[Documentation/storage.md](Documentation/storage.md),
 [Documentation/framebuffer.md](Documentation/framebuffer.md),
 [Documentation/input.md](Documentation/input.md),
 [Documentation/audio.md](Documentation/audio.md),

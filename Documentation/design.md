@@ -255,3 +255,10 @@ access.
 6. Own libc, init, shell, and the Linux syscall shim for musl.
 7. SMP, PCI, virtio, block layer, ext2.
 8. Networking, starting with loopback and UDP.
+
+## Subsystem map
+
+[`kernel-map.html`](kernel-map.html) is an interactive map of the implemented
+subsystems: their layers, source paths and data flow. Open it in a browser.
+Click a block for a description and links, use the search box to filter by
+name, path or text, and the legend to isolate one layer.

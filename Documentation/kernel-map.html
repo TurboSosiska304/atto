@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>atto — карта ядра</title>
+<style>
+  :root{
+    --bg:#070b14;
+    --text:#e8eef9;
+    --muted:#93a7c2;
+    --line:#1e2b42;
+    --panel:#0e1727;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;overflow:hidden;color:var(--text);
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,sans-serif;
+    background:
+      radial-gradient(900px 620px at 12% -8%, rgba(56,120,255,.16), transparent 60%),
+      radial-gradient(820px 620px at 94% -4%, rgba(168,85,247,.14), transparent 55%),
+      radial-gradient(1100px 800px at 50% 118%, rgba(16,185,129,.08), transparent 60%),
+      var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{display:flex;flex-direction:column;height:100dvh}
+
+  /* ---------- header ---------- */
+  header{
+    display:flex;align-items:center;gap:22px;flex-wrap:wrap;
+    padding:13px 22px 10px;
+    border-bottom:1px solid rgba(255,255,255,.06);
+    background:linear-gradient(180deg, rgba(9,14,25,.92), rgba(9,14,25,0));
+    backdrop-filter:blur(10px);
+    z-index:6;
+  }
+  .brand{display:flex;align-items:center;gap:12px;min-width:0}
+  .logo{
+    width:38px;height:38px;border-radius:11px;flex:none;
+    background:conic-gradient(from 210deg, #60a5fa, #a78bfa, #34d399, #fbbf24, #60a5fa);
+    display:grid;place-items:center;color:#07101d;font-weight:900;font-size:19px;
+    box-shadow:0 6px 18px rgba(96,165,250,.25), inset 0 0 0 1px rgba(255,255,255,.25);
+  }
+  .brand h1{font-size:17.5px;margin:0;font-weight:650;letter-spacing:.2px}
+  .brand p{margin:2px 0 0;font-size:11.5px;color:var(--muted)}
+  .spacer{flex:1 1 auto}
+  .search{position:relative;display:block}
+  .search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);opacity:.45}
+  .search input{
+    width:250px;max-width:44vw;padding:9px 12px 9px 33px;
+    background:#0c1524;border:1px solid #223149;border-radius:10px;
+    color:var(--text);font-size:13px;outline:none;transition:border-color .15s, box-shadow .15s;
+  }
+  .search input::placeholder{color:#67788f}
+  .search input:focus{border-color:rgba(96,165,250,.7);box-shadow:0 0 0 3px rgba(96,165,250,.14)}
+  .btn{
+    background:#101b2e;border:1px solid #24334d;color:#cfe0f5;
+    padding:8px 13px;border-radius:9px;font-size:12.5px;cursor:pointer;
+    transition:background .15s, border-color .15s, transform .1s;
+  }
+  .btn:hover{background:#16243a;border-color:#33486a}
+  .btn:active{transform:translateY(1px)}
+
+  /* ---------- legend ---------- */
+  .legend{
+    display:flex;gap:6px;flex-wrap:wrap;align-items:center;
+    padding:8px 22px 11px;border-bottom:1px solid rgba(255,255,255,.045);
+    position:relative;z-index:5;
+  }
+  .lg{
+    display:inline-flex;align-items:center;gap:6px;
+    background:transparent;border:1px solid transparent;border-radius:999px;
+    color:#8ea2bd;font-size:11.5px;padding:4px 9px;cursor:pointer;
+    transition:color .15s, background .15s, border-color .15s;
+  }
+  .lg i{width:7px;height:7px;border-radius:50%;flex:none;box-shadow:0 0 6px currentColor}
+  .lg:hover{color:#dbe7f7;background:rgba(255,255,255,.04)}
+  .lg.on{color:#fff;background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14)}
+  .lg.muted{color:#5f728c}
+  .lg.muted:hover{color:#cfe0f5}
+
+  /* ---------- stage ---------- */
+  #stage{position:relative;flex:1;min-height:0;overflow:hidden;user-select:none}
+  #canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  #stage.dragging #canvas{cursor:grabbing}
+  #vp{transform-origin:0 0}
+
+  .hint{
+    position:absolute;left:16px;bottom:15px;pointer-events:none;
+    font-size:11.5px;color:#788ba5;background:rgba(9,16,28,.82);
+    border:1px solid #1c2a42;padding:7px 11px;border-radius:9px;
+    backdrop-filter:blur(6px);
+  }
+  .zoom{
+    position:absolute;right:16px;bottom:15px;display:flex;gap:6px;z-index:4;
+  }
+  .zoom button{
+    width:34px;height:34px;border-radius:9px;cursor:pointer;
+    background:rgba(13,22,38,.92);border:1px solid #22314b;color:#cfe0f5;
+    font-size:15px;line-height:1;display:grid;place-items:center;
+    transition:background .15s,border-color .15s;
+  }
+  .zoom button:hover{background:#16243a;border-color:#33486a}
+
+  /* ---------- panel ---------- */
+  .panel{
+    position:absolute;top:14px;right:14px;bottom:14px;
+    width:min(400px, calc(100% - 28px));
+    background:linear-gradient(180deg, rgba(15,26,44,.97), rgba(10,18,33,.97));
+    border:1px solid #22324b;border-radius:16px;
+    box-shadow:0 30px 70px rgba(0,0,0,.6);
+    backdrop-filter:blur(14px);
+    transform:translateX(calc(100% + 26px));
+    transition:transform .3s cubic-bezier(.22,.8,.24,1);
+    z-index:10;display:flex;flex-direction:column;overflow:hidden;
+  }
+  .panel.open{transform:none}
+  .panel-body{padding:22px 22px 26px;overflow:auto}
+  .panel-body::-webkit-scrollbar{width:9px}
+  .panel-body::-webkit-scrollbar-thumb{background:#22304a;border-radius:6px}
+  .close{
+    position:absolute;top:12px;right:12px;width:30px;height:30px;border-radius:8px;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);
+    color:#a9bcd6;font-size:18px;line-height:1;cursor:pointer;z-index:2;
+  }
+  .close:hover{color:#fff;background:rgba(255,255,255,.1)}
+  .p-eyebrow{
+    display:inline-flex;align-items:center;gap:7px;
+    font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:#8ba0bb;margin-bottom:9px;
+  }
+  .p-eyebrow i{width:8px;height:8px;border-radius:50%;box-shadow:0 0 8px currentColor}
+  .p-eyebrow i{background:currentColor}
+  .panel h2{margin:0 0 6px;font-size:21px;font-weight:650;letter-spacing:.1px;line-height:1.25}
+  .p-dir{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:11.5px;color:#7e94b1;margin-bottom:16px;overflow-wrap:anywhere;
+  }
+  .p-desc{font-size:13.5px;line-height:1.65;color:#b9c9de;margin:0 0 20px;overflow-wrap:anywhere}
+  .p-label{
+    font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;
+    color:#6f849f;margin:0 0 9px;
+  }
+  .p-list{list-style:none;margin:0 0 20px;padding:0;display:flex;flex-direction:column;gap:5px}
+  .p-list li{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:11.5px;color:#8fa6c2;background:rgba(255,255,255,.035);
+    border:1px solid rgba(255,255,255,.05);border-radius:7px;padding:6px 9px;
+    overflow-wrap:anywhere;
+  }
+  .p-rel{display:flex;flex-wrap:wrap;gap:6px}
+  .p-rel button{
+    display:inline-flex;align-items:center;gap:7px;cursor:pointer;
+    background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.08);
+    color:#c3d4e9;font-size:12px;padding:6px 10px;border-radius:8px;
+    transition:background .15s,border-color .15s;
+  }
+  .p-rel button:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16)}
+  .p-rel button i{width:7px;height:7px;border-radius:50%;background:var(--c);flex:none}
+
+  /* ---------- svg ---------- */
+  .node{cursor:pointer;transition:opacity .18s ease}
+  .node .nbase{fill:#0c1525}
+  .node .nstroke{transition:stroke-opacity .16s ease, stroke-width .16s ease}
+  .node:hover .nstroke{stroke-opacity:.95;stroke-width:2}
+  .node.selected .nstroke{stroke-opacity:1;stroke-width:2.4}
+  .node:focus{outline:none}
+  .node:focus-visible .nstroke{stroke-opacity:1;stroke-width:2.4}
+  .node:hover{filter:drop-shadow(0 0 10px color-mix(in srgb, var(--c) 40%, transparent))}
+  .node .title{fill:#eaf2fd;font-weight:600;letter-spacing:.1px}
+  .node .sub{fill:#98adc9;font-weight:400}
+  .node .dir{
+    fill:#7187a4;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    letter-spacing:.02em;
+  }
+  .edge{fill:none;stroke-width:1.6;stroke-linecap:round;transition:opacity .16s ease}
+  .edge.dash{stroke-dasharray:4 5;stroke-width:1.5}
+  .elabel{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:11.5px;fill:#93a9c5;text-anchor:middle;dominant-baseline:middle;
+    paint-order:stroke;stroke:#0a101c;stroke-width:4.5px;stroke-linejoin:round;
+    pointer-events:none;transition:opacity .16s ease;
+  }
+  .zonelabel{
+    font-size:10.5px;font-weight:600;letter-spacing:.32em;fill:#56677f;
+    text-anchor:middle;dominant-baseline:middle;
+  }
+
+  @media (max-width: 760px){
+    header{gap:10px;padding:10px 14px 8px}
+    .search input{width:180px;max-width:40vw}
+    .legend{padding:7px 14px 9px}
+    .brand p{display:none}
+    .hint{display:none}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      <div class="logo">a</div>
+      <div>
+        <h1>atto</h1>
+        <p>карта подсистем, слоёв и потоков данных</p>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <label class="search">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9db0c9" stroke-width="2">
+        <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/>
+      </svg>
+      <input id="q" type="search" placeholder="Поиск: VFS, TCPv6, .ao…" autocomplete="off"/>
+    </label>
+    <button class="btn" id="fit">Вписать</button>
+  </header>
+
+  <div class="legend" id="legend"></div>
+
+  <main id="stage">
+    <svg id="canvas" aria-label="Схема подсистем ядра atto"></svg>
+    <div class="hint">клик по блоку — детали · колесо — масштаб · перетаскивание — панорама</div>
+    <div class="zoom">
+      <button data-z="in" title="Приблизить">+</button>
+      <button data-z="out" title="Отдалить">−</button>
+      <button data-z="fit" title="Вписать">⤢</button>
+    </div>
+    <aside id="panel" class="panel" aria-hidden="true" aria-label="Детали подсистемы">
+      <button id="close" class="close" aria-label="Закрыть">×</button>
+      <div id="panel-body" class="panel-body"></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+(function(){
+'use strict';
+
+const NS = 'http://www.w3.org/2000/svg';
+const W = 1780, H = 960;
+
+/* ============================ группы ============================ */
+
+const GROUPS = {
+  user:    { label:'Пространство пользователя', color:'#60a5fa' },
+  syscall: { label:'Системные вызовы',          color:'#a78bfa' },
+  core:    { label:'Процессы и IPC',            color:'#f472b6' },
+  mem:     { label:'Память',                    color:'#34d399' },
+  fs:      { label:'Файлы и VFS',               color:'#fbbf24' },
+  net:     { label:'Сеть',                      color:'#38bdf8' },
+  infra:   { label:'Инфраструктура',            color:'#2dd4bf' },
+  drv:     { label:'Драйверы',                  color:'#fb923c' },
+  arch:    { label:'Архитектура',               color:'#94a3b8' },
+  hw:      { label:'Железо',                    color:'#64748b' }
+};
+
+/* ============================ узлы ============================ */
+const NODES = [
+  /* --- user space --- */
+  {
+    id:'shell', group:'user', kind:'node', x:80, y:20, w:520, h:84,
+    title:'Shell и утилиты', sub:'dash · musl libc · ping · nslookup · tcpecho',
+    dir:'/bin · /usr/bin',
+    desc:'Статически слинкованные musl-программы и dash. Свои утилиты: ping/ping6, udpecho/udpecho6, tcpecho/tcpecho6, dhcp, nslookup, dltest. Job control, fork/exec/wait и переход root → обычный пользователь проверяются в QEMU скриптами tools/*-check.sh.',
+    paths:['userland/dash/', 'userland/musl/', 'user/ping.c', 'tools/shell-check.sh']
+  },
+  {
+    id:'dyn', group:'user', kind:'node', x:630, y:20, w:520, h:84,
+    title:'Динамический userland', sub:'libc.so · ld-atto · dlopen · ASLR · RELRO',
+    dir:'/lib/ld-atto.so · /lib/libc.so',
+    desc:'musl собран как libc.so; ld-atto — собственный загрузчик ET_DYN: PT_LOAD с правами, символы, eager-релокации, auxv, PT_GNU_RELRO и BIND_NOW. libdl даёт dlopen/dlsym/dlclose для программ под ld-atto. Ядро рандомизирует базы exe, библиотек и стека; ATTO_ASLR=OFF отключает.',
+    paths:['user/ldso.c', 'user/libdl.c', 'lib/ldso_util.c', 'lib/aslr.c']
+  },
+  {
+    id:'desktop', group:'user', kind:'node', x:1180, y:20, w:520, h:84,
+    title:'Wayland-десктоп', sub:'compositor · wl_term · wl_view · software',
+    dir:'/bin/wl_compositor · /dev/dri/card0',
+    desc:'Минимальный Wayland без libwayland: wl_display/compositor/shm/seat/output/xdg-shell, обмен по TCP loopback (AF_UNIX в atto нет), shm через файл. Композитор рисует программно и выводит кадр через KMS dumb buffer. Терминал с фиксированным 8×8 шрифтом и просмотрщик PPM. Статус 0.4.0: код есть, скриншот-проверка ещё не закрыта.',
+    paths:['user/wayland/', 'drivers/video/virtio_gpu.c', 'tools/wayland-check.sh']
+  },
+
+  /* --- syscall band --- */
+  {
+    id:'syscall', group:'syscall', kind:'band', x:80, y:150, w:1620, h:64,
+    title:'Системный интерфейс atto',
+    sub:'syscall/sysret · Linux-подобный ABI · ioctl · mmap · clone · socket',
+    dir:'arch/x86_64/kernel/syscall.c',
+    desc:'Граница user/kernel. ABI похож на Linux, но не бинарно совместим: свои номера и структуры, задокументированные в Documentation/linux-abi.md. Вход через syscall/sysret с проверкой указателей, отдельная диспетчеризация ioctl для /dev/dri/card0, mmap с MAP_SHARED для GPU-буферов.',
+    paths:['include/atto/syscall_abi.h', 'arch/x86_64/kernel/syscall_entry.S', 'Documentation/linux-abi.md']
+  },
+
+  /* --- core --- */
+  {
+    id:'sched', group:'core', kind:'node', x:80, y:268, w:300, h:110,
+    title:'Процессы и планировщик', sub:'preemptive RR · fork/exec/wait · signals',
+    dir:'kernel/sched.c · arch/x86_64/kernel/user.c',
+    desc:'Вытесняющий round-robin планировщик и kernel threads. fork с copy-on-write, execve с PT_INTERP и auxv, wait, сигналы с rt_sigframe, job control. Адресное пространство на процесс, W^X для кода и стека, освобождение при выходе.',
+    paths:['kernel/sched.c', 'arch/x86_64/kernel/user.c', 'Documentation/signals.md', 'Documentation/job-control.md']
+  },
+  {
+    id:'mm', group:'mem', kind:'node', x:400, y:268, w:300, h:110,
+    title:'Управление памятью', sub:'buddy · slab · COW · mmap · ASLR',
+    dir:'mm/ · lib/aslr.c',
+    desc:'Buddy-аллокатор физических страниц, slab для объектов ядра, файловый mmap, copy-on-write, счётчики ссылок страниц. ASLR выбирает базы ET_DYN, mmap и стека из TSC+адресного PRNG; при недоступном диапазоне — детерминированный откат. KASLR отдельно рандомизирует базу ядра.',
+    paths:['mm/phys.c', 'mm/slab.c', 'mm/page_ref.c', 'tools/kaslr-check.sh']
+  },
+  {
+    id:'vfs', group:'fs', kind:'node', x:720, y:268, w:300, h:110,
+    title:'VFS и файловые системы', sub:'initramfs · ext2 RW · pipes · /dev',
+    dir:'fs/',
+    desc:'VFS с inode/dentry/file, cpio-initramfs, read-write ext2 с временами и sync, pipe, файловые дескрипторы и shared file descriptions через dup/dup2, узлы устройств /dev (блоки, USB, GPU), /dev/dri/card0 для KMS.',
+    paths:['fs/vfs.c', 'fs/initramfs.c', 'fs/ext2.c', 'fs/pipe.c']
+  },
+  {
+    id:'net', group:'net', kind:'node', x:1040, y:268, w:300, h:110,
+    title:'Сетевой стек', sub:'IPv4/IPv6 · TCP/UDP · DHCP · DNS · SLAAC',
+    dir:'net/',
+    desc:'Ethernet, ARP, IPv4/IPv6, ICMP/ICMPv6, UDP/UDPv6, TCP и TCPv6, сокеты AF_INET/AF_INET6, loopback. DHCP-клиент с renew, DNS A и AAAA, SLAAC из RA, Neighbor Discovery с bounded retransmit. Работает поверх virtio-net и e1000; Wi-Fi-кадры приходят из net80211.',
+    paths:['net/tcp.c', 'net/ipv6.c', 'net/nd.c', 'net/dns.c', 'Documentation/ipv6.md']
+  },
+  {
+    id:'ipc', group:'core', kind:'node', x:1360, y:268, w:300, h:110,
+    title:'IPC и сигналы', sub:'pipe · dup · shared fds · wait · kill',
+    dir:'fs/pipe.c · kernel/sched.c',
+    desc:'Анонимные pipe, dup/dup2 и общие файловые описания, wait и зомби, доставка сигналов с сохранением/восстановлением контекста, job control (группы процессов, остановка/продолжение). SysV IPC и futex пока не реализованы.',
+    paths:['fs/pipe.c', 'kernel/sched.c', 'Documentation/signals.md']
+  },
+
+  /* --- cross-cutting chips --- */
+  {
+    id:'ao', group:'infra', kind:'chip', x:80, y:426, w:300, h:56,
+    title:'.ao-модули · Ed25519',
+    dir:'lib/ao_loader.c · crypto/ed25519.c',
+    desc:'Загрузчик расширений ядра: ELF64 ET_REL, проверка секций, релокации R_X86_64_64/PC32/PLT32/32/32S с range-check, явная таблица экспорта ядра (printk, kmalloc, kfree). Подпись Ed25519 над каноническим payload, trust store и revocation, политика off/warn/enforce, авто-загрузка из initramfs, refcount и unload.',
+    paths:['Documentation/ao-abi.md', 'lib/ao_sig.c', 'tools/atto-sign', 'tools/ao-check.sh']
+  },
+  {
+    id:'crypto', group:'infra', kind:'chip', x:400, y:426, w:300, h:56,
+    title:'Криптография',
+    dir:'crypto/',
+    desc:'Свои примитивы: SHA-1, SHA-256, SHA-512, HMAC, PBKDF2, PRF, AES, AES-CCM, key wrap, Ed25519 verify (RFC 8032 KAT). Используются в .ao-подписях и WPA2-хендшейке. RNG и постоянное время не заявляются.',
+    paths:['crypto/ed25519.c', 'crypto/aes_ccm.c', 'tests/test_ed25519.c']
+  },
+  {
+    id:'wifi', group:'infra', kind:'chip', x:720, y:426, w:300, h:56,
+    title:'Wi-Fi 802.11 · WPA2',
+    dir:'rust/net80211 · net/net80211_sta.c',
+    desc:'Rust-leaf net80211: кодеки кадров, STA-автомат scan/auth/assoc, EAPOL и WPA2-PSK, CCMP. C-обвязка и wpa_supplicant. В QEMU работает симулятор (scan двух AP, открытая ассоциация, DHCP/DNS/TCP, reconnect). Intel 8265: прошивка грузится, но secure boot CPU не завершается — железо перенесено в 0.5.0.',
+    paths:['Documentation/net80211-rust.md', 'drivers/net/wifi_sim.c', 'Documentation/wifi-8265.md']
+  },
+  {
+    id:'acpi', group:'infra', kind:'chip', x:1040, y:426, w:300, h:56,
+    title:'ACPI · EC · питание',
+    dir:'arch/x86_64/kernel/acpi*.c',
+    desc:'Загрузка DSDT/SSDT, AML-walk и обнаружение устройств, FADT, Embedded Controller, SCI/GPE, каркас S3 и управления питанием. На реальном железе батарея/AC/thermal/lid и suspend проверятся в 0.5.0.',
+    paths:['Documentation/acpi.md', 'arch/x86_64/kernel/acpi_aml.c', 'arch/x86_64/kernel/acpi_pm.c']
+  },
+  {
+    id:'smp', group:'infra', kind:'chip', x:1360, y:426, w:300, h:56,
+    title:'SMP · блокировки',
+    dir:'arch/x86_64/kernel/smp.c',
+    desc:'Запуск AP через trampoline, per-CPU состояние, LAPIC/IOAPIC, IPI, спинлоки и атомики. Проверки SMP гоняются на 1 и 4 CPU, включая shell и pthread.',
+    paths:['arch/x86_64/kernel/smp.c', 'Documentation/smp.md', 'tools/smp-check.sh']
+  },
+
+  /* --- drivers --- */
+  {
+    id:'storage', group:'drv', kind:'node', x:80, y:540, w:420, h:100,
+    title:'Хранилище и USB', sub:'AHCI · NVMe · xHCI · USB MSC · MBR/GPT',
+    dir:'drivers/ata · nvme · usb',
+    desc:'Блочный слой с /dev-узлами, AHCI для SATA, NVMe namespaces, xHCI и USB mass storage, завершение I/O по MSI/MSI-X с polling-fallback. Разбор MBR и GPT, разделы вида /dev/sda1 и /dev/nvme0n1p1.',
+    paths:['block/block.c', 'drivers/ata/ahci.c', 'drivers/nvme/nvme.c', 'drivers/usb/xhci.c']
+  },
+  {
+    id:'netdrv', group:'drv', kind:'node', x:520, y:540, w:400, h:100,
+    title:'Сетевые драйверы', sub:'virtio-net · e1000 · RTL8153 · AX88179 · 8265',
+    dir:'drivers/net/',
+    desc:'virtio-net и e1000 с прерываниями и NAPI-подобным poll, USB NIC RTL8153 и AX88179, OpenBSD-порт ure, Intel 8265 iwlwifi (PCIe, прошивка, RX/TX DMA, диагностика). Плюс wifi_sim — виртуальный 802.11-интерфейс для QEMU.',
+    paths:['drivers/net/virtio_net.c', 'drivers/net/e1000.c', 'drivers/net/iwlwifi/iwl8265.c', 'drivers/net/wifi_sim.c']
+  },
+  {
+    id:'display', group:'drv', kind:'node', x:940, y:540, w:380, h:100,
+    title:'Графика, звук, ввод', sub:'framebuffer · virtio-gpu KMS · HDA · PS/2 · HID',
+    dir:'drivers/video · audio · input',
+    desc:'Текстовый framebuffer-консоль с 8×8 шрифтом и зеркалом в serial, virtio-gpu с KMS dumb buffers/page flip/курсором, Intel HDA с тестовым тоном, PS/2 клавиатура и AUX-указатель, USB HID, I2C-HID тачпад. i915 Gen9 — только read-only диагностика.',
+    paths:['drivers/video/fb.c', 'drivers/video/virtio_gpu.c', 'drivers/audio/hda.c', 'drivers/input/ps2.c']
+  },
+  {
+    id:'bus', group:'drv', kind:'node', x:1340, y:540, w:360, h:100,
+    title:'Шины и прошивка', sub:'PCI · xHCI · I2C-HID · ACPI',
+    dir:'arch/x86_64/kernel/pci.c · drivers/i2c',
+    desc:'Перечисление PCI, BAR/MMIO и DMA, xHCI-контроллер, I2C DesignWare и HID-over-I2C для тачпада, ACPI как источник устройств и прерываний, UEFI-загрузка через Limine.',
+    paths:['arch/x86_64/kernel/pci.c', 'drivers/i2c/i2c_hid.c', 'Documentation/uefi.md']
+  },
+
+  /* --- arch / HAL --- */
+  {
+    id:'arch', group:'arch', kind:'node', x:80, y:690, w:420, h:96,
+    title:'x86_64: вход и трапы', sub:'Limine · GDT/IDT · syscall entry · SMEP/SMAP',
+    dir:'arch/x86_64/',
+    desc:'Загрузка через Limine (BIOS и UEFI), GDT/TSS, IDT и обработчики исключений, syscall/sysret, enter_user, переключение контекста, serial-консоль, panic. Весь архитектурно-зависимый код изолирован здесь.',
+    paths:['arch/x86_64/kernel/idt.c', 'arch/x86_64/kernel/exception.c', 'arch/x86_64/kernel/syscall_entry.S']
+  },
+  {
+    id:'irq', group:'arch', kind:'node', x:520, y:690, w:400, h:96,
+    title:'Прерывания и таймеры', sub:'LAPIC · IOAPIC · MSI/MSI-X · PIT · hrtimer',
+    dir:'arch/x86_64/kernel/{irq,lapic,ioapic}.c',
+    desc:'IDT-шлюзы, LAPIC-таймер и IPI, IOAPIC для legacy IRQ, MSI/MSI-X для AHCI/NVMe/xHCI/virtio, PIT и калибровка, hrtimer/jiffies, softirq-подобная обработка сетевых RX.',
+    paths:['arch/x86_64/kernel/irq.c', 'arch/x86_64/kernel/lapic.c', 'arch/x86_64/kernel/ioapic.c', 'Documentation/timers.md']
+  },
+  {
+    id:'mmu', group:'arch', kind:'node', x:940, y:690, w:380, h:96,
+    title:'MMU, KASLR, DMA', sub:'page tables · W^X · KASLR · DMA',
+    dir:'arch/x86_64/kernel/paging.c · mm/dma.c',
+    desc:'4-уровневые таблицы страниц, отображение HHDM и MMIO, W^X для пользователя, NX для MMIO, SMEP/SMAP, KASLR с релокацией ядра, когерентный DMA и физические страницы для драйверов.',
+    paths:['arch/x86_64/kernel/paging.c', 'mm/dma.c', 'tools/kaslr-check.sh']
+  },
+  {
+    id:'boot', group:'arch', kind:'node', x:1340, y:690, w:360, h:96,
+    title:'Загрузка и образ', sub:'Limine BIOS/UEFI · initramfs · ISO/USB',
+    dir:'init/main.c · tools/mkiso.sh',
+    desc:'Ранняя инициализация подсистем, распаковка cpio-initramfs, проверка hello.txt, автозагрузка .ao из /mod. Сборка ISO и USB-образа, отдельные образы для сценариев проверок; баннер сборки печатает commit, aml/rust/fw.',
+    paths:['init/main.c', 'tools/mkiso.sh', 'tools/mkinitramfs.sh', 'Documentation/design.md']
+  },
+
+  /* --- hardware --- */
+  {
+    id:'cpu', group:'hw', kind:'hw', x:80, y:840, w:330, h:84,
+    title:'Процессор(ы)', sub:'x86-64 · SMP · кэши · MSR',
+    dir:'',
+    desc:'Ядро в ring 0, пользователь в ring 3. LAPIC, MSR, исключения, SMEP/SMAP и PMU используются arch-кодом; SMP проверяется на 1 и 4 vCPU.',
+    paths:[]
+  },
+  {
+    id:'ram', group:'hw', kind:'hw', x:430, y:840, w:300, h:84,
+    title:'Оперативная память', sub:'DRAM · HHDM · DMA',
+    dir:'',
+    desc:'Физическая память из карты загрузчика, прямой HHDM-маппинг, страницы по 4 КиБ, DMA-буферы для драйверов.',
+    paths:[]
+  },
+  {
+    id:'storage_hw', group:'hw', kind:'hw', x:750, y:840, w:300, h:84,
+    title:'Накопители', sub:'SATA · NVMe · USB · virtio-blk',
+    dir:'',
+    desc:'SATA/AHCI, NVMe, USB-флешки, ext2-образ на QEMU-диске. Обмен через очереди и DMA, завершение по прерыванию.',
+    paths:[]
+  },
+  {
+    id:'nic', group:'hw', kind:'hw', x:1070, y:840, w:300, h:84,
+    title:'Сетевые адаптеры', sub:'e1000 · virtio-net · USB NIC · 8265',
+    dir:'',
+    desc:'Ethernet-адаптеры и Wi-Fi. В QEMU проверяются e1000, virtio-net и симулятор 802.11; реальные USB NIC и 8265 ждут аппаратной фазы.',
+    paths:[]
+  },
+  {
+    id:'dev', group:'hw', kind:'hw', x:1390, y:840, w:310, h:84,
+    title:'Дисплей и ввод', sub:'virtio-gpu · VGA · PS/2 · USB HID',
+    dir:'',
+    desc:'Виртуальный дисплей virtio-gpu (KMS), framebuffer VGA, PS/2 клавиатура и мышь, USB HID. Скриншоты снимаются через QEMU monitor и сравниваются с эталоном.',
+    paths:[]
+  }
+];
+
+/* ============================ рёбра ============================ */
+const EDGES = [
+  { a:'shell', b:'syscall', label:'syscall' },
+  { a:'dyn', b:'syscall', label:'mmap · ioctl' },
+  { a:'desktop', b:'syscall', label:'ioctl · mmap' },
+
+  { a:'syscall', b:'sched', from:{x:230,y:214},  to:{x:230,y:268},  label:'fork · wait',   labelAt:{x:238,y:241},  labelAnchor:'start' },
+  { a:'syscall', b:'mm',    from:{x:550,y:214},  to:{x:550,y:268},  label:'mmap · brk',    labelAt:{x:558,y:241},  labelAnchor:'start' },
+  { a:'syscall', b:'vfs',   from:{x:870,y:214},  to:{x:870,y:268},  label:'open · read',   labelAt:{x:878,y:241},  labelAnchor:'start' },
+  { a:'syscall', b:'net',   from:{x:1190,y:214}, to:{x:1190,y:268}, label:'socket · send', labelAt:{x:1198,y:241}, labelAnchor:'start' },
+  { a:'syscall', b:'ipc',   from:{x:1510,y:214}, to:{x:1510,y:268}, label:'pipe · kill',   labelAt:{x:1518,y:241}, labelAnchor:'start' },
+
+  { a:'sched', b:'smp',    dash:true, marker:false },
+  { a:'vfs',   b:'ao',     dash:true, marker:false },
+  { a:'net',   b:'wifi',   dash:true, marker:false },
+
+  { a:'ao',     b:'crypto', from:{x:390,y:454}, to:{x:400,y:454}, label:'verify', labelAt:{x:395,y:470} },
+  { a:'wifi',   b:'crypto', from:{x:870,y:454}, to:{x:720,y:454}, label:'CCMP · WPA2', labelAt:{x:795,y:440} },
+  { a:'wifi',   b:'net',    from:{x:870,y:426}, to:{x:1190,y:378}, label:'802.11 → eth', labelAt:{x:1045,y:396} },
+  { a:'acpi',   b:'irq',    from:{x:1190,y:482}, to:{x:1190,y:690}, label:'SCI / GPE', labelAt:{x:1198,y:600}, labelAnchor:'start' },
+  { a:'smp',    b:'irq',    from:{x:1510,y:482}, to:{x:1510,y:690}, label:'IPI', labelAt:{x:1518,y:600}, labelAnchor:'start' },
+
+  { a:'vfs', b:'storage', from:{x:722,y:340}, to:{x:290,y:540}, label:'block I/O', labelAt:{x:500,y:512} },
+  { a:'net', b:'netdrv',  from:{x:1320,y:378}, to:{x:760,y:540}, label:'sk_buff', labelAt:{x:1030,y:512} },
+  { a:'mm',  b:'mmu',     from:{x:550,y:378}, to:{x:1130,y:690}, label:'page tables', labelAt:{x:840,y:512} },
+  { a:'sched', b:'arch',  from:{x:230,y:378}, to:{x:290,y:690}, label:'context switch', labelAt:{x:260,y:600}, labelAnchor:'end' },
+  { a:'desktop', b:'display', from:{x:1440,y:104}, to:{x:1130,y:540}, label:'KMS', labelAt:{x:1300,y:512} },
+
+  { a:'storage', b:'irq',    label:'MSI / MSI-X' },
+  { a:'netdrv',  b:'irq',    label:'RX IRQ · poll' },
+  { a:'display', b:'mmu',    label:'DMA' },
+  { a:'bus',     b:'acpi',   label:'ACPI devices' },
+
+  { a:'arch', b:'cpu', label:'boot · SMP' },
+  { a:'irq',  b:'cpu', label:'LAPIC / IOAPIC' },
+  { a:'mmu',  b:'ram', label:'page tables · DMA' },
+  { a:'storage', b:'storage_hw', from:{x:290,y:640}, to:{x:900,y:840}, label:'AHCI · NVMe', labelAt:{x:600,y:814} },
+  { a:'netdrv', b:'nic', label:'DMA rings', labelAt:{x:1220,y:814} },
+  { a:'display', b:'dev', label:'scanout', labelAt:{x:1380,y:814} }
+];
+
+/* ============================ helpers ============================ */
+const svg = document.getElementById('canvas');
+const stage = document.getElementById('stage');
+const panel = document.getElementById('panel');
+const panelBody = document.getElementById('panel-body');
+const legendEl = document.getElementById('legend');
+const searchEl = document.getElementById('q');
+
+const byId = Object.create(null);
+NODES.forEach(n => { byId[n.id] = n; });
+
+function el(tag, attrs, parent){
+  const e = document.createElementNS(NS, tag);
+  if (attrs) for (const k in attrs){
+    if (attrs[k] !== undefined && attrs[k] !== null) e.setAttribute(k, attrs[k]);
+  }
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function clamp(v, a, b){ return Math.min(b, Math.max(a, v)); }
+
+/* ============================ defs + layers ============================ */
+const defs = el('defs', {}, svg);
+
+const patSmall = el('pattern', { id:'g40', width:40, height:40, patternUnits:'userSpaceOnUse' }, defs);
+el('path', { d:'M40 0H0V40', fill:'none', stroke:'#8fb4e0', 'stroke-opacity':'.035' }, patSmall);
+const patBig = el('pattern', { id:'g200', width:200, height:200, patternUnits:'userSpaceOnUse' }, defs);
+el('rect', { width:200, height:200, fill:'url(#g40)' }, patBig);
+el('path', { d:'M200 0H0V200', fill:'none', stroke:'#8fb4e0', 'stroke-opacity':'.05' }, patBig);
+
+Object.keys(GROUPS).forEach(key => {
+  const m = el('marker', {
+    id:'arr-'+key, viewBox:'0 0 10 10', refX:'8.6', refY:'5',
+    markerWidth:'8', markerHeight:'8', orient:'auto', markerUnits:'userSpaceOnUse'
+  }, defs);
+  el('path', { d:'M0,0 L10,5 L0,10 Z', fill:GROUPS[key].color, opacity:'.9' }, m);
+});
+
+const vp = el('g', { id:'vp' }, svg);
+el('rect', { x:-2500, y:-2000, width:7000, height:6000, fill:'url(#g200)' }, vp);
+
+/* ============================ зоны ============================ */
+const ZONES = [
+  { y:12,  h:108, label:'USER SPACE' },
+  { y:130, h:660, label:'KERNEL' },
+  { y:808, h:136, label:'HARDWARE' }
+];
+ZONES.forEach(z => {
+  el('rect', {
+    x:14, y:z.y, width:1752, height:z.h, rx:18,
+    fill:'#ffffff', 'fill-opacity':'.012', stroke:'#ffffff', 'stroke-opacity':'.045'
+  }, vp);
+  el('text', {
+    x:34, y:z.y + z.h/2, class:'zonelabel',
+    transform:'rotate(-90 34 ' + (z.y + z.h/2) + ')'
+  }, vp).textContent = z.label;
+});
+
+/* ============================ рёбра ============================ */
+const edgeLayer = el('g', {}, vp);
+const labelLayer = el('g', {}, vp);
+const nodeLayer = el('g', {}, vp);
+
+function rectAnchor(n, tx, ty){
+  const cx = n.x + n.w/2, cy = n.y + n.h/2;
+  const dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return { x:cx, y:cy };
+  const hw = n.w/2 + 1, hh = n.h/2 + 1;
+  const sx = dx ? hw/Math.abs(dx) : Infinity;
+  const sy = dy ? hh/Math.abs(dy) : Infinity;
+  const s = Math.min(sx, sy);
+  return { x:cx + dx*s, y:cy + dy*s };
+}
+
+function bezierMid(p1, c1, c2, p2){
+  return {
+    x:(p1.x + 3*c1.x + 3*c2.x + p2.x)/8,
+    y:(p1.y + 3*c1.y + 3*c2.y + p2.y)/8
+  };
+}
+
+const edgeObjs = [];
+
+EDGES.forEach(e => {
+  const A = byId[e.a], B = byId[e.b];
+  if (!A || !B) return;
+
+  const p1 = e.from ? e.from : rectAnchor(A, B.x + B.w/2, B.y + B.h/2);
+  const p2 = e.to   ? e.to   : rectAnchor(B, A.x + A.w/2, A.y + A.h/2);
+
+  const dx = p2.x - p1.x, dy = p2.y - p1.y;
+  let c1, c2;
+  if (Math.abs(dy) > 24){
+    const k = Math.max(30, Math.abs(dy) * 0.5);
+    const s = Math.sign(dy) || 1;
+    c1 = { x:p1.x, y:p1.y + s*k };
+    c2 = { x:p2.x, y:p2.y - s*k };
+  } else {
+    const k = Math.max(24, Math.abs(dx) * 0.5);
+    const s = Math.sign(dx) || 1;
+    c1 = { x:p1.x + s*k, y:p1.y };
+    c2 = { x:p2.x - s*k, y:p2.y };
+  }
+
+  const d = 'M' + p1.x.toFixed(1) + ',' + p1.y.toFixed(1) +
+            ' C' + c1.x.toFixed(1) + ',' + c1.y.toFixed(1) +
+            ' '  + c2.x.toFixed(1) + ',' + c2.y.toFixed(1) +
+            ' '  + p2.x.toFixed(1) + ',' + p2.y.toFixed(1);
+
+  const color = GROUPS[A.group].color;
+  const path = el('path', {
+    d, class:'edge' + (e.dash ? ' dash' : ''),
+    stroke:color,
+    'stroke-opacity': e.dash ? '.5' : '.62',
+    'marker-end': e.marker === false ? null : 'url(#arr-' + e.a + ')'
+  }, edgeLayer);
+
+  let label = null;
+  if (e.label){
+    const mid = e.labelAt || bezierMid(p1, c1, c2, p2);
+    label = el('text', {
+      x:mid.x.toFixed(1), y:mid.y.toFixed(1), class:'elabel'
+    }, labelLayer);
+    if (e.labelAnchor) label.style.textAnchor = e.labelAnchor;
+    label.textContent = e.label;
+  }
+
+  edgeObjs.push({ e, path, label });
+});
+
+/* ============================ узлы ============================ */
+const nodeEls = Object.create(null);
+
+function renderNode(n){
+  const color = GROUPS[n.group].color;
+  const g = el('g', { class:'node', 'data-id':n.id, tabindex:'0', role:'button' }, nodeLayer);
+  g.style.setProperty('--c', color);
+
+  el('rect', { class:'nbase', x:n.x, y:n.y, width:n.w, height:n.h, rx:14 }, g);
+  el('rect', { x:n.x, y:n.y, width:n.w, height:n.h, rx:14, fill:color, 'fill-opacity':'.105' }, g);
+  el('rect', { class:'nstroke', x:n.x+0.75, y:n.y+0.75, width:n.w-1.5, height:n.h-1.5, rx:13.4,
+               fill:'none', stroke:color, 'stroke-opacity':'.45', 'stroke-width':'1' }, g);
+  el('rect', { x:n.x+1.5, y:n.y + 16, width:3.5, height:n.h - 32, rx:2,
+               fill:color, opacity:'.9' }, g);
+
+  const isChip = n.kind === 'chip';
+  const isBand = n.kind === 'band';
+  const isHw   = n.kind === 'hw';
+
+  const title = el('text', {
+    class:'title', x:n.x + 20,
+    y: isChip ? n.y + 24 : (isBand ? n.y + 27 : (isHw ? n.y + 32 : n.y + 34)),
+    'font-size': isChip ? 15.5 : (isBand ? 20 : (isHw ? 18.5 : 20.5))
+  }, g);
+  title.textContent = n.title;
+
+  if (n.sub && !isChip){
+    const sub = el('text', {
+      class:'sub', x:n.x + 20,
+      y: isBand ? n.y + 48 : (isHw ? n.y + 54 : n.y + 58),
+      'font-size': 13.5
+    }, g);
+    sub.textContent = n.sub;
+  }
+
+  if (n.dir){
+    const dir = el('text', {
+      class:'dir',
+      x: isChip ? n.x + 20 : n.x + n.w - 16,
+      y: isChip ? n.y + 42 : (isHw ? n.y + n.h - 12 : n.y + n.h - 13),
+      'text-anchor': isChip ? 'start' : 'end',
+      'font-size': isChip ? 10.5 : (isBand ? 11.5 : 11.5)
+    }, g);
+    dir.textContent = n.dir;
+  }
+
+  g.addEventListener('pointerenter', () => { hoverId = n.id; refresh(); });
+  g.addEventListener('pointerleave', () => { if (hoverId === n.id){ hoverId = null; refresh(); } });
+  g.addEventListener('click', ev => {
+    ev.stopPropagation();
+    if (dragMoved) return;
+    selectNode(n.id);
+  });
+  g.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' || ev.key === ' '){
+      ev.preventDefault();
+      selectNode(n.id);
+      centerOnNode(n);
+    }
+  });
+
+  nodeEls[n.id] = g;
+}
+
+NODES.forEach(renderNode);
+
+/* ============================ состояние ============================ */
+let hoverId = null;
+let selectedId = null;
+let activeGroup = null;
+let query = '';
+let dragMoved = false;
+let touched = false;
+
+const view = { x:0, y:0, k:1 };
+function applyView(){
+  vp.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.k + ')';
+}
+function fitView(){
+  const W2 = stage.clientWidth, H2 = stage.clientHeight;
+  const k = Math.max(0.18, Math.min((W2 - 32)/W, (H2 - 32)/H));
+  view.k = k;
+  view.x = (W2 - W*k)/2;
+  view.y = (H2 - H*k)/2;
+  applyView();
+  touched = false;
+}
+function centerOnNode(n){
+  const W2 = stage.clientWidth, H2 = stage.clientHeight;
+  const k = Math.max(view.k, 0.92);
+  const shift = panel.classList.contains('open') ? 190 : 0;
+  view.k = k;
+  view.x = (W2 - shift)/2 - (n.x + n.w/2)*k;
+  view.y = H2/2 - (n.y + n.h/2)*k;
+  applyView();
+  touched = true;
+}
+
+/* ============================ фильтры / подсветка ============================ */
+function nodeVisible(id){
+  const n = byId[id];
+  if (activeGroup && n.group !== activeGroup) return false;
+  if (query){
+    const hay = (n.title + ' ' + (n.sub||'') + ' ' + (n.dir||'') + ' ' + n.desc).toLowerCase();
+    if (!hay.includes(query)) return false;
+  }
+  return true;
+}
+
+function refresh(){
+  const filtering = !!(activeGroup || query);
+
+  const conn = new Set();
+  if (hoverId){
+    conn.add(hoverId);
+    EDGES.forEach(e => {
+      if (e.a === hoverId || e.b === hoverId){ conn.add(e.a); conn.add(e.b); }
+    });
+  }
+
+  for (const id in nodeEls){
+    let o = 1;
+    if (filtering && !nodeVisible(id)) o = 0.1;
+    if (hoverId) o = conn.has(id) ? 1 : 0.16;
+    nodeEls[id].style.opacity = String(o);
+  }
+
+  edgeObjs.forEach(o => {
+    let op = o.e.dash ? 0.5 : 0.62;
+    if (filtering && !(nodeVisible(o.e.a) && nodeVisible(o.e.b))) op = 0.05;
+    if (hoverId) op = (o.e.a === hoverId || o.e.b === hoverId) ? 0.95 : 0.04;
+    o.path.style.opacity = String(op);
+    if (o.label) o.label.style.opacity = String(Math.min(op, 0.9));
+  });
+}
+
+/* ============================ панель ============================ */
+function neighbors(id){
+  const set = new Set();
+  EDGES.forEach(e => {
+    if (e.a === id && e.b !== id) set.add(e.b);
+    if (e.b === id && e.a !== id) set.add(e.a);
+  });
+  return Array.from(set);
+}
+
+function renderPanel(n){
+  const g = GROUPS[n.group];
+  const neigh = neighbors(n.id);
+
+  panelBody.innerHTML =
+    '<div class="p-eyebrow" style="color:' + g.color + '">' +
+      '<i></i><span>' + g.label + '</span>' +
+    '</div>' +
+    '<h2>' + n.title + '</h2>' +
+    (n.dir ? '<div class="p-dir">' + n.dir + '</div>' : '') +
+    '<p class="p-desc">' + n.desc + '</p>' +
+    (n.paths && n.paths.length
+      ? '<div class="p-label">Ключевые пути и структуры</div>' +
+        '<ul class="p-list">' + n.paths.map(p => '<li>' + p + '</li>').join('') + '</ul>'
+      : '') +
+    (neigh.length
+      ? '<div class="p-label">Связи</div>' +
+        '<div class="p-rel">' + neigh.map(id => {
+          const nn = byId[id];
+          return '<button data-goto="' + id + '" style="--c:' + GROUPS[nn.group].color + '">' +
+                   '<i></i>' + nn.title +
+                 '</button>';
+        }).join('') + '</div>'
+      : '');
+
+  panelBody.querySelectorAll('[data-goto]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-goto');
+      selectNode(id);
+      centerOnNode(byId[id]);
+    });
+  });
+}
+
+function selectNode(id){
+  selectedId = id;
+  for (const nid in nodeEls){
+    nodeEls[nid].classList.toggle('selected', nid === id);
+  }
+  renderPanel(byId[id]);
+  panel.classList.add('open');
+  panel.setAttribute('aria-hidden', 'false');
+  panelBody.scrollTop = 0;
+  ensureVisible(byId[id]);
+}
+
+/* если выбранный блок оказался под панелью — мягко сдвигаем сцену */
+function ensureVisible(n){
+  const stageW = stage.clientWidth;
+  const panelLeft = stageW - (panel.offsetWidth || 400) - 24;
+  const margin = 22;
+  const left = view.x + n.x * view.k;
+  const right = view.x + (n.x + n.w) * view.k;
+  if (right - left > panelLeft - margin * 2) return;
+  if (right <= panelLeft - margin) return;
+  let shift = right - (panelLeft - margin);
+  shift = Math.min(shift, Math.max(0, left - margin));
+  if (shift > 0){
+    view.x -= shift;
+    applyView();
+  }
+}
+
+function closePanel(){
+  selectedId = null;
+  panel.classList.remove('open');
+  panel.setAttribute('aria-hidden', 'true');
+  for (const nid in nodeEls) nodeEls[nid].classList.remove('selected');
+}
+
+/* ============================ легенда ============================ */
+(function buildLegend(){
+  const all = document.createElement('button');
+  all.className = 'lg muted on';
+  all.textContent = 'Все подсистемы';
+  all.addEventListener('click', () => {
+    activeGroup = null;
+    updateLegend();
+    refresh();
+  });
+  legendEl.appendChild(all);
+
+  Object.keys(GROUPS).forEach(key => {
+    const g = GROUPS[key];
+    const b = document.createElement('button');
+    b.className = 'lg';
+    b.dataset.group = key;
+    b.innerHTML = '<i style="color:' + g.color + ';background:' + g.color + '"></i><span>' + g.label + '</span>';
+    b.addEventListener('click', () => {
+      activeGroup = (activeGroup === key) ? null : key;
+      updateLegend();
+      refresh();
+    });
+    legendEl.appendChild(b);
+  });
+
+  function updateLegend(){
+    legendEl.querySelectorAll('.lg').forEach(b => {
+      if (b.classList.contains('muted')){
+        b.classList.toggle('on', activeGroup === null);
+        return;
+      }
+      b.classList.toggle('on', b.dataset.group === activeGroup);
+    });
+  }
+  updateLegend();
+  window.__updateLegend = updateLegend;
+})();
+
+function updateLegend(){
+  if (window.__updateLegend) window.__updateLegend();
+}
+
+/* ============================ события ============================ */
+searchEl.addEventListener('input', () => {
+  query = searchEl.value.trim().toLowerCase();
+  refresh();
+});
+
+document.getElementById('fit').addEventListener('click', fitView);
+document.getElementById('close').addEventListener('click', closePanel);
+
+document.querySelectorAll('.zoom button').forEach(b => {
+  b.addEventListener('click', () => {
+    const action = b.dataset.z;
+    if (action === 'fit'){ fitView(); return; }
+    const W2 = stage.clientWidth, H2 = stage.clientHeight;
+    const factor = action === 'in' ? 1.2 : 1/1.2;
+    const k = clamp(view.k * factor, 0.18, 3);
+    const ratio = k / view.k;
+    view.x = W2/2 - (W2/2 - view.x) * ratio;
+    view.y = H2/2 - (H2/2 - view.y) * ratio;
+    view.k = k;
+    applyView();
+    touched = true;
+  });
+});
+
+window.addEventListener('wheel', e => {
+  if (!stage.contains(e.target)) return;
+  if (e.target.closest && e.target.closest('#panel')) return;
+  e.preventDefault();
+  const r = stage.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = clamp(view.k * Math.exp(-e.deltaY * 0.0013), 0.18, 3);
+  const ratio = k / view.k;
+  view.x = mx - (mx - view.x) * ratio;
+  view.y = my - (my - view.y) * ratio;
+  view.k = k;
+  applyView();
+  touched = true;
+}, { passive:false });
+
+let drag = null;
+
+stage.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  if (e.target.closest && (e.target.closest('#panel') || e.target.closest('.zoom'))) return;
+  drag = { x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY, moved:false };
+  stage.classList.add('dragging');
+});
+
+window.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  const dy = e.clientY - drag.y;
+  if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 4){
+    drag.moved = true;
+    dragMoved = true;
+  }
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  view.x += dx;
+  view.y += dy;
+  applyView();
+  touched = true;
+});
+
+window.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const moved = drag.moved;
+  drag = null;
+  stage.classList.remove('dragging');
+  if (moved) setTimeout(() => { dragMoved = false; }, 0);
+});
+
+stage.addEventListener('click', e => {
+  if (e.target.closest && (e.target.closest('.node') || e.target.closest('#panel') || e.target.closest('.zoom'))) return;
+  if (dragMoved) return;
+  closePanel();
+});
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closePanel();
+});
+
+window.addEventListener('resize', () => {
+  if (!touched) fitView();
+});
+
+/* ============================ старт ============================ */
+function applyHash(){
+  const raw = location.hash.replace(/^#/, '');
+  if (!raw) return;
+  const params = new URLSearchParams(raw);
+  const nodeId = params.get('node');
+  if (nodeId && byId[nodeId]){
+    selectNode(nodeId);
+    centerOnNode(byId[nodeId]);
+    return;
+  }
+  const v = params.get('view');
+  if (v){
+    const parts = v.split(',').map(Number);
+    if (parts.length === 3 && parts.every(Number.isFinite)){
+      view.x = parts[0]; view.y = parts[1]; view.k = clamp(parts[2], 0.18, 3);
+      applyView();
+      touched = true;
+    }
+  }
+}
+
+fitView();
+requestAnimationFrame(applyHash);
+window.addEventListener('hashchange', applyHash);
+
+})();
+</script>
+</body>
+</html>
