@@ -20,7 +20,7 @@ documentation — is in English.
 
 ## Workflow
 
-1. Fork the repository and create a topic branch from `mainline`:
+1. Fork the repository and create a topic branch from `dev`:
 
    ```sh
    git switch -c mm/slab-allocator
@@ -33,7 +33,7 @@ documentation — is in English.
 
 3. Commit with a clear message and a sign-off (see below).
 
-4. Open a pull request against `mainline`. Describe:
+4. Open a pull request against `dev`. Describe:
 
    - **what** the change does;
    - **why** it is needed;

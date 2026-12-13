@@ -19,6 +19,17 @@ push that reintroduces an AI author, committer or trailer. The repository
 also ships a commit-msg hook in `.githooks/`; enable it with
 `git config core.hooksPath .githooks`.
 
+## Branch workflow
+
+`dev` is the integration branch. Every feature, fix and documentation change
+lands on `dev` first, through a topic branch or worktree created from `dev`.
+`mainline` is the release branch: merge `dev` into `mainline` only when the
+release gate is being closed, then tag the release there. Never push a
+feature commit directly to `mainline`.
+
+CI runs on both branches. The nightly job builds `dev`; `mainline` stays at
+the last release commit until the next gate.
+
 ## Delegation
 
 - Up to three subagents may run concurrently.

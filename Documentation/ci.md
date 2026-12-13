@@ -50,9 +50,8 @@ failure the next day.
 
 ## dev branch
 
-`mainline` is the release branch. The `dev` branch is force-updated to the
-current `mainline` commit on every push by `.github/workflows/dev-sync.yml`
-(or manually with `tools/sync-dev.sh`). It is the "freshest merged code"
-source for other machines. The rolling prerelease tag is also named `dev`;
-the workflow and script always spell `refs/heads/dev` so the branch and tag do
-not get confused.
+`dev` is the integration branch. Features, fixes and documentation land there
+first; CI runs on every push. `mainline` is the release branch and receives a
+merge from `dev` only when the release gate is closed. Nightly checks out
+`dev`, and the rolling prerelease tag is named `dev`; workflows spell
+`refs/heads/dev` explicitly so the branch and tag do not get confused.

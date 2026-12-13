@@ -14,9 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
-      - name: Checkout
+      - name: Checkout dev
         uses: actions/checkout@v4
         with:
+          ref: dev
           fetch-depth: 0
 
       - name: Install dependencies
@@ -287,14 +288,15 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f dev "${GITHUB_SHA}"
+          commit=$(git rev-parse HEAD)
+          git tag -f dev "$commit"
           git push origin "refs/tags/dev" --force
 
-          notes="Rolling nightly development build from ${GITHUB_SHA} (00:00 MSK schedule)."
+          notes="Rolling nightly development build from ${commit} (00:00 MSK schedule)."
           if gh release view dev >/dev/null 2>&1; then
-            gh release edit dev --prerelease --title "dev" --notes "$notes" --target "${GITHUB_SHA}"
+            gh release edit dev --prerelease --title "dev" --notes "$notes" --target "$commit"
           else
-            gh release create dev --prerelease --title "dev" --notes "$notes" --target "${GITHUB_SHA}"
+            gh release create dev --prerelease --title "dev" --notes "$notes" --target "$commit"
           fi
           gh release upload dev \
             build/nightly-assets/atto-x86_64-debug.iso \
