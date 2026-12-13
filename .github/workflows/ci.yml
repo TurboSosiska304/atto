@@ -85,6 +85,9 @@ jobs:
           printf '%s\n' "$files"
           printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 clang-format --dry-run --Werror
 
+      - name: Licence audit
+        run: ./tools/license-audit.sh
+
       - name: Static analysis (changed C files)
         shell: bash
         run: |

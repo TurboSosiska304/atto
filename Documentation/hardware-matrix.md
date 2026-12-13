@@ -40,7 +40,14 @@ Status legend:
 | PS/2 keyboard and mouse | yes | yes | IRQ1/IRQ12 through the IOAPIC |
 | Framebuffer | yes | yes | X1: 1920x1080, 32 bpp |
 | Audio (HDA) | yes | untested | Minuet playback in QEMU |
-| virtio-gpu | yes | n/a | local check needs QEMU modules |
+| virtio-gpu KMS | yes | n/a | `tools/virtio-gpu-kms-check.sh`; dumb buffers, page flip, cursor |
+| Wayland compositor | yes | n/a | `tools/wayland-check.sh`; reviewed screendump, PS/2 key |
+| Dynamic userland (libc.so, ld-atto, dlopen) | yes | untested | `tools/dyn-userland-check.sh` |
+| ASLR and RELRO | yes | untested | two boots differ; RELRO write faults |
+| `.ao` signed modules | yes | untested | `tools/ao-check.sh`; valid, bad sig, bad metadata, warn |
+| procfs | yes | untested | `tools/procfs-check.sh` |
+| FAT32 read-write | yes | untested | `tools/fat32-check.sh`; fsck.fat and mtools on the host |
+| ISO9660 read-only | yes | untested | `tools/iso9660-check.sh`; Joliet and Rock Ridge |
 | USB port 15 (X1) | n/a | no | `reset failed` during enumeration |
 
 ## Networking
@@ -51,8 +58,11 @@ Status legend:
 | e1000 IPv4 | yes | untested | |
 | virtio-net IPv6 | yes | n/a | |
 | e1000 IPv6 | yes | untested | |
+| TCPv6 | yes | untested | loopback over virtio-net and e1000 |
+| SLAAC | yes | untested | injected RA harness (slirp does not send RAs) |
 | L2 virtio / e1000 | yes | untested | four variants in CI and nightly |
 | DHCP renew | yes | untested | `tools/dhcp-renew-check.sh` |
+| Wi-Fi simulator | yes | n/a | `tools/wifi-sim-check.sh`; scan, assoc, DHCP/DNS/TCP, reconnect |
 | RNDIS USB tethering | yes | no | X1 port 15 fails reset |
 | RTL8153 USB NIC | untested | untested | driver code shipped, hardware-unverified |
 | AX88179 USB NIC | untested | untested | driver code shipped, hardware-unverified |
