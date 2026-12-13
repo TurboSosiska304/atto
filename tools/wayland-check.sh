@@ -45,7 +45,7 @@ fi
   # start compositor
   printf 'sendkey w\n'; sleep 0.1
   printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey underscore\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1
   printf 'sendkey c\n'; sleep 0.1
   printf 'sendkey o\n'; sleep 0.1
   printf 'sendkey m\n'; sleep 0.1
@@ -70,7 +70,7 @@ fi
   # start image viewer
   printf 'sendkey w\n'; sleep 0.1
   printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey underscore\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1
   printf 'sendkey v\n'; sleep 0.1
   printf 'sendkey i\n'; sleep 0.1
   printf 'sendkey e\n'; sleep 0.1
@@ -107,7 +107,7 @@ fi
   # start terminal (foreground)
   printf 'sendkey w\n'; sleep 0.1
   printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey underscore\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1
   printf 'sendkey t\n'; sleep 0.1
   printf 'sendkey e\n'; sleep 0.1
   printf 'sendkey r\n'; sleep 0.1

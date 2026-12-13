@@ -38,7 +38,7 @@ fi
     i=$((i + 1))
   done
   printf 'sendkey w\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey underscore\n'; sleep 0.1; printf 'sendkey c\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1; printf 'sendkey c\n'; sleep 0.1
   printf 'sendkey o\n'; sleep 0.1; printf 'sendkey m\n'; sleep 0.1
   printf 'sendkey p\n'; sleep 0.1; printf 'sendkey o\n'; sleep 0.1
   printf 'sendkey s\n'; sleep 0.1; printf 'sendkey i\n'; sleep 0.1
@@ -47,7 +47,7 @@ fi
   printf 'sendkey shift-7\n'; sleep 0.1; printf 'sendkey ret\n'
   i=0; while [ "$i" -lt 20 ]; do grep -q "wl: compositor ready" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
   printf 'sendkey w\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey underscore\n'; sleep 0.1; printf 'sendkey v\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1; printf 'sendkey v\n'; sleep 0.1
   printf 'sendkey i\n'; sleep 0.1; printf 'sendkey e\n'; sleep 0.1
   printf 'sendkey w\n'; sleep 0.1; printf 'sendkey spc\n'; sleep 0.1
   printf 'sendkey slash\n'; sleep 0.1; printf 'sendkey s\n'; sleep 0.1
@@ -62,7 +62,7 @@ fi
   printf 'sendkey shift-7\n'; sleep 0.1; printf 'sendkey ret\n'
   i=0; while [ "$i" -lt 20 ]; do grep -q "wl_view: ready" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
   printf 'sendkey w\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey underscore\n'; sleep 0.1; printf 'sendkey t\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1; printf 'sendkey t\n'; sleep 0.1
   printf 'sendkey e\n'; sleep 0.1; printf 'sendkey r\n'; sleep 0.1
   printf 'sendkey m\n'; sleep 0.1; printf 'sendkey ret\n'
   i=0; while [ "$i" -lt 20 ]; do grep -q "wl_term: ready" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
