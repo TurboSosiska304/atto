@@ -124,6 +124,12 @@ void test_ldso_lookup_symbol_and_weak(void);
 void test_ldso_collect_needed(void);
 void test_ldso_auxv_build(void);
 void test_wifi_sim(void);
+void test_wl_msg_header(void);
+void test_wl_msg_u32(void);
+void test_wl_msg_string_padding(void);
+void test_wl_msg_finish_size(void);
+void test_wl_msg_bounds(void);
+void test_wl_read_helpers(void);
 void test_aslr_prng_deterministic(void);
 void test_aslr_prng_nonzero(void);
 void test_aslr_layout_aligned_and_in_range(void);
@@ -157,6 +163,12 @@ int main(void) {
   RUN_TEST(test_ao_modinfo);
   RUN_TEST(test_wpa);
   RUN_TEST(test_wifi_sim);
+  RUN_TEST(test_wl_msg_header);
+  RUN_TEST(test_wl_msg_u32);
+  RUN_TEST(test_wl_msg_string_padding);
+  RUN_TEST(test_wl_msg_finish_size);
+  RUN_TEST(test_wl_msg_bounds);
+  RUN_TEST(test_wl_read_helpers);
 
   RUN_TEST(test_iwl_fw_header_only);
   RUN_TEST(test_iwl_fw_tlvs);

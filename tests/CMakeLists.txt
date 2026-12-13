@@ -42,6 +42,7 @@ add_executable(atto-unit-tests
   test_ldso_util.c
   test_wifi_sim.c
   test_aslr.c
+  test_wl_proto.c
   ${ATTO_ROOT}/drivers/net/wifi_sim_proto.c
   ${ATTO_ROOT}/crypto/sha1.c
   ${ATTO_ROOT}/crypto/sha256.c
@@ -71,6 +72,7 @@ add_executable(atto-unit-tests
 target_include_directories(atto-unit-tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${ATTO_ROOT}/include
+  ${ATTO_ROOT}/user
   ${ATTO_ROOT}/net
 )
 

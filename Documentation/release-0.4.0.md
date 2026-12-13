@@ -125,7 +125,7 @@ Still open:
       `off`/`warn`/`enforce`, `atto-ld`/`atto-sign`/`atto-inspect`; valid and
       invalid signatures tested in QEMU.
 - [x] TCPv6, DNS AAAA and SLAAC over virtio-net and e1000.
-- [ ] Unit tests: Ed25519, ELF loader/relocations, Wayland protocol, Wi-Fi
+- [x] Unit tests: Ed25519, ELF loader/relocations, Wayland protocol, Wi-Fi
       scan/assoc state machines, crypto KATs.
 - [ ] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
       stress, static analysis, host tests, Wayland screenshot test — green.
