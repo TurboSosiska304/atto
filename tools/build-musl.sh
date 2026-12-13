@@ -18,6 +18,15 @@ mkdir -p "$build" "$sysroot"
 MUSL_ARCH_FLAGS="-O2 -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f"
 export CFLAGS="${CFLAGS:-} $MUSL_ARCH_FLAGS"
 
+# Older build trees were configured with --disable-shared. musl's configure
+# refuses to run over an existing config.mak, so start clean if the recorded
+# command line does not ask for shared libraries. Without this, a stale tree
+# builds only libc.a and the initramfs step fails looking for libc.so.
+if [ -f "$build/config.mak" ] &&
+  ! grep -q -- '--enable-shared' "$build/config.mak"; then
+  rm -rf "$build"
+fi
+
 if [ ! -f "$build/config.mak" ]; then
   (cd "$build" && "$src/configure" \
     --prefix=/ \
