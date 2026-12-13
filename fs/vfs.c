@@ -368,7 +368,12 @@ struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
 
   node->block = device;
   node->size = (size > SIZE_MAX) ? SIZE_MAX : (size_t)size;
-  node->read_only = true;
+  /*
+   * A published block node inherits the device's write permission. Marking
+   * every node read-only made /dev/sda unusable for fsck and mkfs, which
+   * must repair a filesystem in place.
+   */
+  node->read_only = device->read_only;
   return node;
 }
 
