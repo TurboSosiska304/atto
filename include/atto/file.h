@@ -21,6 +21,7 @@ enum file_type {
   FILE_PIPE = 3,
   FILE_BLOCK = 4,
   FILE_SOCKET = 5,
+  FILE_GPU = 6,
 };
 
 struct file {
@@ -40,5 +41,6 @@ struct file *file_alloc_vfs(struct vfs_node *node, uint32_t flags);
 struct file *file_alloc_pipe(struct pipe *pipe, uint32_t flags);
 struct file *file_alloc_block(struct block_device *device, uint32_t flags);
 struct file *file_alloc_socket(struct net_socket *socket, uint32_t flags);
+struct file *file_alloc_gpu(uint32_t flags);
 void file_ref(struct file *file);
 void file_unref(struct file *file);

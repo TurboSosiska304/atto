@@ -24,6 +24,7 @@ enum vfs_type {
   VFS_DIR = 1,
   VFS_FILE = 2,
   VFS_BLOCK = 3,
+  VFS_GPU = 4,
 };
 
 /**

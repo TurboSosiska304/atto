@@ -26,6 +26,7 @@
 #include <atto/syscall_abi.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
+#include <atto/virtio_gpu.h>
 #include <atto/wait.h>
 
 #ifdef CONFIG_ATTO_IWLWIFI
@@ -262,7 +263,7 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
   if (!valid_user_pointer(buffer, count))
     return -EFAULT;
   if (count > USER_IO_LIMIT)
-    return -EINVAL;
+    count = USER_IO_LIMIT;
   if (file == NULL || (file->flags & FILE_WRITE) == 0)
     return -EBADF;
 
@@ -547,9 +548,12 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   if ((access & VFS_ACCESS_WRITE) != 0)
     file_flags |= FILE_WRITE;
 
-  file = vfs_type_of(node) == VFS_BLOCK
-             ? file_alloc_block(vfs_block_device(node), file_flags)
-             : file_alloc_vfs(node, file_flags);
+  if (vfs_type_of(node) == VFS_BLOCK)
+    file = file_alloc_block(vfs_block_device(node), file_flags);
+  else if (vfs_type_of(node) == VFS_GPU)
+    file = file_alloc_gpu(file_flags);
+  else
+    file = file_alloc_vfs(node, file_flags);
   if (file == NULL)
     return -ENOMEM;
 
@@ -2325,12 +2329,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
   bool anonymous = (flags & LINUX_MAP_ANONYMOUS) != 0;
   bool is_private = (flags & LINUX_MAP_PRIVATE) != 0;
   bool is_shared = (flags & LINUX_MAP_SHARED) != 0;
+  bool gpu = false;
 
   if (length == 0)
-    return -EINVAL;
-  if (is_shared)
-    return -ENOSYS;
-  if (!is_private)
     return -EINVAL;
   if ((flags & LINUX_MAP_FIXED) != 0)
     return -EINVAL;
@@ -2342,8 +2343,23 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
       return -EBADF;
     if ((file->flags & FILE_READ) == 0)
       return -EACCES;
-    if (file->type != FILE_VFS && file->type != FILE_BLOCK)
+    if (file->type == FILE_GPU) {
+      gpu = true;
+      if (!is_shared)
+        return -EINVAL;
+    } else if (file->type == FILE_VFS || file->type == FILE_BLOCK) {
+      if (is_shared)
+        return -ENOSYS;
+      if (!is_private)
+        return -EINVAL;
+    } else {
       return -EACCES;
+    }
+  } else {
+    if (is_shared)
+      return -ENOSYS;
+    if (!is_private)
+      return -EINVAL;
   }
 
   pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
@@ -2361,34 +2377,50 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     pflags |= PAGING_NO_EXECUTE;
 
   for (i = 0; i < pages; i++) {
-    uint64_t phys = phys_alloc_page();
+    uint64_t phys = 0;
     uint64_t va = map_addr + i * ATTO_PAGE_SIZE;
-    int64_t read_result = 0;
 
-    if (phys == 0)
-      goto fail;
-    page_ref_set(phys, 1);
-    memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
-    if (!anonymous) {
+    if (gpu) {
+      if (virtio_gpu_mmap(offset + i * ATTO_PAGE_SIZE, ATTO_PAGE_SIZE, &phys) !=
+          0)
+        goto fail;
+      /*
+       * DMA dumb-buffer pages are owned by the driver. Pin the refcount so
+       * munmap's decref does not return the page to the physical allocator.
+       */
+      page_ref_set(phys, 2);
+      if (!paging_map_page_in(task_current_cr3(), va, phys, pflags)) {
+        page_ref_set(phys, 1);
+        goto fail;
+      }
+    } else {
+      int64_t read_result = 0;
       uint64_t file_off = offset + i * ATTO_PAGE_SIZE;
       uint64_t want = ATTO_PAGE_SIZE;
 
-      if (file_off + want < file_off) {
+      phys = phys_alloc_page();
+      if (phys == 0)
+        goto fail;
+      page_ref_set(phys, 1);
+      memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
+      if (!anonymous) {
+        if (file_off + want < file_off) {
+          page_ref_set(phys, 0);
+          phys_free_page(phys);
+          return -EINVAL;
+        }
+        read_result = mmap_read_file(file, phys_to_virt(phys), want, file_off);
+        if (read_result < 0) {
+          page_ref_set(phys, 0);
+          phys_free_page(phys);
+          return read_result;
+        }
+      }
+      if (!paging_map_page_in(task_current_cr3(), va, phys, pflags)) {
         page_ref_set(phys, 0);
         phys_free_page(phys);
-        return -EINVAL;
+        goto fail;
       }
-      read_result = mmap_read_file(file, phys_to_virt(phys), want, file_off);
-      if (read_result < 0) {
-        page_ref_set(phys, 0);
-        phys_free_page(phys);
-        return read_result;
-      }
-    }
-    if (!paging_map_page_in(task_current_cr3(), va, phys, pflags)) {
-      page_ref_set(phys, 0);
-      phys_free_page(phys);
-      goto fail;
     }
   }
   if (addr == 0)
@@ -2402,14 +2434,11 @@ fail:
 
     i--;
     if (paging_unmap_page_in(task_current_cr3(), va, &phys) && phys != 0) {
-      if (page_ref_dec(phys))
+      if (!gpu && page_ref_dec(phys))
         phys_free_page(phys);
     }
   }
   return -ENOMEM;
-  if (addr == 0)
-    task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
-  return (int64_t)map_addr;
 }
 
 static int64_t syscall_munmap(uint64_t addr, uint64_t length) {
@@ -2646,6 +2675,67 @@ static int64_t syscall_ioctl(uint64_t fd, uint64_t req, uint64_t arg) {
         !valid_user_pointer((void *)arg, sizeof(struct linux_termios)))
       return -EFAULT;
     return 0;
+  }
+
+  if (file->type == FILE_GPU) {
+    union {
+      struct atto_gpu_info info;
+      struct atto_gpu_create_dumb create;
+      struct atto_gpu_map_dumb map;
+      struct atto_gpu_handle handle;
+      struct atto_gpu_scanout scanout;
+      struct atto_gpu_cursor cursor;
+    } karg;
+    size_t size = 0;
+    bool out = false;
+    int ret;
+
+    switch (req) {
+    case ATTO_GPU_IOCTL_GET_INFO:
+      size = sizeof(karg.info);
+      out = true;
+      break;
+    case ATTO_GPU_IOCTL_CREATE_DUMB:
+      size = sizeof(karg.create);
+      out = true;
+      break;
+    case ATTO_GPU_IOCTL_MAP_DUMB:
+      size = sizeof(karg.map);
+      out = true;
+      break;
+    case ATTO_GPU_IOCTL_DESTROY_DUMB:
+      size = sizeof(karg.handle);
+      break;
+    case ATTO_GPU_IOCTL_SET_SCANOUT:
+      size = sizeof(karg.scanout);
+      break;
+    case ATTO_GPU_IOCTL_PAGE_FLIP:
+      size = sizeof(karg.handle);
+      break;
+    case ATTO_GPU_IOCTL_CURSOR_SET:
+      size = sizeof(karg.cursor);
+      break;
+    case ATTO_GPU_IOCTL_CURSOR_MOVE:
+      size = sizeof(karg.cursor);
+      break;
+    default:
+      return -ENOTTY;
+    }
+
+    if (!valid_user_pointer((void *)arg, size))
+      return -EFAULT;
+    memset(&karg, 0, sizeof(karg));
+    cpu_stac();
+    memcpy(&karg, (const void *)arg, size);
+    cpu_clac();
+
+    ret = virtio_gpu_ioctl(req, &karg);
+    if (ret == 0 && out) {
+      cpu_stac();
+      memcpy((void *)arg, &karg, size);
+      cpu_clac();
+    }
+    return ret;
   }
 
   if (file->type == FILE_SOCKET || file->type == FILE_CONSOLE)

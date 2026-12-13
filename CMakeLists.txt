@@ -419,6 +419,7 @@ set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
 set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
+set(ATTO_KMSTEST_ELF "${CMAKE_BINARY_DIR}/kmstest.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
@@ -450,6 +451,9 @@ set(ATTO_DASH_DYN_ELF "${ATTO_DASH_DYN_BUILD}/dash.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
+set(ATTO_WL_COMPOSITOR_ELF "${CMAKE_BINARY_DIR}/wl_compositor.elf")
+set(ATTO_WL_TERM_ELF "${CMAKE_BINARY_DIR}/wl_term.elf")
+set(ATTO_WL_VIEW_ELF "${CMAKE_BINARY_DIR}/wl_view.elf")
 set(ATTO_DASH_BUILD "${CMAKE_BINARY_DIR}/dash-build")
 set(ATTO_DASH_ELF "${ATTO_DASH_BUILD}/dash.elf")
 
@@ -514,6 +518,85 @@ add_custom_command(
           "${ATTO_DASH_SRC}/COPYING"
           "${ATTO_DASH_SRC}/src/main.c"
   COMMENT "Building dash"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_WL_COMPOSITOR_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          -nostdlib
+          -static
+          -no-pie
+          -ffreestanding
+          -fno-stack-protector
+          -fno-builtin
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          -I "${CMAKE_SOURCE_DIR}/user/wayland"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/user/wayland/compositor.c"
+          "${ATTO_MUSL_SYSROOT}/lib/libc.a"
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -o "${ATTO_WL_COMPOSITOR_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/user/wayland/compositor.c"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_proto.h"
+          "${CMAKE_SOURCE_DIR}/user/wayland/font8x8.h"
+  COMMENT "Building wl_compositor (musl)"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_WL_TERM_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          -nostdlib
+          -static
+          -no-pie
+          -ffreestanding
+          -fno-stack-protector
+          -fno-builtin
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          -I "${CMAKE_SOURCE_DIR}/user/wayland"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_term.c"
+          "${ATTO_MUSL_SYSROOT}/lib/libc.a"
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -o "${ATTO_WL_TERM_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_term.c"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_client.h"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_proto.h"
+          "${CMAKE_SOURCE_DIR}/user/wayland/font8x8.h"
+  COMMENT "Building wl_term (musl)"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_WL_VIEW_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          -nostdlib
+          -static
+          -no-pie
+          -ffreestanding
+          -fno-stack-protector
+          -fno-builtin
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          -I "${CMAKE_SOURCE_DIR}/user/wayland"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_view.c"
+          "${ATTO_MUSL_SYSROOT}/lib/libc.a"
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -o "${ATTO_WL_VIEW_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_view.c"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_client.h"
+          "${CMAKE_SOURCE_DIR}/user/wayland/wl_proto.h"
+  COMMENT "Building wl_view (musl)"
   VERBATIM
 )
 
@@ -952,6 +1035,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user fat32test"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_KMSTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_KMSTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/kmstest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/kmstest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user kmstest"
   VERBATIM
 )
 
@@ -1399,6 +1497,9 @@ add_custom_command(
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/fat32test"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_KMSTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/kmstest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PING_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ping"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1458,6 +1559,15 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/muslhello"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_WL_COMPOSITOR_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/wl_compositor"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_WL_TERM_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/wl_term"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_WL_VIEW_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/wl_view"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DASH_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dash"
@@ -1537,6 +1647,7 @@ add_custom_command(
           "${ATTO_PROCTEST_ELF}"
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_FAT32TEST_ELF}"
+          "${ATTO_KMSTEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_PING6_ELF}"
@@ -1557,6 +1668,9 @@ add_custom_command(
           "${ATTO_SSETEST_ELF}"
           "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
+          "${ATTO_WL_COMPOSITOR_ELF}"
+          "${ATTO_WL_TERM_ELF}"
+          "${ATTO_WL_VIEW_ELF}"
           "${ATTO_DASH_ELF}"
           "${ATTO_LDSO_ELF}"
           "${ATTO_LIBDYN_SO}"

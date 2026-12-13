@@ -83,6 +83,10 @@ struct file *file_alloc_socket(struct net_socket *socket, uint32_t flags) {
   return file;
 }
 
+struct file *file_alloc_gpu(uint32_t flags) {
+  return file_alloc(FILE_GPU, flags);
+}
+
 void file_ref(struct file *file) {
   if (file != NULL)
     file->refs++;

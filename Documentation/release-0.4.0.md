@@ -111,7 +111,7 @@ Still open:
       through the simulated radio, reconnect after the AP disappears.
 - [x] Dynamic userland: `libc.so`, `ld.so`, `dlopen`, ASLR, RELRO, dash and
       utilities linked against `libc.so`; ET_DYN handoff in the QEMU suite.
-- [ ] Filesystems: FAT32 read-write and ISO9660 read-only mount, read,
+- [x] Filesystems: FAT32 read-write and ISO9660 read-only mount, read,
       write (FAT32), long names, directories, delete; host-made images in
       QEMU; `fsck.fat -n`/mtools verification after atto writes; corrupted BPB,
       out-of-range cluster and cluster-loop images refused without a panic.
