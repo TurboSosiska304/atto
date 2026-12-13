@@ -1,0 +1,92 @@
+# Toybox (third-party proof, 0.5.0)
+
+Toybox is vendored as a 0BSD third-party userland program to prove that atto
+can build and run a mostly unmodified POSIX/Linux command-line toolbox against
+its musl libc/sysroot.
+
+Upstream: <https://github.com/landley/toybox> (0.8.12,
+`7eaddbdb9c1712801ddf131ed79ead0c981ffcb1`). The source is imported under
+`userland/toybox/` and keeps its original 0BSD license (`userland/toybox/LICENSE`,
+`LICENSES/0BSD.txt`).
+
+## Build
+
+Toybox is built as a static x86_64 Linux multicall binary against the atto
+musl sysroot:
+
+```sh
+./tools/build-musl.sh userland/musl build/musl-build build/musl-sysroot
+./tools/build-toybox.sh userland/toybox build/toybox-build build/musl-sysroot clang
+```
+
+`tools/build-toybox.sh` copies the vendored source into the build directory
+(Toybox's Kconfig/make build is in-tree), generates a minimal `.config` from
+`allnoconfig` plus the selected applets, and compiles with
+`-DATTO_TEST_MODE`.
+
+The CMake build produces `build/<preset>/toybox-build/toybox.elf` and installs
+it into the initramfs as `/bin/toybox`.
+
+## Applet selection
+
+The minimal config enables the multicall Toybox binary and these applets:
+
+`basename cat chmod cp cut dirname echo env false find grep head ls mkdir mv
+printf pwd rm rmdir seq sh sleep sort tail tee test touch true tr uniq wc
+xargs yes`
+
+The QEMU smoke check (`tools/toybox-check.sh`) exercises the required 0.5.0
+subset: `echo`, `cat`, `ls`, `mkdir`, `rm`, `cp`, `mv`, `wc`, `head`, `tail`,
+`sleep`, `true`/`false`, and Toybox `sh -c`. It runs them on an ext2 disk and
+verifies the written result on the host with `e2fsck`/`debugfs`.
+
+Applets outside that exercised subset are built but not runtime-certified on
+atto. They may hit missing syscalls or missing Linux `/proc`/`/sys` semantics;
+such cases are gaps to report, not silent success.
+
+## Test mode
+
+Toybox is built with `-DATTO_TEST_MODE` and supports a runtime switch:
+
+```sh
+ATTO_TEST=1 toybox ...
+```
+
+When `ATTO_TEST` is set to a non-zero value, the small local shim in
+`lib/xwrap.c`/`lib/portability.c` relaxes Linux-specific assumptions that are
+not appropriate for atto's minimal environment:
+
+- missing `/dev/tty` can fall back to stdio for simple open cases;
+- missing `/proc` and `/sys` paths are tolerated in `xopen_stdio`/`xaccess`
+  instead of being treated as fatal Linux-environment requirements.
+
+This is a documented test aid for running a selected subset of mostly
+unmodified third-party programs. It is **not** a promise of Linux
+compatibility, not a general `/proc`/`/sys` emulation layer, and not a claim
+that arbitrary Toybox applets work on atto.
+
+## Local source changes
+
+Upstream Toybox sources are kept unchanged except for the narrow test-mode shim
+listed in `userland/toybox/README.atto`. No GPL code is imported.
+
+## Deviations / gaps
+
+- The exercised subset is intentionally small. Many Toybox applets need Linux
+  features atto does not provide (complete `/proc`, `/sys`, `tty`/job control
+  details, `xattr`, `inotify`, namespaces, advanced sockets, etc.).
+- Toybox `sh` is built and the basic `sh -c` case is checked, but it is not the
+  system shell; atto keeps dash as `/bin/sh`.
+- `ps`, `top`, `mount`, `dmesg`, `id`, and similar Linux-system applets are not
+  enabled/claimed because they depend on missing kernel interfaces.
+- File mode/owner semantics are limited by atto's current VFS/ext2 behavior.
+- `cp`/`mv` can hit a Toybox same-file guard because atto `stat()` currently
+  reports colliding inode/device metadata in some cases. The check records this
+  gap honestly and falls back to verifying data copy/remove semantics; the
+  kernel metadata bug needs a VFS fix.
+- No `/dev/tty`, `/proc`, or `/sys` compatibility is provided by the kernel;
+  the Toybox test mode only softens a few userspace failure paths.
+
+If an applet needs a kernel syscall or Linux behaviour atto lacks, the correct
+outcome is to skip/record the gap. The check script fails on missing markers or
+QEMU panic.

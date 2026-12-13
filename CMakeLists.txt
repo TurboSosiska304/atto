@@ -453,6 +453,10 @@ set(ATTO_DASH_DYN_ELF "${ATTO_DASH_DYN_BUILD}/dash.elf")
 set(ATTO_FSCK_MSDOSFS_SRC "${CMAKE_SOURCE_DIR}/userland/fsck_msdosfs")
 set(ATTO_FSCK_MSDOSFS_BUILD "${CMAKE_BINARY_DIR}/fsck-msdosfs-build")
 set(ATTO_FSCK_MSDOSFS_ELF "${ATTO_FSCK_MSDOSFS_BUILD}/fsck_msdosfs.elf")
+
+set(ATTO_TOYBOX_SRC "${CMAKE_SOURCE_DIR}/userland/toybox")
+set(ATTO_TOYBOX_BUILD "${CMAKE_BINARY_DIR}/toybox-build")
+set(ATTO_TOYBOX_ELF "${ATTO_TOYBOX_BUILD}/toybox.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
@@ -752,6 +756,24 @@ add_custom_command(
           "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/param.h"
           "${ATTO_FSCK_MSDOSFS_SRC}/compat/sys/queue.h"
   COMMENT "Building fsck_msdosfs"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_TOYBOX_ELF}"
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/build-toybox.sh"
+          "${ATTO_TOYBOX_SRC}"
+          "${ATTO_TOYBOX_BUILD}"
+          "${ATTO_MUSL_SYSROOT}"
+          "${CMAKE_C_COMPILER}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/tools/build-toybox.sh"
+          "${ATTO_TOYBOX_SRC}/LICENSE"
+          "${ATTO_TOYBOX_SRC}/Makefile"
+          "${ATTO_TOYBOX_SRC}/main.c"
+          "${ATTO_TOYBOX_SRC}/lib/portability.c"
+          "${ATTO_TOYBOX_SRC}/lib/xwrap.c"
+  COMMENT "Building toybox"
   VERBATIM
 )
 
@@ -1627,6 +1649,12 @@ add_custom_command(
           "${ATTO_FSCK_MSDOSFS_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/fsck_msdosfs"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_TOYBOX_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/toybox"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${CMAKE_SOURCE_DIR}/user/toyboxtest.sh"
+          "${ATTO_INITRAMFS_ROOT}/bin/toyboxtest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_LDSO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/lib/ld-atto.so"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1685,6 +1713,7 @@ add_custom_command(
           "${ATTO_INITRAMFS_ROOT}"
           "${ATTO_INITRAMFS}"
   DEPENDS ${ATTO_INITRAMFS_FILES}
+          "${CMAKE_SOURCE_DIR}/user/toyboxtest.sh"
           ${_ATTO_IWLWIFI_FW_DEP}
           "${ATTO_INIT_ELF}"
           "${ATTO_SH_ELF}"
@@ -1729,6 +1758,7 @@ add_custom_command(
           "${ATTO_WL_VIEW_ELF}"
           "${ATTO_DASH_ELF}"
           "${ATTO_FSCK_MSDOSFS_ELF}"
+          "${ATTO_TOYBOX_ELF}"
           "${ATTO_LDSO_ELF}"
           "${ATTO_LIBDYN_SO}"
           "${ATTO_DYNTEST_ELF}"
@@ -1880,6 +1910,12 @@ add_custom_target(iso9660-check
 
 add_custom_target(fsck-msdosfs-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/fsck-msdosfs-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(toybox-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/toybox-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
