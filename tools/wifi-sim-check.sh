@@ -41,11 +41,12 @@ for marker in \
   "atto: wifi dhcp wlan0" \
   "atto: wifi-sim dhcp ok ip=" \
   "atto: wifi-sim dns ok" \
-  "atto: wifi-sim ping" \
+  "atto: wifi-sim ping ok" \
   "atto: wifi-sim tcp echo ok" \
   "atto: wifi-sim disappear trigger" \
   "atto: wifi-sim disappear ok" \
   "atto: wifi-sim reconnect ok ssid=atto-open" \
+  "atto: wifi-sim radio stats tx=" \
   "atto: wifi-sim selftest PASS"; do
   if ! grep -q "$marker" "$log"; then
     echo "wifi-sim-check: missing marker: $marker" >&2

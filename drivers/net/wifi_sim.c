@@ -18,9 +18,9 @@
 
 #define WIFI_SIM_MAX_APS 4
 #define WIFI_SIM_MAX_FRAME 1600
-#define WIFI_SIM_PEER_IP NET_IPV4(10, 0, 2, 2)
-#define WIFI_SIM_PEER_DNS NET_IPV4(10, 0, 2, 3)
-#define WIFI_SIM_CLIENT_IP NET_IPV4(10, 0, 2, 15)
+#define WIFI_SIM_PEER_IP NET_IPV4(192, 168, 77, 1)
+#define WIFI_SIM_PEER_DNS NET_IPV4(192, 168, 77, 1)
+#define WIFI_SIM_CLIENT_IP NET_IPV4(192, 168, 77, 10)
 #define WIFI_SIM_NETMASK NET_IPV4(255, 255, 255, 0)
 #define WIFI_SIM_TCP_PORT 7
 
@@ -62,6 +62,18 @@ static int g_wifi_sim_scenario =
 
 static struct wifi_sim_state g_wifi_sim;
 static bool g_wifi_sim_scan_only;
+static uint32_t g_wifi_sim_radio_tx;
+static uint32_t g_wifi_sim_radio_rx;
+
+#define WIFI_SIM_TXQ_MAX 16
+struct wifi_sim_txq_frame {
+  uint16_t len;
+  uint8_t data[WIFI_SIM_MAX_FRAME];
+};
+static struct wifi_sim_txq_frame g_wifi_sim_txq[WIFI_SIM_TXQ_MAX];
+static unsigned int g_wifi_sim_txq_head;
+static unsigned int g_wifi_sim_txq_tail;
+static unsigned int g_wifi_sim_txq_count;
 
 static void wifi_sim_set_mac(uint8_t mac[6], uint8_t a, uint8_t b, uint8_t c,
                              uint8_t d, uint8_t e, uint8_t f) {
@@ -207,12 +219,45 @@ static struct wifi_sim_ap *wifi_sim_find_bssid(struct wifi_sim_state *sim,
   }
   return NULL;
 }
+static void wifi_sim_txq_push(const void *frame, size_t len) {
+  struct wifi_sim_txq_frame *slot;
+
+  if (frame == NULL || len == 0 || len > WIFI_SIM_MAX_FRAME) {
+    return;
+  }
+  if (g_wifi_sim_txq_count >= WIFI_SIM_TXQ_MAX) {
+    return;
+  }
+  slot = &g_wifi_sim_txq[g_wifi_sim_txq_tail];
+  memcpy(slot->data, frame, len);
+  slot->len = (uint16_t)len;
+  g_wifi_sim_txq_tail = (g_wifi_sim_txq_tail + 1U) % WIFI_SIM_TXQ_MAX;
+  g_wifi_sim_txq_count++;
+}
+
 static void wifi_sim_inject_rx(struct wifi_sim_state *sim, const void *frame,
                                size_t len) {
   if (sim == NULL || frame == NULL || len == 0) {
     return;
   }
-  net_receive(&sim->dev, frame, len);
+  g_wifi_sim_radio_rx++;
+  wifi_sim_txq_push(frame, len);
+}
+
+static void wifi_sim_flush_txq(struct wifi_sim_state *sim) {
+  unsigned int budget = g_wifi_sim_txq_count;
+
+  if (sim == NULL) {
+    return;
+  }
+  while (g_wifi_sim_txq_count > 0 && budget > 0) {
+    struct wifi_sim_txq_frame *slot = &g_wifi_sim_txq[g_wifi_sim_txq_head];
+
+    g_wifi_sim_txq_head = (g_wifi_sim_txq_head + 1U) % WIFI_SIM_TXQ_MAX;
+    g_wifi_sim_txq_count--;
+    budget--;
+    net_receive(&sim->dev, slot->data, slot->len);
+  }
 }
 
 static void wifi_sim_send_eth(struct wifi_sim_state *sim, const uint8_t dst[6],
@@ -278,6 +323,7 @@ static void wifi_sim_peer_arp(struct wifi_sim_state *sim, const uint8_t *frame,
   reply[26] = (uint8_t)((spa >> 16) & 0xffU);
   reply[27] = (uint8_t)((spa >> 24) & 0xffU);
 
+  printk("atto: wifi-sim radio arp reply\n");
   wifi_sim_send_eth(sim, frame + 8, sim->peer_mac, 0x0806, reply,
                     sizeof(reply));
 }
@@ -777,6 +823,7 @@ static void wifi_sim_peer_tcp(struct wifi_sim_state *sim, const uint8_t *eth,
 
   if ((flags & 0x02U) != 0U && (flags & 0x10U) == 0U) {
     /* SYN */
+    printk("atto: wifi-sim radio tcp syn\n");
     sim->tcp.active = true;
     sim->tcp.client_ip = src_ip;
     sim->tcp.client_port = src_port;
@@ -805,7 +852,14 @@ static void wifi_sim_peer_tcp(struct wifi_sim_state *sim, const uint8_t *eth,
   }
 
   if (payload_len > 0U) {
+    if (seq != sim->tcp.ack) {
+      /* Retransmit/duplicate: ACK what we have. */
+      wifi_sim_send_tcp(sim, dst_ip, src_ip, dst_port, src_port, sim->tcp.seq,
+                        sim->tcp.ack, 0x10U, NULL, 0);
+      return;
+    }
     /* Echo payload */
+    printk("atto: wifi-sim radio tcp echo len=%u\n", (unsigned int)payload_len);
     sim->tcp.ack = seq + (uint32_t)payload_len;
     wifi_sim_send_tcp(sim, dst_ip, src_ip, dst_port, src_port, sim->tcp.seq,
                       sim->tcp.ack, 0x18U, payload, payload_len);
@@ -1089,12 +1143,23 @@ static int wifi_sim_net_transmit(struct net_device *device, const void *frame,
   if (!sim->associated) {
     return -1;
   }
+  g_wifi_sim_radio_tx++;
+  if ((g_wifi_sim_radio_tx <= 8U) || (g_wifi_sim_radio_tx % 16U) == 0U) {
+    printk("atto: wifi-sim radio tx=%u len=%u\n",
+           (unsigned int)g_wifi_sim_radio_tx, (unsigned int)length);
+  }
   wifi_sim_peer_handle(sim, (const uint8_t *)frame, length);
   return 0;
 }
 
+static void wifi_sim_net_poll(struct net_device *device) {
+  struct wifi_sim_state *sim = (struct wifi_sim_state *)device->private_data;
+  wifi_sim_flush_txq(sim);
+}
+
 static const struct net_ops wifi_sim_net_ops = {
     .transmit = wifi_sim_net_transmit,
+    .poll = wifi_sim_net_poll,
 };
 
 void wifi_sim_set_scenario(int scenario) {
@@ -1431,10 +1496,12 @@ static bool wifi_sim_selftest_tcp_echo(uint32_t ip, uint16_t port) {
     printk("atto: wifi-sim tcp alloc failed\n");
     return false;
   }
+  (void)net_socket_set_nonblock(sock, true);
   rc = net_socket_connect(sock, AF_INET, &ip, port);
-  if (rc < 0) {
-    /* Allow connect to be in-progress; poll below. */
-    printk("atto: wifi-sim tcp connect rc=%d\n", rc);
+  if (rc < 0 && rc != -EINPROGRESS) {
+    printk("atto: wifi-sim tcp connect failed rc=%d\n", rc);
+    net_socket_close(sock);
+    return false;
   }
   for (i = 0; i < 500000 && !net_socket_is_connected(sock); i++) {
     net_poll();
@@ -1507,6 +1574,8 @@ int wifi_sim_run_selftest(void) {
     return -1;
   }
 
+  g_wifi_sim_radio_tx = 0;
+  g_wifi_sim_radio_rx = 0;
   printk("atto: wifi-sim selftest start scenario=%d\n", sim->scenario);
 
   /* Scan */
@@ -1594,6 +1663,8 @@ int wifi_sim_run_selftest(void) {
   }
   printk("atto: wifi-sim reconnect ok ssid=atto-open\n");
 
+  printk("atto: wifi-sim radio stats tx=%u rx=%u\n",
+         (unsigned int)g_wifi_sim_radio_tx, (unsigned int)g_wifi_sim_radio_rx);
   printk("atto: wifi-sim selftest PASS\n");
   return 0;
 }
