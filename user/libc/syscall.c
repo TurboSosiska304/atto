@@ -51,6 +51,7 @@
 #define SYS_chdir 80
 #define SYS_mkdir 83
 #define SYS_unlink 87
+#define SYS_getdents64 217
 #define SYS_getuid 102
 #define SYS_setuid 105
 #define SYS_getppid 110
@@ -163,6 +164,10 @@ long execve(const char *path, char *const argv[], char *const envp[]) {
 
 int open(const char *path, int flags, ...) {
   return (int)syscall3(SYS_open, (long)path, (long)flags, 0);
+}
+
+long getdents64(int fd, void *dirp, size_t count) {
+  return syscall3(SYS_getdents64, (long)fd, (long)dirp, (long)count);
 }
 
 int close(int fd) {

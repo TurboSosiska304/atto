@@ -19,6 +19,7 @@
 #endif
 #include <atto/ext2.h>
 #include <atto/fs.h>
+#include <atto/procfs.h>
 #include <atto/gdt.h>
 #include <atto/i2c_hid.h>
 #include <atto/i915.h>
@@ -388,6 +389,10 @@ void kernel_main(const struct boot_info *info) {
   partition_scan_all();
   block_publish_devices();
   block_print_devices();
+
+  if (vfs_lookup("/proc") == NULL)
+    (void)vfs_create("/proc", VFS_DIR);
+  (void)procfs_mount("/proc");
 
   if (vfs_lookup("/mnt") == NULL)
     (void)vfs_create("/mnt", VFS_DIR);

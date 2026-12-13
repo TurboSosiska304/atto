@@ -195,6 +195,7 @@ int unlink(const char *path);
 int stat(const char *path, struct stat *buf);
 int fstat(int fd, struct stat *buf);
 int access(const char *path, int mode);
+long getdents64(int fd, void *dirp, size_t count);
 typedef struct atto_sigset {
   unsigned long bits[1];
 } atto_sigset_t;

@@ -161,6 +161,7 @@ add_executable(atto.elf
   drivers/gpu/i915.c
   fs/ext2.c
   fs/fs.c
+  fs/procfs.c
   fs/ext2_bitmap.c
   fs/file.c
   fs/initramfs.c
@@ -402,6 +403,7 @@ set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
 set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
+set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
@@ -894,6 +896,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_PROCTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_PROCTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/proctest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/proctest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user proctest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_PING_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1328,6 +1345,9 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_PROCTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/proctest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PING_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ping"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1463,6 +1483,7 @@ add_custom_command(
           "${ATTO_USBTEST_ELF}"
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
+          "${ATTO_PROCTEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_PING6_ELF}"
