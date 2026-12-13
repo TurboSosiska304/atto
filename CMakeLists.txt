@@ -193,6 +193,7 @@ add_executable(atto.elf
   init/main.c
   kernel/panic.c
   kernel/capability.c
+  kernel/stack_protector.c
   kernel/sched.c
   kernel/printk.c
   lib/string.c
@@ -287,7 +288,7 @@ target_include_directories(atto.elf PRIVATE
 target_compile_options(atto.elf PRIVATE
   -ffreestanding
   -fno-builtin
-  -fno-stack-protector
+  -fstack-protector-strong
   -fPIE
   -fvisibility=hidden
   -fno-omit-frame-pointer
