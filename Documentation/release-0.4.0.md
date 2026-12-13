@@ -22,7 +22,7 @@ virtio-gpu, a signed kernel-extension loader and complete IPv6. Real hardware
 | `.ao` loader | Full loader with Ed25519 signature verification, trust store and `off`/`warn`/`enforce`, plus host tooling. |
 | Networking | TCPv6, DNS AAAA and SLAAC over virtio-net/e1000. |
 | Filesystems | FAT32 read-write and ISO9660 read-only on block devices, mounted through the `fs_driver` probe table. ext2 stays. btrfs/ext4/exFAT are not in 0.4.0. |
-| FS tools | Permissive BSD ports: NetBSD `makefs` (msdos, cd9660) and FreeBSD `fsck_msdosfs`; no GPL code. |
+| FS tools | FreeBSD `fsck_msdosfs` (BSD-2-Clause) ported into the atto userland. NetBSD `makefs` is BSD-4-Clause and stays out of this release. |
 | Validation | Maximum QEMU coverage, including an automated Wayland screenshot comparison. |
 
 ## Wi-Fi simulator
@@ -115,12 +115,12 @@ Still open:
       write (FAT32), long names, directories, delete; host-made images in
       QEMU; `fsck.fat -n`/mtools verification after atto writes; corrupted BPB,
       out-of-range cluster and cluster-loop images refused without a panic.
-- [ ] FS tools: BSD ports of `makefs` (msdos and cd9660) and `fsck_msdosfs`,
-      built into the atto userland, with notices and `LICENSES/` entries.
+- [ ] FS tools: BSD-2 `fsck_msdosfs` ported into the atto userland, with
+      notices and `LICENSES/` entries. `makefs` (BSD-4-Clause) is deferred.
 - [ ] Utilities: original commands plus permissive BSD ports; no GPL code;
       license audit in CI.
-- [ ] Wayland on virtio-gpu: compositor and client run in QEMU, framebuffer
-      screenshot matches the reference in CI.
+- [x] Wayland on virtio-gpu: compositor and clients run in QEMU, the
+      framebuffer screenshot matches the reviewed reference in CI.
 - [x] `.ao` loader: ET_REL, relocations, export table, Ed25519, trust store,
       `off`/`warn`/`enforce`, `atto-ld`/`atto-sign`/`atto-inspect`; valid and
       invalid signatures tested in QEMU.
@@ -145,6 +145,13 @@ Still open:
 - i915 Gen9 display diagnostics (read-only), I2C/HID-over-I2C touchpad driver,
   USB NIC drivers (RTL8153, AX88179).
 - `.ao` ABI document, CI/nightly, host unit-test harness.
+
+### Deferred beyond 0.4.0
+
+- In-atto `makefs` for FAT/ISO images. The NetBSD implementation is
+  BSD-4-Clause (advertising clause) and the project policy rejects it. The
+  next release will choose between a documented exception, a clean-room
+  implementation, or the BSD-2 `newfs_msdos` plus a small ISO writer.
 
 ### Moved to 0.5.0
 

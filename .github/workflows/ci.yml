@@ -216,6 +216,12 @@ jobs:
       - name: virtio-gpu check
         run: ./tools/virtio-gpu-check.sh build/x86_64-debug/atto.iso
 
+      - name: virtio-gpu KMS check
+        run: ./tools/virtio-gpu-kms-check.sh build/x86_64-debug/atto.iso
+
+      - name: Wayland check
+        run: ./tools/wayland-check.sh build/x86_64-debug/atto.iso
+
       - name: Audio check
         run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
 
