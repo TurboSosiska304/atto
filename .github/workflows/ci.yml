@@ -113,6 +113,26 @@ jobs:
       - name: TCP check
         run: ./tools/tcp-check.sh build/x86_64-debug/atto.iso
 
+      - name: Install Rust (net80211 leaf)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain 1.98.1
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" target add --toolchain 1.98.1 \
+            x86_64-unknown-none
+
+      - name: Build Wi-Fi simulator gate image
+        run: |
+          cmake -S . -B build/wifi-sim -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/x86_64-toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DATTO_WIFI_SIM=ON -DATTO_WIFI_SIM_SELFTEST=ON \
+            -DATTO_WIFI_SIM_SCENARIO=1
+          cmake --build build/wifi-sim -j"$(nproc)"
+
+      - name: Wi-Fi simulator check
+        run: ./tools/wifi-sim-check.sh build/wifi-sim/atto.iso
+
       - name: Linux ABI check
         run: ./tools/abi-check.sh build/x86_64-debug/atto.iso
 
