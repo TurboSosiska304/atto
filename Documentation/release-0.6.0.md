@@ -106,8 +106,20 @@ parked, but it becomes a 1.0 requirement (see below).
    filesystem.
 4. **Stable ABI**: syscall ABI, `.ao` and `.apkg` formats documented and
    frozen.
-5. **Real hardware**: at least the parked hardware track must be brought up;
-   Wi-Fi 8265, i915, touchpad, USB NICs and power management are the baseline.
+5. **Real hardware**: atto boots and is usable on the reference machine. This
+   is a hard gate, not a demo:
+   - CPU and SMP, all installed RAM, SATA/NVMe storage, USB;
+   - internal keyboard, touchpad and external USB input;
+   - internal panel and an external display through i915;
+   - Wi-Fi: scan, WPA2 association, DHCP, DNS and TCP;
+   - Bluetooth: at least HID input, with audio if the reference stack supports
+     it;
+   - audio playback through the internal speakers and microphone capture;
+   - battery, AC, lid, thermal reporting and suspend/resume;
+   - Ethernet if the machine has it;
+   - a multi-hour daily-driver run with no data loss or panic.
+   Every item needs a recorded hardware check and a serial log, not a code
+   path that merely exists.
 
 ## Non-goals for 0.6.0
 
