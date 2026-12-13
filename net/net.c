@@ -91,6 +91,23 @@ struct net_device *net_default(void) {
   return net_loopback_device();
 }
 
+/**
+ * Mark a network device as carrying traffic.
+ *
+ * A device can be registered and visible in the device list while its link
+ * is down, for example a wireless interface that has not associated yet.
+ * net_default() skips such devices so traffic keeps using a working link.
+ *
+ * \param device device to update, ignored when NULL
+ * \param up true once the link can transmit, false when it goes down
+ */
+void net_set_link(struct net_device *device, bool up) {
+  if (device == NULL)
+    return;
+
+  device->up = up;
+}
+
 void net_configure_default(void) {
   struct net_device *loopback = net_loopback_device();
   struct net_device *device = net_default();

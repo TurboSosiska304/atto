@@ -132,6 +132,10 @@ static uint16_t ip_checksum(const void *data, size_t len) {
   return csum16(data, len);
 }
 
+static void wifi_sim_link_update(struct wifi_sim_state *sim) {
+  net_set_link(&sim->dev, sim->link_up);
+}
+
 static void copy_mac(uint8_t dst[6], const uint8_t src[6]) {
   memcpy(dst, src, 6);
 }
@@ -1016,6 +1020,7 @@ static int wifi_sim_tx_mgmt(void *ctx, const uint8_t *frame, size_t len) {
       if (rc == NET80211_OK || net80211_sta_is_connected(&sim->sta)) {
         sim->associated = true;
         sim->link_up = true;
+        wifi_sim_link_update(sim);
         copy_mac(sim->bssid, ap->bssid);
         {
           size_t n = strlen(ap->ssid);
@@ -1206,6 +1211,8 @@ bool wifi_sim_init(void) {
     printk("atto: wifi-sim register failed\n");
     return false;
   }
+  /* Nothing can be transmitted until the station associates. */
+  wifi_sim_link_update(sim);
   sim->initialized = true;
   printk("atto: wifi-sim ready scenario=%d name=%s\n", sim->scenario,
          sim->dev.name);
@@ -1304,6 +1311,7 @@ bool wifi_sim_connect(const char *ssid) {
   net80211_sta_ctx_init(&sim->sta, &wifi_sim_drv_ops, sim);
   sim->associated = false;
   sim->link_up = false;
+  wifi_sim_link_update(sim);
   printk("atto: wifi-sim connect ssid=%s\n", ssid);
   rc = net80211_sta_connect(&sim->sta, sim->local_mac, NULL,
                             (const uint8_t *)ssid, strlen(ssid));
@@ -1315,6 +1323,7 @@ bool wifi_sim_connect(const char *ssid) {
     /* assoc response handler already marked associated */
     sim->associated = true;
     sim->link_up = true;
+    wifi_sim_link_update(sim);
     printk("atto: wifi-sim connected ssid=%s\n", ssid);
     return true;
   }
@@ -1330,6 +1339,7 @@ bool wifi_sim_disconnect(void) {
   }
   sim->associated = false;
   sim->link_up = false;
+  wifi_sim_link_update(sim);
   memset(sim->bssid, 0, sizeof(sim->bssid));
   memset(sim->ssid, 0, sizeof(sim->ssid));
   sim->ssid_len = 0;
@@ -1403,6 +1413,7 @@ void wifi_sim_simulate_ap_loss(const char *ssid) {
   }
   sim->associated = false;
   sim->link_up = false;
+  wifi_sim_link_update(sim);
   printk("atto: wifi-sim ap lost ssid=%s\n", ssid);
   wifi_sim_inject_deauth(sim, bssid);
 }
@@ -1496,7 +1507,12 @@ static bool wifi_sim_selftest_tcp_echo(uint32_t ip, uint16_t port) {
     printk("atto: wifi-sim tcp alloc failed\n");
     return false;
   }
-  (void)net_socket_set_nonblock(sock, true);
+  /*
+   * Keep the socket blocking for the send. net_tcp_send() transmits the
+   * chunk before it reports -EAGAIN, so retrying on -EAGAIN would resend
+   * the same bytes forever. Once the send is acknowledged, switch to
+   * non-blocking receives so the echo loop can poll without stalling.
+   */
   rc = net_socket_connect(sock, AF_INET, &ip, port);
   if (rc < 0 && rc != -EINPROGRESS) {
     printk("atto: wifi-sim tcp connect failed rc=%d\n", rc);
@@ -1514,18 +1530,13 @@ static bool wifi_sim_selftest_tcp_echo(uint32_t ip, uint16_t port) {
   }
 
   rc = net_socket_sendto(sock, AF_INET, &ip, port, msg, sizeof(msg));
-  if (rc < 0) {
-    for (i = 0; i < 100000 && rc < 0; i++) {
-      net_poll();
-      __asm__ volatile("pause");
-      rc = net_socket_sendto(sock, AF_INET, &ip, port, msg, sizeof(msg));
-    }
-  }
-  if (rc < 0) {
+  if (rc != (int)sizeof(msg)) {
     printk("atto: wifi-sim tcp send failed rc=%d\n", rc);
     net_socket_close(sock);
     return false;
   }
+
+  (void)net_socket_set_nonblock(sock, true);
 
   for (i = 0; i < 1000000 && got < sizeof(msg); i++) {
     int family = 0;

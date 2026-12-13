@@ -125,6 +125,7 @@ bool net_unregister(struct net_device *device);
 struct net_device *net_first(void);
 struct net_device *net_next(const struct net_device *device);
 struct net_device *net_default(void);
+void net_set_link(struct net_device *device, bool up);
 void net_configure_default(void);
 void net_configure(struct net_device *device, uint32_t ipv4, uint32_t netmask,
                    uint32_t gateway, uint32_t dns);
