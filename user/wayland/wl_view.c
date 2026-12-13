@@ -180,6 +180,7 @@ int main(int argc, char **argv) {
   wl_send(&m, fd);
   wl_msg_init(&m, 10, WL_SURFACE_COMMIT);
   wl_send(&m, fd);
+  wl_flush(fd);
   printf("wl_view: ready\n");
   fflush(stdout);
   /* keep connection alive */

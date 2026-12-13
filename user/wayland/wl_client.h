@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 static inline int wl_connect(uint16_t port) {
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
   struct sockaddr_in addr;
   if (fd < 0)
     return -1;
@@ -46,7 +46,23 @@ static inline int wl_send_all(int fd, const void *buf, size_t len) {
   return 0;
 }
 
+static uint8_t wl_outbuf[16384];
+static size_t wl_outlen;
+
 static inline int wl_send(struct wl_msg *m, int fd) {
+  (void)fd;
   wl_msg_finish(m);
-  return wl_send_all(fd, m->buf, m->len);
+  if (wl_outlen + m->len > sizeof(wl_outbuf))
+    return -1;
+  memcpy(wl_outbuf + wl_outlen, m->buf, m->len);
+  wl_outlen += m->len;
+  return 0;
+}
+
+static inline int wl_flush(int fd) {
+  int r = 0;
+  if (wl_outlen > 0)
+    r = wl_send_all(fd, wl_outbuf, wl_outlen);
+  wl_outlen = 0;
+  return r;
 }

@@ -504,6 +504,8 @@ add_custom_command(
   OUTPUT "${ATTO_WL_COMPOSITOR_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           -nostdlib
+          -static
+          -no-pie
           -ffreestanding
           -fno-stack-protector
           -fno-builtin
@@ -528,6 +530,8 @@ add_custom_command(
   OUTPUT "${ATTO_WL_TERM_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           -nostdlib
+          -static
+          -no-pie
           -ffreestanding
           -fno-stack-protector
           -fno-builtin
@@ -553,6 +557,8 @@ add_custom_command(
   OUTPUT "${ATTO_WL_VIEW_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           -nostdlib
+          -static
+          -no-pie
           -ffreestanding
           -fno-stack-protector
           -fno-builtin

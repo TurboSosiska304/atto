@@ -85,14 +85,15 @@ static void save(void) {
 static void send_commit(int fd) {
   struct wl_msg m;
   /* attach */
-  wl_msg_init(&m, 10 /* surface */, WL_SURFACE_ATTACH);
-  wl_msg_put_u32(&m, 20 /* buffer */);
+  wl_msg_init(&m, 110 /* surface */, WL_SURFACE_ATTACH);
+  wl_msg_put_u32(&m, 120 /* buffer */);
   wl_msg_put_i32(&m, 0);
   wl_msg_put_i32(&m, 0);
   wl_send(&m, fd);
   /* commit */
-  wl_msg_init(&m, 10, WL_SURFACE_COMMIT);
+  wl_msg_init(&m, 110, WL_SURFACE_COMMIT);
   wl_send(&m, fd);
+  wl_flush(fd);
 }
 
 int main(void) {
@@ -216,7 +217,7 @@ int main(void) {
         }
         if (have < msg_size)
           break;
-        if (obj == 50 && opcode == WL_KEYBOARD_KEY && msg_size >= 24) {
+        if (obj == 150 && opcode == WL_KEYBOARD_KEY && msg_size >= 24) {
           uint32_t key = *(uint32_t *)(buf + 16);
           uint32_t state = *(uint32_t *)(buf + 20);
           if (state == 1 && key >= 32 && key < 127 &&

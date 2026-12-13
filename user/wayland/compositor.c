@@ -451,11 +451,19 @@ static void drop_client(int idx) {
   g_client = -1;
 }
 
+
+
 int main(void) {
   int sfd;
   struct sockaddr_in addr;
   int one = 1;
   int i;
+  struct sockaddr_in peer;
+  socklen_t peer_len = sizeof(peer);
+  int have_peer = 0;
+  static uint8_t buf[8192];
+  size_t have = 0;
+
   if (gpu_init() < 0) {
     fprintf(stderr, "wl: gpu init failed\n");
     return 1;
@@ -467,7 +475,7 @@ int main(void) {
     g_clients[i].fd = -1;
     g_clients[i].have = 0;
   }
-  sfd = socket(AF_INET, SOCK_STREAM, 0);
+  sfd = socket(AF_INET, SOCK_DGRAM, 0);
   if (sfd < 0) {
     perror("socket");
     return 1;
@@ -481,125 +489,54 @@ int main(void) {
     perror("bind");
     return 1;
   }
-  if (listen(sfd, 4) < 0) {
-    perror("listen");
-    return 1;
-  }
   printf("wl: compositor ready\n");
   fflush(stdout);
+  g_client = sfd;
   for (;;) {
-    struct pollfd pfds[6];
-    int nfds = 0;
-    int map[6];
-    pfds[nfds].fd = sfd;
-    pfds[nfds].events = POLLIN;
-    pfds[nfds].revents = 0;
-    map[nfds] = -2;
-    nfds++;
-    pfds[nfds].fd = 0;
-    pfds[nfds].events = POLLIN;
-    pfds[nfds].revents = 0;
-    map[nfds] = -3;
-    nfds++;
-    for (i = 0; i < 4; i++) {
-      if (g_clients[i].fd >= 0) {
-        pfds[nfds].fd = g_clients[i].fd;
-        pfds[nfds].events = POLLIN;
-        pfds[nfds].revents = 0;
-        map[nfds] = i;
-        nfds++;
-      }
-    }
-    if (poll(pfds, nfds, 100) < 0) {
+    struct pollfd pfd;
+    ssize_t r;
+    struct sockaddr_in from;
+    socklen_t from_len = sizeof(from);
+
+    pfd.fd = sfd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, 100) < 0) {
       if (errno == EINTR)
         continue;
       break;
     }
-    for (i = 0; i < nfds; i++) {
-      if (map[i] == -3 && (pfds[i].revents & POLLIN)) {
-        char c;
-        ssize_t r = read(0, &c, 1);
-        if (r > 0 && g_kbd_id != 0) {
-          struct wl_msg m;
-          uint32_t serial = g_next_serial++;
-          uint32_t key = (uint32_t)(unsigned char)c;
-          /* send to last active client */
-          int j;
-          for (j = 3; j >= 0; j--)
-            if (g_clients[j].fd >= 0) {
-              g_client = g_clients[j].fd;
-              break;
-            }
-          if (g_client >= 0) {
-            wl_msg_init(&m, g_kbd_id, WL_KEYBOARD_KEY);
-            wl_msg_put_u32(&m, serial);
-            wl_msg_put_u32(&m, 0);
-            wl_msg_put_u32(&m, key);
-            wl_msg_put_u32(&m, 1);
-            send_msg(&m);
-            wl_msg_init(&m, g_kbd_id, WL_KEYBOARD_KEY);
-            wl_msg_put_u32(&m, serial + 1);
-            wl_msg_put_u32(&m, 0);
-            wl_msg_put_u32(&m, key);
-            wl_msg_put_u32(&m, 0);
-            send_msg(&m);
-            g_next_serial++;
-            printf("wl: key %u\n", (unsigned)key);
-            fflush(stdout);
-          }
-        }
-      } else if (map[i] == -2 && (pfds[i].revents & POLLIN)) {
-        int cfd = accept(sfd, NULL, NULL);
-        if (cfd >= 0) {
-          int slot;
-          for (slot = 0; slot < 4; slot++)
-            if (g_clients[slot].fd < 0)
-              break;
-          if (slot == 4) {
-            close(cfd);
-          } else {
-            g_clients[slot].fd = cfd;
-            g_clients[slot].have = 0;
-            g_client = cfd;
-            printf("wl: client connected\n");
-            fflush(stdout);
-          }
-        }
-      } else if (map[i] >= 0 &&
-                 (pfds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
-        int idx = map[i];
-        struct client *cl = &g_clients[idx];
-        if (pfds[i].revents & POLLIN) {
-          ssize_t r =
-              read(cl->fd, cl->buf + cl->have, sizeof(cl->buf) - cl->have);
-          if (r <= 0) {
-            printf("wl: client disconnected\n");
-            fflush(stdout);
-            drop_client(idx);
-            continue;
-          }
-          cl->have += (size_t)r;
-          g_client = cl->fd;
-          while (cl->have >= 8) {
-            uint32_t hdr0 = *(uint32_t *)cl->buf;
-            uint32_t hdr1 = *(uint32_t *)(cl->buf + 4);
-            uint32_t msg_size = hdr1 >> 16;
-            uint16_t opcode = (uint16_t)(hdr1 & 0xffffU);
-            if (msg_size < 8 || msg_size > sizeof(cl->buf)) {
-              cl->have = 0;
-              break;
-            }
-            if (cl->have < msg_size)
-              break;
-            handle_message(hdr0, opcode, cl->buf + 8, msg_size - 8);
-            memmove(cl->buf, cl->buf + msg_size, cl->have - msg_size);
-            cl->have -= msg_size;
-          }
-        } else {
-          printf("wl: client disconnected\n");
-          fflush(stdout);
-          drop_client(idx);
-        }
+    if ((pfd.revents & POLLIN) == 0)
+      continue;
+    r = recvfrom(sfd, buf, sizeof(buf), 0, (struct sockaddr *)&from, &from_len);
+    if (r <= 0)
+      continue;
+    if (!have_peer) {
+      peer = from;
+      peer_len = from_len;
+      have_peer = 1;
+      printf("wl: client connected\n");
+      fflush(stdout);
+    }
+    /* reply path: sendto peer */
+    /* g_client is sfd; send_msg uses write() which won't work for unconnected UDP.
+       So connect the socket to last peer for replies. */
+    if (have_peer)
+      connect(sfd, (struct sockaddr *)&peer, peer_len);
+    g_client = sfd;
+    have = (size_t)r;
+    /* process one or more messages in datagram */
+    {
+      size_t off = 0;
+      while (off + 8 <= have) {
+        uint32_t hdr0 = *(uint32_t *)(buf + off);
+        uint32_t hdr1 = *(uint32_t *)(buf + off + 4);
+        uint32_t msg_size = hdr1 >> 16;
+        uint16_t opcode = (uint16_t)(hdr1 & 0xffffU);
+        if (msg_size < 8 || off + msg_size > have)
+          break;
+        handle_message(hdr0, opcode, buf + off + 8, msg_size - 8);
+        off += msg_size;
       }
     }
   }
