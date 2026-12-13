@@ -2,6 +2,23 @@
 
 atto is a standalone project. Keep it self-contained.
 
+## Commit identity
+
+Every commit is authored, committed and signed off by the human maintainer
+(the GitHub account that owns the repository), never by an agent, tool,
+model or service identity. Before committing, check that `git config
+user.name` and `user.email` are the maintainer identity; if they are not,
+stop and ask instead of committing.
+
+Never add `Co-authored-by` trailers that name an AI tool or model (Claude,
+Anthropic, OpenAI, OpenCode, Copilot, Gemini, ...). The trailer block contains
+only the maintainer's `Signed-off-by`.
+
+CI runs `tools/check-ai-attribution.sh` over the whole history and rejects a
+push that reintroduces an AI author, committer or trailer. The repository
+also ships a commit-msg hook in `.githooks/`; enable it with
+`git config core.hooksPath .githooks`.
+
 ## Delegation
 
 - Up to three subagents may run concurrently.

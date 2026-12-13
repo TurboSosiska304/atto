@@ -1,0 +1,17 @@
+#!/bin/sh
+# Reject AI co-author trailers and agent identities before the commit exists.
+set -eu
+
+message=$1
+pattern='Claude|Anthropic|OpenAI|OpenCode|Copilot|Gemini|Atto Agent'
+
+if grep -qiE "^Co-authored-by:.*($pattern)" "$message"; then
+  echo "commit-msg: AI co-author trailers are forbidden" >&2
+  exit 1
+fi
+
+email=$(git config user.email || true)
+if printf '%s' "$email" | grep -qiE "$pattern"; then
+  echo "commit-msg: set your own user.name/user.email before committing" >&2
+  exit 1
+fi
