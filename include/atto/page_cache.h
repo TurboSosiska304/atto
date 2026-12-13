@@ -135,3 +135,15 @@ void *page_cache_map(struct page_cache *cache,
 /** Snapshot the counters. */
 void page_cache_get_stats(struct page_cache *cache,
                           struct page_cache_stats *stats);
+
+/**
+ * Initialise the kernel's global cache.
+ *
+ * Allocates the entry and bucket arrays from physical pages and wires the
+ * map/free callbacks to the direct map and the page allocator. Called once
+ * from init after the physical allocator is ready.
+ */
+bool page_cache_kernel_init(void);
+
+/** The global cache, or NULL before page_cache_kernel_init(). */
+struct page_cache *page_cache_kernel(void);

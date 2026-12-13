@@ -212,6 +212,8 @@ add_executable(atto.elf
   mm/page_ref.c
   mm/phys.c
   mm/slab.c
+  mm/page_cache.c
+  mm/page_cache_kernel.c
 )
 
 if(ATTO_RUST_NET80211)
