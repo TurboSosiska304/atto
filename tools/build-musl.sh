@@ -25,6 +25,7 @@ export CFLAGS="${CFLAGS:-} $MUSL_ARCH_FLAGS"
 if [ -f "$build/config.mak" ] &&
   ! grep -q -- '--enable-shared' "$build/config.mak"; then
   rm -rf "$build"
+  mkdir -p "$build"
 fi
 
 if [ ! -f "$build/config.mak" ]; then
