@@ -119,3 +119,44 @@ int ao_modsig_parse(const void *buf, size_t len,
                     const struct atto_modsig_header **out_hdr,
                     const uint8_t **key_id, const uint8_t **sig,
                     const uint8_t **payload_hash);
+
+enum ao_sig_policy {
+  AO_SIG_OFF = 0,
+  AO_SIG_WARN = 1,
+  AO_SIG_ENFORCE = 2,
+};
+
+int ao_sig_policy_from_name(const char *name, enum ao_sig_policy *out);
+const char *ao_sig_policy_name(enum ao_sig_policy policy);
+
+void ao_hash_elf_zeroed_sig(const void *elf, size_t elf_len, size_t sig_off,
+                            size_t sig_size, uint8_t out[32]);
+
+/*
+ * Verify .ao signature over ELF bytes. The signature covers the whole ELF file
+ * with the .atto.sig section bytes zeroed.
+ */
+int ao_sig_verify_elf(const void *elf, size_t elf_len, size_t sig_off,
+                      size_t sig_size, const struct atto_modsig_header *sig_hdr,
+                      const uint8_t *key_id, const uint8_t *sig,
+                      const uint8_t *payload_hash, enum ao_sig_policy policy);
+
+struct ao_module {
+  char name[33];
+  uint32_t version_major;
+  uint32_t version_minor;
+  uint32_t version_patch;
+  void *load_base;
+  size_t load_size;
+  int (*init_fn)(void);
+  void (*exit_fn)(void);
+  uint32_t refcount;
+  struct ao_module *next;
+};
+
+int ao_load_elf(const void *elf, size_t elf_len, enum ao_sig_policy policy,
+                struct ao_module **out);
+int ao_unload_module(const char *name);
+struct ao_module *ao_find_module(const char *name);
+void ao_list_modules(void);
+void ao_init(void);

@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+import argparse, hashlib, struct, subprocess, sys
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('path')
+    args = ap.parse_args()
+    data = open(args.path,'rb').read()
+    out = subprocess.check_output(['readelf','-S','-W',args.path], text=True)
+    print(out)
+    # dump modinfo
+    for line in out.splitlines():
+        if '.atto.modinfo' in line:
+            parts = line.split()
+            for i,p in enumerate(parts):
+                if p == '.atto.modinfo':
+                    off = int(parts[i+3],16); sz = int(parts[i+4],16)
+                    sec = data[off:off+sz]
+                    if len(sec) < 92:
+                        print('modinfo: too small')
+                        return 1
+                    magic,ver,hsz,abi,maj,min_,pat,flags = struct.unpack_from('<IHHIIIII',sec,0)
+                    name_off,ver_off,lic_off,author_off,desc_off,build_off,dep_cnt,dep_off,exp_cnt,exp_off,init_off,exit_off,str_off,str_sz,sec_sz,crc = struct.unpack_from('<IIIIIIIIIIIIIIII',sec,28)
+                    def get(off_):
+                        if off_==0 or off_<str_off or off_>=str_off+str_sz: return None
+                        end = sec.find(b'\0', off_)
+                        return sec[off_:end].decode('utf-8',errors='replace') if end!=-1 else None
+                    print('modinfo: magic=%08x ver=%u abi=%u module=%s version=%u.%u.%u license=%s init=%s exit=%s deps=%u exports=%u' % (
+                        magic,ver,abi,get(name_off),maj,min_,pat,get(lic_off),get(init_off),get(exit_off),dep_cnt,exp_cnt))
+                    break
+    for line in out.splitlines():
+        if '.atto.sig' in line:
+            parts = line.split()
+            for i,p in enumerate(parts):
+                if p == '.atto.sig':
+                    off = int(parts[i+3],16); sz = int(parts[i+4],16)
+                    sec = data[off:off+sz]
+                    if len(sec) < 44:
+                        print('sig: too small')
+                        return 1
+                    magic,ver,hsz,hash_algo,sig_algo,kid_len,kid_off,sig_len,sig_off2,ph_len,ph_off,sec_sz = struct.unpack_from('<IHHIIIIIIIII',sec,0)
+                    kid = sec[kid_off:kid_off+kid_len].hex()
+                    print('sig: magic=%08x ver=%u hash=%u sig_algo=%u key_id=%s sig_len=%u ph_len=%u' % (magic,ver,hash_algo,sig_algo,kid,sig_len,ph_len))
+                    break
+    return 0
+
+if __name__=='__main__':
+    sys.exit(main())

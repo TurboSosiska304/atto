@@ -7,6 +7,7 @@
 #include <atto/acpi_pm.h>
 #include <atto/acpi_sci.h>
 #include <atto/ahci.h>
+#include <atto/ao.h>
 #include <atto/audio.h>
 #include <atto/block.h>
 #include <atto/boot.h>
@@ -305,6 +306,7 @@ void kernel_main(const struct boot_info *info) {
       panic("initramfs hello.txt mismatch");
   }
   printk("atto: initramfs ready\n");
+  ao_init();
 
 #ifdef CONFIG_ATTO_TEST_PANIC
   panic("panic self-test");

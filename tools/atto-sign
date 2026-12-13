@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+import argparse, hashlib, struct, subprocess, sys, tempfile, os
+
+MAGIC = 0x534F4D41
+VERSION = 1
+HASH_SHA256 = 1
+SIG_ED25519 = 1
+
+def sha256_zeroed(path, sig_off, sig_size):
+    data = bytearray(open(path,'rb').read())
+    for i in range(sig_off, min(sig_off+sig_size, len(data))):
+        data[i] = 0
+    return hashlib.sha256(data).digest()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('input')
+    ap.add_argument('-o','--output', required=True)
+    ap.add_argument('--key', required=True, help='Ed25519 private key PEM')
+    ap.add_argument('--key-id', required=True, help='hex key id (32 bytes)')
+    args = ap.parse_args()
+
+    key_id = bytes.fromhex(args.key_id)
+    if len(key_id) != 32:
+        print('key id must be 32 bytes', file=sys.stderr); return 2
+
+    # work on a copy
+    data = bytearray(open(args.input,'rb').read())
+    # Build a placeholder .atto.sig section content
+    # header (44 bytes) + key_id + sig(64) + hash(32)
+    hdr_size = 44
+    key_id_off = hdr_size
+    sig_off = key_id_off + len(key_id)
+    hash_off = sig_off + 64
+    section_size = hash_off + 32
+    sec = bytearray(section_size)
+    # placeholder header
+    struct.pack_into('<IHHIIIIIIIII', sec, 0,
+        MAGIC, VERSION, hdr_size, HASH_SHA256, SIG_ED25519,
+        len(key_id), key_id_off, 64, sig_off, 32, hash_off, section_size)
+    sec[key_id_off:key_id_off+len(key_id)] = key_id
+    # append section? We'll use objcopy-like approach: just append a note-like blob.
+    # Simpler: assume input is ELF and we add section using objcopy.
+    tmp = args.output + '.tmp'
+    open(tmp,'wb').write(data)
+
+    # First add placeholder section to get final layout
+    secfile = args.output + '.sigsec'
+    open(secfile,'wb').write(sec)
+    subprocess.check_call(['objcopy','--add-section','.atto.sig='+secfile,
+        '--set-section-flags','.atto.sig=noload,readonly', tmp, tmp+'.2'])
+    os.replace(tmp+'.2', tmp)
+
+    # Find .atto.sig section offset/size in the resulting ELF
+    # Use readelf
+    out = subprocess.check_output(['readelf','-S','-W',tmp], text=True)
+    sig_sh_offset = None
+    sig_sh_size = None
+    for line in out.splitlines():
+        if '.atto.sig' in line:
+            parts = line.split()
+            # line: [nr] name type addr off size ...
+            # find indices
+            # typical: [ 8] .atto.sig PROGBITS 0000000000000000 000450 00006c ...
+            for i,p in enumerate(parts):
+                if p == '.atto.sig':
+                    # parts[i+1]=type i+2=addr i+3=off i+4=size
+                    sig_sh_offset = int(parts[i+3],16)
+                    sig_sh_size = int(parts[i+4],16)
+                    break
+    if sig_sh_offset is None:
+        print('failed to locate .atto.sig section', file=sys.stderr); return 1
+
+    digest = sha256_zeroed(tmp, sig_sh_offset, sig_sh_size)
+    # sign digest with ed25519 key via openssl
+    dg = args.output + '.digest'
+    open(dg,'wb').write(digest)
+    sigfile = args.output + '.sigraw'
+    subprocess.check_call(['openssl','pkeyutl','-sign','-rawin','-inkey',args.key,
+        '-in',dg,'-out',sigfile])
+    signature = open(sigfile,'rb').read()
+    if len(signature) != 64:
+        print('bad signature length %d'%len(signature), file=sys.stderr); return 1
+
+    # rebuild section
+    sec = bytearray(section_size)
+    struct.pack_into('<IHHIIIIIIIII', sec, 0,
+        MAGIC, VERSION, hdr_size, HASH_SHA256, SIG_ED25519,
+        len(key_id), key_id_off, 64, sig_off, 32, hash_off, section_size)
+    sec[key_id_off:key_id_off+len(key_id)] = key_id
+    sec[sig_off:sig_off+64] = signature
+    sec[hash_off:hash_off+32] = digest
+    open(secfile,'wb').write(sec)
+    subprocess.check_call(['objcopy','--update-section','.atto.sig='+secfile, tmp, args.output])
+
+    for f in [tmp, secfile, dg, sigfile]:
+        try: os.unlink(f)
+        except: pass
+    print('signed', args.output)
+    return 0
+
+if __name__=='__main__':
+    sys.exit(main())
