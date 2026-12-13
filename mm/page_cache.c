@@ -293,7 +293,8 @@ bool page_cache_invalidate(struct page_cache *cache, const void *owner,
 
   spin_lock(&page_cache_lock);
   slot = find_slot(cache, owner, index);
-  if (slot == PAGE_CACHE_NO_ENTRY || cache->entries[slot].refs != 0) {
+  if (slot == PAGE_CACHE_NO_ENTRY || cache->entries[slot].refs != 0 ||
+      cache->entries[slot].dirty) {
     spin_unlock(&page_cache_lock);
     return false;
   }
@@ -322,7 +323,8 @@ size_t page_cache_invalidate_owner(struct page_cache *cache,
     struct page_cache_page *entry = &cache->entries[index];
     uint64_t phys;
 
-    if (!entry->valid || entry->owner != owner || entry->refs != 0)
+    if (!entry->valid || entry->owner != owner || entry->refs != 0 ||
+        entry->dirty)
       continue;
     phys = entry->phys;
     hash_unlink(cache, (int)index);

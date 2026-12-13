@@ -222,6 +222,24 @@ void test_page_cache_invalidate_owner(void) {
   TEST_ASSERT(page_cache_lookup(&cache, &second, 0) != NULL);
 }
 
+void test_page_cache_invalidate_dirty(void) {
+  struct page_cache cache;
+  struct page_cache_page entries[TEST_CAPACITY];
+  int buckets[TEST_BUCKETS];
+  int owner = 9;
+  struct page_cache_page *page;
+
+  setup(&cache, entries, buckets);
+  insert(&cache, &owner, 0, true);
+  page = page_cache_lookup(&cache, &owner, 0);
+  TEST_ASSERT(page != NULL);
+  page_cache_put(&cache, page);
+  TEST_ASSERT(!page_cache_invalidate(&cache, &owner, 0));
+  TEST_ASSERT_EQ_UINT(0, page_cache_invalidate_owner(&cache, &owner));
+  TEST_ASSERT(page_cache_flush(&cache, fake_write, NULL));
+  TEST_ASSERT(page_cache_invalidate(&cache, &owner, 0));
+}
+
 void test_page_cache_duplicate_insert(void) {
   struct page_cache cache;
   struct page_cache_page entries[TEST_CAPACITY];

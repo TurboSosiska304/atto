@@ -137,6 +137,7 @@ void test_page_cache_dirty_not_evicted(void);
 void test_page_cache_flush(void);
 void test_page_cache_invalidate(void);
 void test_page_cache_invalidate_owner(void);
+void test_page_cache_invalidate_dirty(void);
 void test_page_cache_duplicate_insert(void);
 void test_aslr_prng_deterministic(void);
 void test_aslr_prng_nonzero(void);
@@ -184,6 +185,7 @@ int main(void) {
   RUN_TEST(test_page_cache_flush);
   RUN_TEST(test_page_cache_invalidate);
   RUN_TEST(test_page_cache_invalidate_owner);
+  RUN_TEST(test_page_cache_invalidate_dirty);
   RUN_TEST(test_page_cache_duplicate_insert);
 
   RUN_TEST(test_iwl_fw_header_only);
