@@ -32,10 +32,11 @@ maps a page and calls the write callback outside the lock.
 
 ## Not implemented yet
 
-- Read-ahead and a background writeback worker.
-- Per-owner or per-CPU locks; the global lock is a 0.5.0 starting point.
+- Read-ahead; the worker exists but nothing queues prefetches yet.
+- Per-owner or per-CPU locks; the global lock is a starting point.
 - Dirty-page throttling and writeback error tracking.
 - Partial-page reads: callers copy the requested range out of a full page.
+- Buffered versus direct read agreement is not tested yet.
 
 ## Integration plan
 
@@ -51,6 +52,7 @@ maps a page and calls the write callback outside the lock.
 5. Reclaim: the LRU tail feeds a reclaim worker; the global cache exposes
    counters through debugfs.
 
-The first commit only lands the core, its kernel glue and host tests. Filesystem
-integration is the next milestone and must keep every existing QEMU check
-green.
+The core, its kernel glue, host tests and ext2/FAT32/ISO9660 integration now
+exist on `0.5/page-cache`. `/proc/pagecache` and debugfs expose the counters,
+and `tools/page-cache-check.sh` proves hits on a real ext2 file. Readahead
+and demand paging are the next milestones.
