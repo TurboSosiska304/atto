@@ -48,6 +48,7 @@ option(ATTO_IWM_OPENBSD_PORT "Build OpenBSD iwm compat layer (WIP, OFF)" OFF)
 option(ATTO_ACPI_AML_WALK "Walk DSDT/SSDT AML for device discovery" ON)
 option(ATTO_ACPI_VERBOSE "Print per-table ACPI and power diagnostics" ON)
 option(ATTO_ACPI_POWER "Initialise ACPI EC/SCI/PM (power management)" ON)
+option(ATTO_ISO9660 "Enable ISO9660 read-only filesystem" ON)
 execute_process(
   COMMAND git rev-parse --short HEAD
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -162,6 +163,8 @@ add_executable(atto.elf
   fs/ext2.c
   fs/fs.c
   fs/ext2_bitmap.c
+  fs/iso9660.c
+  fs/iso9660_parse.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
@@ -373,6 +376,10 @@ if(ATTO_WIFI_SIM)
   endif()
 endif()
 
+if(ATTO_ISO9660)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_ISO9660=1)
+endif()
+
 set_target_properties(atto.elf PROPERTIES
   LINK_DEPENDS "${CMAKE_SOURCE_DIR}/arch/x86_64/linker.ld"
 )
@@ -402,6 +409,7 @@ set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
 set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
+set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
@@ -894,6 +902,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_ISOTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_ISOTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/isotest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/isotest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user isotest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_PING_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1328,6 +1351,9 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_ISOTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/isotest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PING_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ping"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1463,6 +1489,7 @@ add_custom_command(
           "${ATTO_USBTEST_ELF}"
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
+          "${ATTO_ISOTEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
           "${ATTO_PING6_ELF}"
@@ -1623,6 +1650,12 @@ add_custom_target(audio-check
 
 add_custom_target(ext2-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ext2-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(iso9660-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/iso9660-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

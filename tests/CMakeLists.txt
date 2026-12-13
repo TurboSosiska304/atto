@@ -34,6 +34,7 @@ add_executable(atto-unit-tests
   test_dhcp_parse.c
   test_partition_parse.c
   test_ext2_bitmap.c
+  test_iso9660.c
   test_crypto.c
   test_ed25519.c
   test_ao_modinfo.c
@@ -64,6 +65,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/net/dhcp_parse.c
   ${ATTO_ROOT}/block/partition_parse.c
   ${ATTO_ROOT}/fs/ext2_bitmap.c
+  ${ATTO_ROOT}/fs/iso9660_parse.c
 )
 
 target_include_directories(atto-unit-tests PRIVATE
