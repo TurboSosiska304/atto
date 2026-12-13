@@ -216,6 +216,9 @@ jobs:
       - name: Dynamic userland check
         run: ./tools/dyn-userland-check.sh build/x86_64-debug/atto.iso
 
+      - name: procfs check
+        run: ./tools/procfs-check.sh build/x86_64-debug/atto.iso
+
       - name: .ao loader check
         run: ./tools/ao-check.sh build/x86_64-debug
 

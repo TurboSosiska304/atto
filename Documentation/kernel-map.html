@@ -309,8 +309,8 @@ const NODES = [
     id:'vfs', group:'fs', kind:'node', x:720, y:268, w:300, h:110,
     title:'VFS и файловые системы', sub:'initramfs · ext2 RW · pipes · /dev',
     dir:'fs/',
-    desc:'VFS с inode/dentry/file, cpio-initramfs, read-write ext2 с временами и sync, pipe, файловые дескрипторы и shared file descriptions через dup/dup2, узлы устройств /dev (блоки, USB, GPU), /dev/dri/card0 для KMS.',
-    paths:['fs/vfs.c', 'fs/initramfs.c', 'fs/ext2.c', 'fs/pipe.c']
+    desc:'VFS с inode/dentry/file, cpio-initramfs, read-write ext2 с временами и sync, pipe, файловые дескрипторы и shared file descriptions через dup/dup2, узлы устройств /dev (блоки, USB, GPU), /dev/dri/card0 для KMS. procfs (в работе) отдаёт /proc/self, /proc/<pid>, meminfo и mounts; sysfs/debugfs отложены.',
+    paths:['fs/vfs.c', 'fs/initramfs.c', 'fs/ext2.c', 'fs/procfs.c', 'fs/pipe.c']
   },
   {
     id:'net', group:'net', kind:'node', x:1040, y:268, w:300, h:110,
