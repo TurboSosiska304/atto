@@ -7,6 +7,7 @@
 #define EPERM 1
 #define ENOENT 2
 #define EIO 5
+#define ENOEXEC 8
 #define E2BIG 7
 #define ESRCH 3
 #define EBADF 9
