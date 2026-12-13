@@ -370,7 +370,8 @@ void net_ipv6_input(struct net_device *device, const uint8_t *packet,
     return;
   }
   if (next_header == NET_IPPROTO_TCP) {
-    /* TCPv6 not implemented in this stage. */
+    net_tcp_input6(&source, &destination, packet + NET_IPV6_HEADER,
+                   payload_length);
     return;
   }
 

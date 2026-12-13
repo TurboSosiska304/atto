@@ -59,8 +59,10 @@ struct net_datagram {
 struct net_tcp {
   enum net_tcp_state state;
   uint32_t local_address;
+  struct net_ipv6 local_address6;
   uint16_t local_port;
   uint32_t remote_address;
+  struct net_ipv6 remote_address6;
   uint16_t remote_port;
   uint32_t snd_una;
   uint32_t snd_nxt;
@@ -170,6 +172,31 @@ void net_nd_input(struct net_device *device, const struct net_ipv6 *source,
 bool net_nd_resolve(struct net_device *device, const struct net_ipv6 *address,
                     uint8_t mac[NET_MAC_SIZE]);
 void net_nd_request(struct net_device *device, const struct net_ipv6 *address);
+void net_nd_tick(void);
+void net_nd_send_rs(struct net_device *device);
+
+struct net_ra_info {
+  uint8_t cur_hop_limit;
+  bool managed;
+  bool other;
+  uint16_t router_lifetime;
+  uint32_t reachable_time;
+  uint32_t retrans_timer;
+  struct net_ipv6 prefix;
+  uint8_t prefix_len;
+  bool prefix_on_link;
+  bool prefix_autonomous;
+  uint32_t prefix_valid_lifetime;
+  uint32_t prefix_preferred_lifetime;
+  bool has_prefix;
+  struct net_ipv6 rdnss;
+  bool has_rdnss;
+};
+
+int net_nd_parse_ra(const uint8_t *packet, size_t length,
+                    struct net_ra_info *info);
+void net_nd_handle_ra(struct net_device *device, const struct net_ipv6 *source,
+                      const uint8_t *packet, size_t length);
 
 void net_icmpv6_input(struct net_device *device, const struct net_ipv6 *source,
                       const struct net_ipv6 *destination, const uint8_t *packet,
@@ -192,10 +219,17 @@ void net_udp6_receive(const struct net_ipv6 *source,
 
 void net_tcp_input(uint32_t source, uint32_t destination, const uint8_t *packet,
                    size_t length);
+void net_tcp_input6(const struct net_ipv6 *source,
+                    const struct net_ipv6 *destination, const uint8_t *packet,
+                    size_t length);
 int net_tcp_connect(struct net_socket *socket, uint32_t address, uint16_t port);
+int net_tcp_connect6(struct net_socket *socket, const struct net_ipv6 *address,
+                     uint16_t port);
 int net_tcp_listen(struct net_socket *socket, int backlog);
 struct net_socket *net_tcp_accept(struct net_socket *socket, uint32_t *address,
                                   uint16_t *port);
+struct net_socket *net_tcp_accept6(struct net_socket *socket,
+                                   struct net_ipv6 *address, uint16_t *port);
 int net_tcp_send(struct net_socket *socket, const void *data, size_t length);
 int net_tcp_recv(struct net_socket *socket, void *data, size_t length);
 int net_tcp_close(struct net_socket *socket);
@@ -212,10 +246,19 @@ void net_dhcp_tick(void);
 struct net_socket *net_socket_first(void);
 struct net_socket *net_socket_find_tcp_listener(uint16_t port,
                                                 uint32_t local_address);
+struct net_socket *net_socket_find_tcp_listener6(uint16_t port,
+                                                 const struct net_ipv6 *local);
 struct net_socket *net_socket_find_tcp(uint32_t local_address,
                                        uint16_t local_port,
                                        uint32_t remote_address,
                                        uint16_t remote_port);
+struct net_socket *net_socket_find_tcp6(const struct net_ipv6 *local_address,
+                                        uint16_t local_port,
+                                        const struct net_ipv6 *remote_address,
+                                        uint16_t remote_port);
+void net_tcp_notify_error6(const struct net_ipv6 *local, uint16_t local_port,
+                           const struct net_ipv6 *remote, uint16_t remote_port,
+                           int error);
 
 static inline uint16_t net_read_be16(const uint8_t *data) {
   return (uint16_t)(((uint16_t)data[0] << 8) | data[1]);
@@ -281,3 +324,6 @@ size_t net_dns_encode_name(uint8_t *buffer, size_t size, const char *name);
 size_t net_dns_skip_name(const uint8_t *packet, size_t length, size_t offset);
 bool net_dns_name_equals(const uint8_t *packet, size_t length, size_t offset,
                          const char *name);
+int net_dns_parse_aaaa_response(const uint8_t *reply, size_t length,
+                                uint16_t id, const char *name,
+                                struct net_ipv6 *address);

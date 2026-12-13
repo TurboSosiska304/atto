@@ -177,6 +177,7 @@ add_executable(atto.elf
   net/ipv6.c
   net/loopback.c
   net/nd.c
+  net/nd_parse.c
   net/net.c
   net/socket.c
   net/tcp.c
@@ -405,6 +406,8 @@ set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
 set(ATTO_PING6_ELF "${CMAKE_BINARY_DIR}/ping6.elf")
 set(ATTO_UDPECHO6_ELF "${CMAKE_BINARY_DIR}/udpecho6.elf")
 set(ATTO_TCPECHO_ELF "${CMAKE_BINARY_DIR}/tcpecho.elf")
+set(ATTO_TCPECHO6_ELF "${CMAKE_BINARY_DIR}/tcpecho6.elf")
+set(ATTO_RA6TEST_ELF "${CMAKE_BINARY_DIR}/ra6test.elf")
 set(ATTO_DHCP_ELF "${CMAKE_BINARY_DIR}/dhcp.elf")
 set(ATTO_NSLOOKUP_ELF "${CMAKE_BINARY_DIR}/nslookup.elf")
 set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
@@ -965,6 +968,36 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_TCPECHO6_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_TCPECHO6_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/tcpecho6.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/tcpecho6.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user tcpecho6"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_RA6TEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_RA6TEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/ra6test.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ra6test.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user ra6test"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_DHCP_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1309,6 +1342,12 @@ add_custom_command(
           "${ATTO_TCPECHO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/tcpecho"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_TCPECHO6_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/tcpecho6"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_RA6TEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/ra6test"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_DHCP_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/dhcp"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1428,6 +1467,8 @@ add_custom_command(
           "${ATTO_PING6_ELF}"
           "${ATTO_UDPECHO6_ELF}"
           "${ATTO_TCPECHO_ELF}"
+          "${ATTO_TCPECHO6_ELF}"
+          "${ATTO_RA6TEST_ELF}"
           "${ATTO_DHCP_ELF}"
           "${ATTO_NSLOOKUP_ELF}"
           "${ATTO_DNSTEST_ELF}"

@@ -93,7 +93,7 @@ struct net_socket *net_socket_alloc(int family, int type, int protocol) {
       return NULL;
     }
   } else {
-    if (family != AF_INET) {
+    if (family != AF_INET && family != AF_INET6) {
       socket->used = false;
       return NULL;
     }
@@ -190,6 +190,9 @@ int net_socket_bind(struct net_socket *socket, int family, const void *address,
   if (socket->kind == NET_SOCKET_TCP && family == AF_INET) {
     socket->tcp.local_address = socket->local_address;
     socket->tcp.local_port = port;
+  } else if (socket->kind == NET_SOCKET_TCP && family == AF_INET6) {
+    socket->tcp.local_address6 = socket->local_address6;
+    socket->tcp.local_port = port;
   }
   return 0;
 }
@@ -202,11 +205,17 @@ int net_socket_connect(struct net_socket *socket, int family,
     return -EAFNOSUPPORT;
 
   if (socket->kind == NET_SOCKET_TCP) {
-    if (family != AF_INET)
-      return -EAFNOSUPPORT;
-    if (address == NULL)
-      return -EINVAL;
-    return net_tcp_connect(socket, *(const uint32_t *)address, port);
+    if (family == AF_INET) {
+      if (address == NULL)
+        return -EINVAL;
+      return net_tcp_connect(socket, *(const uint32_t *)address, port);
+    }
+    if (family == AF_INET6) {
+      if (address == NULL)
+        return -EINVAL;
+      return net_tcp_connect6(socket, (const struct net_ipv6 *)address, port);
+    }
+    return -EAFNOSUPPORT;
   }
 
   if (family == AF_INET) {
@@ -233,18 +242,28 @@ int net_socket_listen(struct net_socket *socket, int backlog) {
 struct net_socket *net_socket_accept(struct net_socket *socket, int *family,
                                      void *address, uint16_t *port) {
   uint32_t ipv4 = 0;
+  struct net_ipv6 ipv6;
   uint16_t port_value = 0;
   struct net_socket *accepted;
 
   if (socket == NULL || !socket->used || socket->kind != NET_SOCKET_TCP)
     return NULL;
-  accepted = net_tcp_accept(socket, &ipv4, &port_value);
+
+  memset(ipv6.bytes, 0, sizeof(ipv6.bytes));
+  if (socket->family == AF_INET6)
+    accepted = net_tcp_accept6(socket, &ipv6, &port_value);
+  else
+    accepted = net_tcp_accept(socket, &ipv4, &port_value);
   if (accepted == NULL)
     return NULL;
   if (family != NULL)
-    *family = AF_INET;
-  if (address != NULL)
-    memcpy(address, &ipv4, sizeof(ipv4));
+    *family = socket->family;
+  if (address != NULL) {
+    if (socket->family == AF_INET6)
+      memcpy(address, &ipv6, sizeof(ipv6));
+    else
+      memcpy(address, &ipv4, sizeof(ipv4));
+  }
   if (port != NULL)
     *port = port_value;
   return accepted;
@@ -353,10 +372,15 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
 
     if (result >= 0) {
       if (family != NULL)
-        *family = AF_INET;
-      if (address != NULL)
-        memcpy(address, &socket->tcp.remote_address,
-               sizeof(socket->tcp.remote_address));
+        *family = socket->family;
+      if (address != NULL) {
+        if (socket->family == AF_INET6)
+          memcpy(address, &socket->tcp.remote_address6,
+                 sizeof(socket->tcp.remote_address6));
+        else
+          memcpy(address, &socket->tcp.remote_address,
+                 sizeof(socket->tcp.remote_address));
+      }
       if (port != NULL)
         *port = socket->tcp.remote_port;
     }
@@ -427,7 +451,7 @@ struct net_socket *net_socket_find_tcp(uint32_t local_address,
   struct net_socket *cursor;
 
   for (cursor = socket_list; cursor != NULL; cursor = cursor->next) {
-    if (cursor->kind != NET_SOCKET_TCP)
+    if (cursor->kind != NET_SOCKET_TCP || cursor->family != AF_INET)
       continue;
     if (cursor->tcp.local_port != local_port ||
         cursor->tcp.remote_port != remote_port)
@@ -436,6 +460,48 @@ struct net_socket *net_socket_find_tcp(uint32_t local_address,
       continue;
     if (cursor->tcp.local_address != 0 &&
         cursor->tcp.local_address != local_address)
+      continue;
+    return cursor;
+  }
+
+  return NULL;
+}
+
+struct net_socket *net_socket_find_tcp_listener6(uint16_t port,
+                                                 const struct net_ipv6 *local) {
+  struct net_socket *cursor;
+
+  for (cursor = socket_list; cursor != NULL; cursor = cursor->next) {
+    if (cursor->kind != NET_SOCKET_TCP || cursor->family != AF_INET6 ||
+        cursor->tcp.state != TCP_LISTEN)
+      continue;
+    if (cursor->tcp.local_port != port)
+      continue;
+    if (!net_ipv6_is_unspecified(&cursor->tcp.local_address6) &&
+        !net_ipv6_equal(&cursor->tcp.local_address6, local))
+      continue;
+    return cursor;
+  }
+
+  return NULL;
+}
+
+struct net_socket *net_socket_find_tcp6(const struct net_ipv6 *local_address,
+                                        uint16_t local_port,
+                                        const struct net_ipv6 *remote_address,
+                                        uint16_t remote_port) {
+  struct net_socket *cursor;
+
+  for (cursor = socket_list; cursor != NULL; cursor = cursor->next) {
+    if (cursor->kind != NET_SOCKET_TCP || cursor->family != AF_INET6)
+      continue;
+    if (cursor->tcp.local_port != local_port ||
+        cursor->tcp.remote_port != remote_port)
+      continue;
+    if (!net_ipv6_equal(&cursor->tcp.remote_address6, remote_address))
+      continue;
+    if (!net_ipv6_is_unspecified(&cursor->tcp.local_address6) &&
+        !net_ipv6_equal(&cursor->tcp.local_address6, local_address))
       continue;
     return cursor;
   }

@@ -69,6 +69,9 @@
 
 #define SYS_atto_dns_resolve 500
 #define SYS_atto_dns_query 501
+#define SYS_atto_dns_resolve6 504
+#define SYS_atto_dns_query6 505
+#define SYS_atto_net_inject_ra 506
 #define SYS_atto_dhcp 502
 #define SYS_atto_wifi 503
 
@@ -419,6 +422,19 @@ int dns_resolve(const char *name, uint32_t *address) {
 int dns_query(const char *name, uint32_t server, uint32_t *address) {
   return (int)syscall3(SYS_atto_dns_query, (long)name, (long)server,
                        (long)address);
+}
+
+int dns_resolve6(const char *name, uint8_t address[16]) {
+  return (int)syscall2(SYS_atto_dns_resolve6, (long)name, (long)address);
+}
+
+int dns_query6(const char *name, uint32_t server, uint8_t address[16]) {
+  return (int)syscall3(SYS_atto_dns_query6, (long)name, (long)server,
+                       (long)address);
+}
+
+int net_inject_ra(const void *packet, unsigned int length) {
+  return (int)syscall2(SYS_atto_net_inject_ra, (long)packet, (long)length);
 }
 
 int atto_wifi(int cmd) {

@@ -146,6 +146,7 @@ void net_configure_default(void) {
   device->ipv6_gateway.bytes[14] = 0x00;
   device->ipv6_gateway.bytes[15] = 0x02;
   device->ipv6_enabled = true;
+  net_nd_send_rs(device);
 }
 
 static bool dhcp_tick_running;
@@ -166,6 +167,7 @@ void net_poll(void) {
     dhcp_tick_running = false;
   }
   net_tcp_tick();
+  net_nd_tick();
 }
 
 void net_receive(struct net_device *device, const void *frame, size_t length) {

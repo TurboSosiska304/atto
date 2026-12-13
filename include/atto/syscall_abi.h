@@ -125,6 +125,9 @@
 /* atto extension syscalls kept on a Linux-reserved private range for tests. */
 #define SYS_atto_dns_resolve 500
 #define SYS_atto_dns_query 501
+#define SYS_atto_dns_resolve6 504
+#define SYS_atto_dns_query6 505
+#define SYS_atto_net_inject_ra 506
 #define SYS_atto_dhcp 502
 #define SYS_atto_wifi 503
 
