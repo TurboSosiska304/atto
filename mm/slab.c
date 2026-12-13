@@ -12,6 +12,13 @@
 
 #define SLAB_CACHE_COUNT 9
 #define SLAB_MAX_SLABS 256
+#define KMALLOC_LARGE_MAGIC 0x4b4d414c554c4c55ULL
+
+struct kmalloc_large {
+  uint64_t magic;
+  uint32_t order;
+  uint32_t reserved;
+};
 
 struct kmem_cache;
 
@@ -111,6 +118,21 @@ void slab_init(void) {
   is_initialized = true;
 }
 
+static unsigned int kmalloc_order_for(size_t size) {
+  size_t need = (size + sizeof(struct kmalloc_large) + ATTO_PAGE_SIZE - 1) /
+                ATTO_PAGE_SIZE;
+  unsigned int order = 0;
+  size_t pages = 1;
+
+  while (pages < need && order < ATTO_MAX_ORDER) {
+    order++;
+    pages <<= 1;
+  }
+  if (pages < need)
+    return (unsigned int)-1;
+  return order;
+}
+
 void *kmalloc(size_t size) {
   size_t index;
   void *object;
@@ -128,7 +150,22 @@ void *kmalloc(size_t size) {
     }
   }
 
-  return NULL;
+  {
+    unsigned int order = kmalloc_order_for(size);
+    uint64_t page;
+    struct kmalloc_large *hdr;
+
+    if (order == (unsigned int)-1 || order > ATTO_MAX_ORDER)
+      return NULL;
+    page = phys_alloc_order(order);
+    if (page == 0)
+      return NULL;
+    hdr = (struct kmalloc_large *)phys_to_virt(page);
+    hdr->magic = KMALLOC_LARGE_MAGIC;
+    hdr->order = (uint32_t)order;
+    hdr->reserved = 0;
+    return (void *)(hdr + 1);
+  }
 }
 
 void kfree(void *pointer) {
@@ -162,4 +199,14 @@ void kfree(void *pointer) {
     return;
   }
   spin_unlock_irqrestore(&slab_lock, flags);
+
+  {
+    struct kmalloc_large *hdr = (struct kmalloc_large *)phys_to_virt(page);
+
+    if (hdr->magic == KMALLOC_LARGE_MAGIC) {
+      uint32_t order = hdr->order;
+      hdr->magic = 0;
+      phys_free_order(page, (unsigned int)order);
+    }
+  }
 }

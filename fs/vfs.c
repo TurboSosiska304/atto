@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VFS_MAX_FILE_SIZE 2048
+#define VFS_MAX_FILE_SIZE (512 * 1024)
 #define VFS_MAX_PATH_SIZE 128
 
 static struct vfs_node *root;

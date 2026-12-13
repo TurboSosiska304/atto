@@ -263,7 +263,7 @@ static int64_t syscall_write(uint64_t fd, const void *buffer, uint64_t count) {
   if (!valid_user_pointer(buffer, count))
     return -EFAULT;
   if (count > USER_IO_LIMIT)
-    return -EINVAL;
+    count = USER_IO_LIMIT;
   if (file == NULL || (file->flags & FILE_WRITE) == 0)
     return -EBADF;
 
