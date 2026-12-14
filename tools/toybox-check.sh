@@ -73,42 +73,66 @@ dd if="$part" of="$image" bs=512 seek=2048 conv=notrunc >/dev/null 2>&1
   -drive file="$image",format=raw,if=none,id=disk0 \
   -device ide-hd,drive=disk0,bus=ide.0 >"$log" 2>&1 || true
 
+fail=0
+status_line() {
+  name=$1
+  marker=$2
+  if grep -q "$marker" "$log"; then
+    printf 'toybox-check: %-10s PASS\n' "$name"
+  else
+    printf 'toybox-check: %-10s FAIL (missing: %s)\n' "$name" "$marker" >&2
+    fail=1
+  fi
+}
+
+status_line echo      "toybox: echo ok"
+status_line truefalse "toybox: truefalse ok"
+status_line mkdir     "toybox: mkdir ok"
+status_line cat       "toybox: cat ok"
+status_line wc        "toybox: wc ok"
+status_line head      "toybox: head ok"
+status_line tail      "toybox: tail ok"
+status_line ls        "toybox: ls ok"
+status_line rm        "toybox: rm ok"
+status_line sleep     "toybox: sleep ok"
+status_line sh        "toybox: sh ok"
+status_line ext2      "toybox: ext2 ok"
+
+# cp/mv are required; the test emits "ok" or an explicit "skip (...)" marker.
+if grep -q "toybox: cp ok" "$log"; then
+  printf 'toybox-check: %-10s PASS\n' "cp"
+elif grep -q "toybox: cp skip" "$log"; then
+  printf 'toybox-check: %-10s FAIL (skip marker present)\n' "cp" >&2
+  fail=1
+else
+  printf 'toybox-check: %-10s FAIL (missing marker)\n' "cp" >&2
+  fail=1
+fi
+if grep -q "toybox: mv ok" "$log"; then
+  printf 'toybox-check: %-10s PASS\n' "mv"
+elif grep -q "toybox: mv skip" "$log"; then
+  printf 'toybox-check: %-10s FAIL (skip marker present)\n' "mv" >&2
+  fail=1
+else
+  printf 'toybox-check: %-10s FAIL (missing marker)\n' "mv" >&2
+  fail=1
+fi
+
 for marker in \
   "atto: ext2 mounted sda1 at /mnt" \
   "toybox: start" \
-  "toybox: echo ok" \
-  "toybox: truefalse ok" \
-  "toybox: mkdir ok" \
-  "toybox: cat ok" \
-  "toybox: wc ok" \
-  "toybox: head ok" \
-  "toybox: tail ok" \
-  "toybox: ls ok" \
-  "toybox: rm ok" \
-  "toybox: sleep ok" \
-  "toybox: sh ok" \
-  "toybox: ext2 ok" \
   "toybox: all ok" \
   "atto: halting"; do
   if ! grep -q "$marker" "$log"; then
-    echo "toybox-check: missing marker: $marker" >&2
-    tail -n 200 "$log" >&2 || true
-    exit 1
-  fi
-done
-
-for marker in "toybox: cp" "toybox: mv"; do
-  if ! grep -q "$marker" "$log"; then
-    echo "toybox-check: missing marker: $marker" >&2
-    tail -n 200 "$log" >&2 || true
-    exit 1
+    printf 'toybox-check: %-10s FAIL (missing: %s)\n' "boot" "$marker" >&2
+    fail=1
   fi
 done
 
 if grep -q "KERNEL PANIC" "$log"; then
   echo "toybox-check: panic detected" >&2
   tail -n 200 "$log" >&2 || true
-  exit 1
+  fail=1
 fi
 
 dd if="$image" of="$part" bs=512 skip=2048 >/dev/null 2>&1
@@ -117,14 +141,24 @@ e2fsck_rc=$?
 if [ "$e2fsck_rc" -ne 0 ]; then
   echo "toybox-check: e2fsck failed (exit $e2fsck_rc)" >&2
   echo "$e2fsck_out" >&2
-  exit 1
+  fail=1
+else
+  printf 'toybox-check: %-10s PASS\n' "e2fsck"
 fi
 
 content=$(debugfs -R "cat /tbdir/persist.txt" "$part" 2>/dev/null || true)
-printf '%s' "$content" | grep -q "persist" || {
-  echo "toybox-check: /tbdir/persist.txt missing or wrong content" >&2
+if printf '%s' "$content" | grep -q "persist"; then
+  printf 'toybox-check: %-10s PASS\n' "persist"
+else
+  printf 'toybox-check: %-10s FAIL (persist.txt missing/wrong)\n' "persist" >&2
   echo "got: $content" >&2
+  fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "toybox-check: FAILED" >&2
+  tail -n 200 "$log" >&2 || true
   exit 1
-}
+fi
 
 echo "toybox-check: passed"
