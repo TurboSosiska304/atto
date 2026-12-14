@@ -6,6 +6,8 @@
 #include <atto/crypto.h>
 #include <atto/ed25519.h>
 
+#include "atto_tls.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -20,12 +22,15 @@
 #define APKG_DEFAULT_ROOT "/"
 #define APKG_DEFAULT_DB "/var/lib/apkg"
 #define APKG_DEFAULT_REPO "/repo"
+#define APKG_DEFAULT_CA "/etc/ssl/ca-bundle.pem"
 
 struct apkg_options {
   const char *root;
   const char *db;
   const char *repo;
   const char *pubkey_hex;
+  const char *ca_path;
+  const char *connect_host;
   int insecure_no_verify;
   int force;
 };
@@ -773,12 +778,179 @@ static int parse_u64_local(const char *s, uint64_t *out) {
   return 0;
 }
 
-static int read_index(const struct apkg_options *opt, char **out_text) {
+static int repo_is_https(const struct apkg_options *opt) {
+  return opt->repo != NULL && strncmp(opt->repo, "https://", 8) == 0;
+}
+
+struct https_repo {
+  char host[256];
+  char base_path[512];
+  uint16_t port;
+};
+
+static int parse_https_repo(const char *repo, struct https_repo *out) {
+  const char *p;
+  const char *host_start;
+  const char *host_end;
+  const char *path_start;
+  size_t host_len;
+  unsigned long port = 443;
+
+  if (repo == NULL || strncmp(repo, "https://", 8) != 0)
+    return -1;
+  memset(out, 0, sizeof(*out));
+  host_start = repo + 8;
+  if (*host_start == '\0')
+    return -1;
+
+  path_start = strchr(host_start, '/');
+  host_end = path_start ? path_start : host_start + strlen(host_start);
+
+  {
+    const char *colon = NULL;
+    const char *q;
+    for (q = host_start; q < host_end; q++) {
+      if (*q == ':')
+        colon = q;
+    }
+    if (colon != NULL) {
+      char pbuf[16];
+      size_t plen = (size_t)(host_end - colon - 1);
+      char *endp = NULL;
+      if (plen == 0 || plen >= sizeof(pbuf))
+        return -1;
+      memcpy(pbuf, colon + 1, plen);
+      pbuf[plen] = '\0';
+      port = strtoul(pbuf, &endp, 10);
+      if (endp == NULL || *endp != '\0' || port == 0 || port > 65535)
+        return -1;
+      host_end = colon;
+    }
+  }
+
+  host_len = (size_t)(host_end - host_start);
+  if (host_len == 0 || host_len >= sizeof(out->host))
+    return -1;
+  memcpy(out->host, host_start, host_len);
+  out->host[host_len] = '\0';
+  out->port = (uint16_t)port;
+
+  if (path_start == NULL || path_start[0] == '\0') {
+    strncpy(out->base_path, "/", sizeof(out->base_path) - 1);
+  } else {
+    size_t path_len = strlen(path_start);
+    if (path_len >= sizeof(out->base_path))
+      return -1;
+    memcpy(out->base_path, path_start, path_len + 1);
+    while (path_len > 1 && out->base_path[path_len - 1] == '/') {
+      out->base_path[path_len - 1] = '\0';
+      path_len--;
+    }
+  }
+  (void)p;
+  return 0;
+}
+
+static int https_fetch_repo_file(const struct apkg_options *opt,
+                                 const char *name, uint8_t **out,
+                                 size_t *out_len, size_t expected_size) {
+  struct https_repo repo;
+  struct atto_tls_config cfg;
+  struct atto_https_response resp;
+  char path[768];
+  uint8_t *buf;
+  size_t cap;
+  int n;
+  int rc;
+
+  if (parse_https_repo(opt->repo, &repo) != 0) {
+    warnx("invalid https repository URL: %s", opt->repo);
+    return -1;
+  }
+
+  if (strcmp(repo.base_path, "/") == 0)
+    n = snprintf(path, sizeof(path), "/%s", name);
+  else
+    n = snprintf(path, sizeof(path), "%s/%s", repo.base_path, name);
+  if (n < 0 || (size_t)n >= sizeof(path)) {
+    warnx("https path too long");
+    return -1;
+  }
+
+  cap = expected_size > 0 ? expected_size + 16 : 1024 * 1024;
+  buf = (uint8_t *)malloc(cap);
+  if (buf == NULL) {
+    warnx("out of memory fetching %s", name);
+    return -1;
+  }
+  memset(buf, 0, cap);
+
+  memset(&cfg, 0, sizeof(cfg));
+  cfg.ca_path = opt->ca_path != NULL ? opt->ca_path : APKG_DEFAULT_CA;
+  cfg.connect_host = opt->connect_host != NULL ? opt->connect_host : repo.host;
+  cfg.sni_host = repo.host;
+  cfg.path = path;
+  cfg.port = repo.port;
+
+  rc = atto_https_get(&cfg, (char *)buf, cap, &resp);
+  if (rc != ATTO_TLS_OK) {
+    warnx("https fetch failed for %s: %s", name, atto_tls_error_name(rc));
+    free(buf);
+    return -1;
+  }
+  if (resp.status != 200) {
+    warnx("https fetch failed for %s: HTTP %d", name, resp.status);
+    free(buf);
+    return -1;
+  }
+  if (expected_size > 0 && resp.body_len != expected_size) {
+    warnx("https fetch size mismatch for %s: got %lu expected %lu", name,
+          (unsigned long)resp.body_len, (unsigned long)expected_size);
+    free(buf);
+    return -1;
+  }
+  if (resp.body_len + 1 > cap) {
+    /* body_len includes bytes seen; buffer may have been too small. */
+    warnx("https fetch too large for %s", name);
+    free(buf);
+    return -1;
+  }
+
+  *out = buf;
+  *out_len = resp.body_len;
+  return 0;
+}
+
+static int fetch_repo_file(const struct apkg_options *opt, const char *name,
+                           uint8_t **out, size_t *out_len,
+                           size_t expected_size) {
   char path[APKG_MAX_PATH];
+
+  if (repo_is_https(opt))
+    return https_fetch_repo_file(opt, name, out, out_len, expected_size);
+  join_path(path, sizeof(path), opt->repo, name);
+  return read_file_all(path, out, out_len);
+}
+
+static int fetch_repo_file_to_path(const struct apkg_options *opt,
+                                   const char *name, const char *dest_path,
+                                   size_t expected_size) {
   uint8_t *buf = NULL;
   size_t len = 0;
-  join_path(path, sizeof(path), opt->repo, "index");
-  if (read_file_all(path, &buf, &len) != 0)
+  int rc;
+
+  if (fetch_repo_file(opt, name, &buf, &len, expected_size) != 0)
+    return -1;
+  rc = write_file_all(dest_path, buf, len);
+  free(buf);
+  return rc;
+}
+
+static int read_index(const struct apkg_options *opt, char **out_text) {
+  uint8_t *buf = NULL;
+  size_t len = 0;
+
+  if (fetch_repo_file(opt, "index", &buf, &len, 0) != 0)
     return -1;
   *out_text = (char *)buf;
   return 0;
@@ -786,7 +958,6 @@ static int read_index(const struct apkg_options *opt, char **out_text) {
 
 static int verify_index(const struct apkg_options *opt, const char *index_text,
                         size_t len) {
-  char sig_path[APKG_MAX_PATH];
   uint8_t *sig = NULL;
   size_t sig_len = 0;
   uint8_t pk[32];
@@ -796,8 +967,7 @@ static int verify_index(const struct apkg_options *opt, const char *index_text,
           "(--insecure-no-verify)");
     return 0;
   }
-  join_path(sig_path, sizeof(sig_path), opt->repo, "index.sig");
-  if (read_file_all(sig_path, &sig, &sig_len) != 0) {
+  if (fetch_repo_file(opt, "index.sig", &sig, &sig_len, 64) != 0) {
     warnx("cannot read index.sig");
     return -1;
   }
@@ -1072,6 +1242,37 @@ static int resolve_and_install(const struct apkg_options *opt, const char *name,
 
   (*visiting_count)--;
 
+  if (repo_is_https(opt)) {
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    uint8_t h[32];
+    char hh[65];
+    const char *tmp_path = "/tmp/apkg-fetch.apkg";
+    int rc;
+
+    mkdir_p("/tmp", 0755);
+    if (fetch_repo_file(opt, e->file, &buf, &len, (size_t)e->size) != 0) {
+      warnx("cannot fetch %s", e->file);
+      return -1;
+    }
+    atto_sha256(buf, len, h);
+    apkg_hex_encode(h, 32, hh, sizeof(hh));
+    if (strcmp(hh, e->sha256) != 0) {
+      free(buf);
+      warnx("repository package hash mismatch: %s", e->file);
+      return -1;
+    }
+    rc = write_file_all(tmp_path, buf, len);
+    free(buf);
+    if (rc != 0) {
+      warnx("cannot write %s", tmp_path);
+      return -1;
+    }
+    rc = install_from_file(opt, tmp_path, is_upgrade);
+    unlink(tmp_path);
+    return rc;
+  }
+
   join_path(pkg_path, sizeof(pkg_path), opt->repo, e->file);
   /* verify package hash from index */
   {
@@ -1340,10 +1541,12 @@ static int cmd_rollback(const struct apkg_options *opt, const char *name) {
 }
 
 static void usage(void) {
-  fprintf(stderr,
-          "usage: apkg [--root DIR] [--db DIR] [--repo DIR] [--pubkey HEX]\n"
-          "            [--pubkey-file PATH] [--insecure-no-verify]\n"
-          "            <install|remove|upgrade|list|search|rollback> [arg]\n");
+  fprintf(
+      stderr,
+      "usage: apkg [--root DIR] [--db DIR] [--repo URL|DIR] [--ca FILE]\n"
+      "            [--connect-host HOST] [--pubkey HEX] [--pubkey-file PATH]\n"
+      "            [--insecure-no-verify]\n"
+      "            <install|remove|upgrade|list|search|rollback> [arg]\n");
   exit(2);
 }
 
@@ -1357,6 +1560,7 @@ int main(int argc, char **argv) {
   opt.root = APKG_DEFAULT_ROOT;
   opt.db = APKG_DEFAULT_DB;
   opt.repo = APKG_DEFAULT_REPO;
+  opt.ca_path = APKG_DEFAULT_CA;
 
   while (i < argc && argv[i][0] == '-') {
     if (strcmp(argv[i], "--root") == 0 && i + 1 < argc) {
@@ -1365,6 +1569,10 @@ int main(int argc, char **argv) {
       opt.db = argv[++i];
     } else if (strcmp(argv[i], "--repo") == 0 && i + 1 < argc) {
       opt.repo = argv[++i];
+    } else if (strcmp(argv[i], "--ca") == 0 && i + 1 < argc) {
+      opt.ca_path = argv[++i];
+    } else if (strcmp(argv[i], "--connect-host") == 0 && i + 1 < argc) {
+      opt.connect_host = argv[++i];
     } else if (strcmp(argv[i], "--pubkey") == 0 && i + 1 < argc) {
       opt.pubkey_hex = argv[++i];
     } else if (strcmp(argv[i], "--pubkey-file") == 0 && i + 1 < argc) {

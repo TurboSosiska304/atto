@@ -457,6 +457,8 @@ int atto_https_get(const struct atto_tls_config *cfg, char *body_out,
   if (err != ATTO_TLS_OK) {
     close(fd);
     free_ta_list(&tas);
+    free(iobuf);
+    free(header);
     return err;
   }
 

@@ -141,6 +141,9 @@ jobs:
       - name: TLS check
         run: ./tools/tls-check.sh build/x86_64-debug/atto.iso
 
+      - name: apkg HTTPS check
+        run: ./tools/apkg-https-check.sh build/x86_64-debug/atto.iso
+
       - name: virtio-net check
         run: ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
 

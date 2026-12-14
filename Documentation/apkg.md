@@ -138,24 +138,39 @@ Example:
 
 Commands:
 
-    apkg [--root DIR] [--db DIR] [--repo DIR] [--pubkey HEX]
-         [--pubkey-file PATH] [--insecure-no-verify]
+    apkg [--root DIR] [--db DIR] [--repo URL|DIR] [--ca FILE]
+         [--pubkey HEX] [--pubkey-file PATH] [--insecure-no-verify]
          <install|remove|upgrade|list|search|rollback> [arg]
 
 Behaviour:
 
-- `install <name|path>` installs from a local repository name or a local
-  `.apkg` file. Dependencies are resolved from the signed local index.
+- `install <name|path>` installs from a repository name or a local `.apkg`
+  file. Dependencies are resolved from the signed index.
 - `remove <name>` removes files recorded in the local DB.
 - `upgrade [name]` upgrades one package or all installed packages.
 - `list` lists installed packages.
 - `search [pattern]` searches the signed index.
 - `rollback <name>` reinstalls the previously saved package copy when present.
 
+Repository selection:
+
+- `--repo DIR` uses a local file repository directory.
+- `--repo https://host[:port]/path` fetches repository files over HTTPS.
+- `--ca FILE` selects the PEM CA bundle for HTTPS (default:
+  `/etc/ssl/ca-bundle.pem`).
+- `--connect-host HOST` overrides the TCP/DNS connect target while keeping the
+  repository URL hostname as the TLS SNI/verification name (useful for tests or
+  split-horizon setups). It does not disable hostname verification.
+
 Safety:
 
 - signature verification is mandatory unless `--insecure-no-verify` is passed.
-  The insecure mode is for local development only and prints a warning.
+  The insecure mode is for local development only and prints a warning; it
+  does not disable TLS certificate/hostname validation.
+- HTTPS certificate and hostname validation is mandatory for `https://`
+  repositories and cannot be bypassed by `apkg` options.
+- entropy failure in the TLS stack fails closed; package fetch/install does
+  not continue without verified transport.
 - package header/manifest/tar/path/hash/signature are validated before install.
 - unsafe paths (`..`, absolute paths, backslashes, empty segments) are
   rejected.
@@ -169,14 +184,44 @@ Local DB:
   `version`, `files.list`, `package.apkg`
 - rollback copy: `/var/lib/apkg/prev/<name>.apkg`
 
-## Repository and HTTPS
+## Repository layout (HTTPS / GitHub Releases)
 
-The 0.6.0 implementation supports local file repositories and signed indexes.
-The intended production transport is HTTPS with certificate validation; that
-transport is part of the parallel TLS track and is not implemented by `apkg`
-in this change. The repository/index/package verification model is designed so
-that a future HTTPS fetch layer can download the same signed artifacts without
-changing the package format.
+The repository format is transport-agnostic: the same signed files work in a
+local directory and over HTTPS.
+
+Required files at the repository base URL:
+
+- `index` - canonical signed index (`apkg-index-v1`).
+- `index.sig` - detached Ed25519 signature over the exact `index` bytes.
+- `<name>-<version>-<arch>.apkg` - signed package files referenced by `index`.
+
+GitHub Releases hosting pattern (intended production layout):
+
+- Create one release per atto package repository snapshot, e.g. tag
+  `apkg-repo-2026-12-15` (or per OS release tag when packages move in lockstep).
+- Upload `index`, `index.sig` and every referenced `.apkg` as release assets.
+- Use the release asset base URL as `--repo`, for example:
+
+      apkg --repo https://github.com/<owner>/<repo>/releases/download/apkg-repo-2026-12-15 \
+           --ca /etc/ssl/ca-bundle.pem install hello
+
+- A "latest" channel can be represented by a stable release tag (for example
+  `apkg-repo-latest`) that is moved only after the signed index and all assets
+  are uploaded. Versioned tags remain immutable for rollback.
+- Rollback is performed by pointing `--repo` at a previous release tag, or by
+  using local `apkg rollback <name>` for the previously installed package copy.
+
+Trust model:
+
+- HTTPS transport provides certificate/hostname validation (CA bundle).
+- The signed index is verified before package selection.
+- The selected package hash is checked against the signed index.
+- The package's own Ed25519 signature and internal hashes are verified before
+  extraction.
+
+Honest status: the HTTPS repository path is tested in QEMU against a local
+HTTPS server with the atto test PKI (`tools/apkg-https-check.sh`). Publishing
+to and installing from real GitHub Releases was not executed in this change.
 
 ## Atomicity and limitations
 
@@ -191,6 +236,9 @@ changing the package format.
 - No xattrs/ACLs/hardlinks/device nodes in v1 payloads.
 - VFS gaps remain honest: hard links and xattrs are not supported by the
   package format or current VFS layer.
+- HTTPS client is GET-only (no redirects, no chunked decoding, no keep-alive).
+- Repository fetch loads the requested artifact into memory before writing a
+  temp file for install; suitable for small packages.
 
 ## Licence / provenance
 
@@ -198,3 +246,4 @@ changing the package format.
 - The tar reader is an original minimal ustar parser (no GPL tar code).
 - Host signing uses openssl as an external tool (not vendored).
 - Ed25519/SHA-256 verification uses existing in-tree atto crypto code.
+- TLS uses vendored BearSSL (MIT), see `Documentation/tls.md`.

@@ -58,7 +58,7 @@ The full shape, including the CPU/RAM scale matrix, is in
 6. A test package built from the tree, installed in QEMU over HTTPS or a local
    repository, and removed cleanly.
 
-Status (0.6/apkg, local repository slice):
+Status (0.6/apkg + 0.6/pkg-https slice):
 
 - Implemented: `.apkg` v1 format, canonical manifest/signing payload, Ed25519
   signature verification using in-tree crypto, signed local index, host
@@ -66,9 +66,18 @@ Status (0.6/apkg, local repository slice):
 - Implemented: local file repository flow, install/remove/upgrade/list/search,
   dependency resolution/conflict checks, local DB, rollback to previous saved
   package, and tampered/bad-dependency rejection tests.
-- Not implemented in this slice: TLS/HTTPS transport, CA bundle, GitHub
-  Releases publishing. HTTPS remains the parallel TLS track; the package/index
-  verification model is transport-agnostic.
+- Implemented: HTTPS repository transport in `apkg` using the TLS track API
+  (`atto_https_get`) with mandatory certificate/hostname validation, mandatory
+  index/package signature verification, and fail-closed entropy handling.
+  `apkg --repo https://... --ca /etc/ssl/ca-bundle.pem` fetches signed
+  `index`, `index.sig` and package files over HTTPS.
+- Implemented (QEMU/local test): `tools/apkg-https-check.sh` serves signed test
+  packages over a local HTTPS server with the test PKI, installs over HTTPS,
+  verifies files/DB, rejects a tampered package over HTTPS, and rejects
+  bad-certificate/wrong-hostname TLS endpoints.
+- Not executed: real GitHub Releases hosting/publishing. The documented GitHub
+  Releases layout is the intended production pattern, but this change only
+  proves the local HTTPS repository path in QEMU.
 
 ### POSIX and multiplexing
 
@@ -129,10 +138,14 @@ Known limits:
 
 ## 0.6.0 gate
 
-- [ ] TLS: HTTPS request with certificate validation against a test server;
-      no TLS timeout or certificate bypass in the package path.
-- [ ] Packages: signed `.apkg` install, dependency resolution, upgrade,
+- [~] TLS: HTTPS request with certificate validation against a test server;
+      no TLS timeout or certificate bypass in the package path. (Local QEMU
+      HTTPS server + test PKI covered by `tools/tls-check.sh` and
+      `tools/apkg-https-check.sh`; real public HTTPS endpoint not a CI gate.)
+- [~] Packages: signed `.apkg` install, dependency resolution, upgrade,
       remove, rollback; tampered package rejected; local and HTTPS repository.
+      (Local and QEMU-local HTTPS repository covered; GitHub Releases hosting
+      not executed against real GitHub.)
 - [ ] Multiplexing: epoll/poll/select over files, pipes, sockets, eventfd and
       timerfd; accept/shutdown and non-blocking semantics tested.
 - [ ] POSIX: rename, truncate, symlink/readlink, stable getdents, fsync and
