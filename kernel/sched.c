@@ -1558,7 +1558,7 @@ uint64_t task_rlimit_cur(int resource) {
 }
 
 int task_rlimit_count_proc(void) {
-  struct task *task = all_tasks;
+  struct task *task;
   uint64_t flags;
   int count = 0;
 

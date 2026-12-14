@@ -31,6 +31,8 @@ fi
 
 CC_BIN="${CC:-clang}"
 cmake -S "$src" -B "$build" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$src/cmake/x86_64-toolchain.cmake" \
+  -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_COMPILER="$CC_BIN" \
   -DATTO_TEST_AUDIO=ON \
   -DATTO_LIMINE_DIR="$limine" >/dev/null
@@ -49,7 +51,7 @@ qemu-system-x86_64 \
   -no-reboot \
   -audiodev "wav,id=snd0,path=$wav" \
   -device intel-hda \
-  -device hda-duplex,audiodev=snd0,mixer=off >/dev/null 2>&1 &
+  -device hda-output,audiodev=snd0,mixer=off >/dev/null 2>&1 &
 qpid=$!
 
 elapsed=0
