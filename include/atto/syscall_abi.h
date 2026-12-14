@@ -62,6 +62,8 @@
 #define SYS_uname 63
 #define SYS_fcntl 72
 #define SYS_fsync 74
+#define SYS_truncate 76
+#define SYS_ftruncate 77
 #define SYS_getdents 78
 #define SYS_getcwd 79
 #define SYS_chdir 80

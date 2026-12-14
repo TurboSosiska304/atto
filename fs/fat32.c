@@ -1660,6 +1660,379 @@ static int fat32_readdir_op(struct vfs_node *dir, size_t index, char *name,
   return 0;
 }
 
+static int fat32_write_dirent_preserve(struct fat32_fs *fs,
+                                       uint32_t dir_cluster, const char *name,
+                                       uint8_t attr, uint32_t first_cluster,
+                                       uint32_t size, uint16_t create_time,
+                                       uint16_t create_date, uint16_t adate,
+                                       uint16_t write_time, uint16_t write_date,
+                                       struct fat_dirent *out) {
+  uint8_t short_name[11];
+  uint8_t entry[32];
+  uint32_t needed;
+  uint32_t offset;
+  size_t name_len = strlen(name);
+  int result;
+  uint32_t lfn_count = 0;
+
+  result = fat32_make_unique_short(fs, dir_cluster, name, short_name);
+  if (result < 0)
+    return result;
+
+  if (fat_needs_lfn(name))
+    lfn_count = (uint32_t)((name_len + 12) / 13);
+  needed = lfn_count + 1;
+
+  result = fat32_dir_find_free(fs, dir_cluster, needed, &offset);
+  if (result < 0)
+    return result;
+
+  if (lfn_count > 0) {
+    uint32_t seq;
+    uint8_t checksum = fat_lfn_checksum(short_name);
+
+    for (seq = lfn_count; seq >= 1; seq--) {
+      size_t i;
+      size_t char_index = (size_t)(seq - 1) * 13U;
+      static const uint8_t off[13] = {1,  3,  5,  7,  9,  14, 16,
+                                      18, 20, 22, 24, 28, 30};
+
+      memset(entry, 0xFF, sizeof(entry));
+      entry[0] = (uint8_t)seq;
+      if (seq == lfn_count)
+        entry[0] |= 0x40U;
+      entry[11] = FAT_ATTR_LFN;
+      entry[12] = 0;
+      entry[13] = checksum;
+      entry[26] = 0;
+      entry[27] = 0;
+
+      for (i = 0; i < 13; i++) {
+        uint16_t ch = 0xFFFFU;
+        size_t idx = char_index + i;
+
+        if (idx < name_len)
+          ch = (uint8_t)name[idx];
+        else if (idx == name_len)
+          ch = 0x0000;
+        wr_le16(entry + off[i], ch);
+      }
+      result = fat32_dir_write_entry(fs, dir_cluster,
+                                     offset + (lfn_count - seq) * 32, entry);
+      if (result < 0)
+        return result;
+    }
+  }
+
+  memset(entry, 0, sizeof(entry));
+  memcpy(entry, short_name, 11);
+  entry[11] = attr;
+  {
+    uint8_t ntcase = 0;
+    bool base_has_lower = false;
+    bool base_has_upper = false;
+    bool ext_has_lower = false;
+    bool ext_has_upper = false;
+    const char *dot = NULL;
+    const char *p;
+
+    for (p = name; *p != '\0'; p++) {
+      if (*p == '.')
+        dot = p;
+    }
+    for (p = name; *p != '\0' && (dot == NULL || p < dot); p++) {
+      if (*p >= 'a' && *p <= 'z')
+        base_has_lower = true;
+      if (*p >= 'A' && *p <= 'Z')
+        base_has_upper = true;
+    }
+    if (dot != NULL) {
+      for (p = dot + 1; *p != '\0'; p++) {
+        if (*p >= 'a' && *p <= 'z')
+          ext_has_lower = true;
+        if (*p >= 'A' && *p <= 'Z')
+          ext_has_upper = true;
+      }
+    }
+    if (base_has_lower && !base_has_upper)
+      ntcase |= 0x08;
+    if (ext_has_lower && !ext_has_upper)
+      ntcase |= 0x10;
+    entry[12] = ntcase;
+  }
+  wr_le16(entry + 14, create_time);
+  wr_le16(entry + 16, create_date);
+  wr_le16(entry + 18, adate);
+  wr_le16(entry + 20, (uint16_t)((first_cluster >> 16) & 0xFFFFU));
+  wr_le16(entry + 22, write_time);
+  wr_le16(entry + 24, write_date);
+  wr_le16(entry + 26, (uint16_t)(first_cluster & 0xFFFFU));
+  wr_le32(entry + 28, size);
+  result =
+      fat32_dir_write_entry(fs, dir_cluster, offset + lfn_count * 32, entry);
+  if (result < 0)
+    return result;
+
+  if (out != NULL)
+    fat32_fill_dirent(out, entry, name, dir_cluster, offset, lfn_count + 1);
+  return 0;
+}
+
+static int fat32_update_dotdot(struct fat32_fs *fs, uint32_t dir_cluster,
+                               uint32_t parent_cluster) {
+  uint8_t entry[32];
+  int result;
+
+  result = fat32_dir_read_entry(fs, dir_cluster, 32, entry);
+  if (result < 0)
+    return result;
+  if (entry[0] != '.' || entry[1] != '.')
+    return -EIO;
+  if (parent_cluster == fs->bpb.root_cluster)
+    parent_cluster = 0;
+  wr_le16(entry + 20, (uint16_t)((parent_cluster >> 16) & 0xFFFFU));
+  wr_le16(entry + 26, (uint16_t)(parent_cluster & 0xFFFFU));
+  return fat32_dir_write_entry(fs, dir_cluster, 32, entry);
+}
+
+static bool fat32_dir_is_empty(struct fat32_fs *fs, uint32_t dir_cluster);
+
+static int fat32_rename_op(struct vfs_node *old_dir, const char *old_name,
+                           struct vfs_node *new_dir, const char *new_name) {
+  struct fat32_node *odn = fat32_node_of(old_dir);
+  struct fat32_node *ndn = fat32_node_of(new_dir);
+  struct fat_dirent src;
+  struct fat_dirent dst;
+  struct fat_dirent created;
+  int result;
+  bool same_dir;
+
+  if (odn == NULL || ndn == NULL)
+    return -EINVAL;
+  if (odn->fs != ndn->fs)
+    return -EXDEV;
+  if (old_dir->type != VFS_DIR || new_dir->type != VFS_DIR)
+    return -ENOTDIR;
+  if (!fat_name_is_valid(old_name) || !fat_name_is_valid(new_name))
+    return -EINVAL;
+  if (strcmp(old_name, ".") == 0 || strcmp(old_name, "..") == 0 ||
+      strcmp(new_name, ".") == 0 || strcmp(new_name, "..") == 0)
+    return -EINVAL;
+
+  same_dir = (odn->start_cluster == ndn->start_cluster);
+
+  result = fat32_dir_find(odn->fs, odn->start_cluster, old_name, &src);
+  if (result < 0)
+    return result;
+
+  result = fat32_dir_find(odn->fs, ndn->start_cluster, new_name, &dst);
+  if (result == 0) {
+    bool src_is_dir = (src.attr & FAT_ATTR_DIRECTORY) != 0;
+    bool dst_is_dir = (dst.attr & FAT_ATTR_DIRECTORY) != 0;
+
+    if (dst.dir_cluster == src.dir_cluster && dst.dir_offset == src.dir_offset)
+      return 0;
+    if (dst_is_dir && !src_is_dir)
+      return -EISDIR;
+    if (!dst_is_dir && src_is_dir)
+      return -ENOTDIR;
+    if (dst_is_dir) {
+      if (!fat32_dir_is_empty(odn->fs, dst.first_cluster))
+        return -ENOTEMPTY;
+    }
+
+    if (dst.first_cluster != 0 &&
+        fat32_valid_cluster(odn->fs, dst.first_cluster)) {
+      result = fat32_free_chain(odn->fs, dst.first_cluster);
+      if (result < 0)
+        return result;
+    }
+    result = fat32_dir_mark_removed(odn->fs, &dst);
+    if (result < 0)
+      return result;
+
+    {
+      uint32_t short_off = dst.dir_offset + (dst.entry_count - 1) * 32;
+      fat32_cache_remove(odn->fs, dst.dir_cluster, short_off);
+    }
+  } else if (result != -ENOENT) {
+    return result;
+  }
+
+  /* Remove old name entries. */
+  result = fat32_dir_mark_removed(odn->fs, &src);
+  if (result < 0)
+    return result;
+
+  /* Write new name with preserved metadata. */
+  result = fat32_write_dirent_preserve(
+      odn->fs, ndn->start_cluster, new_name, src.attr, src.first_cluster,
+      src.size, src.create_time, src.create_date, src.adate, src.write_time,
+      src.write_date, &created);
+  if (result < 0)
+    return result;
+
+  /* If moving a directory, update its ".." entry. */
+  if ((src.attr & FAT_ATTR_DIRECTORY) != 0 && !same_dir) {
+    result =
+        fat32_update_dotdot(odn->fs, src.first_cluster, ndn->start_cluster);
+    if (result < 0)
+      return result;
+  }
+
+  /* Update cached vnode. */
+  {
+    uint32_t old_short_off = src.dir_offset + (src.entry_count - 1) * 32;
+    struct fat32_node *cached =
+        fat32_cache_find(odn->fs, src.dir_cluster, old_short_off, false);
+
+    if (cached != NULL) {
+      cached->dir_cluster = created.dir_cluster;
+      cached->dir_offset = created.dir_offset + (created.entry_count - 1) * 32;
+      if (cached->vnode != NULL) {
+        fat_strlcpy(cached->vnode->name, new_name, sizeof(cached->vnode->name));
+        cached->vnode->parent = new_dir;
+      }
+    }
+  }
+
+  (void)same_dir;
+  return 0;
+}
+
+static int fat32_truncate_op(struct vfs_node *node, uint64_t size) {
+  struct fat32_node *fn = fat32_node_of(node);
+  struct fat32_fs *fs;
+  uint32_t old_size;
+  int result;
+
+  if (fn == NULL)
+    return -EINVAL;
+  if (node->type == VFS_DIR)
+    return -EISDIR;
+  if (size > 0xFFFFFFFFULL)
+    return -EINVAL;
+  fs = fn->fs;
+  old_size = fn->size;
+
+  if ((uint32_t)size == old_size) {
+    fn->vnode->size = fn->size;
+    return fat32_sync_node(fn);
+  }
+
+  if ((uint32_t)size < old_size) {
+    uint32_t new_size = (uint32_t)size;
+
+    if (new_size == 0) {
+      if (fn->start_cluster != 0 &&
+          fat32_valid_cluster(fs, fn->start_cluster)) {
+        result = fat32_free_chain(fs, fn->start_cluster);
+        if (result < 0)
+          return result;
+      }
+      fn->start_cluster = 0;
+    } else {
+      uint32_t last_index = (new_size - 1) / fs->bytes_per_cluster;
+      uint32_t last_cluster = 0;
+      uint32_t next = 0;
+
+      result = fat32_get_nth_cluster(fs, fn->start_cluster, last_index,
+                                     &last_cluster);
+      if (result < 0)
+        return result;
+
+      /* Zero tail in the kept cluster. */
+      {
+        uint32_t within = new_size % fs->bytes_per_cluster;
+
+        if (within != 0) {
+          uint8_t *buf = kmalloc(fs->bytes_per_cluster);
+
+          if (buf == NULL)
+            return -ENOMEM;
+          result = fat32_read_cluster(fs, last_cluster, buf);
+          if (result < 0) {
+            kfree(buf);
+            return result;
+          }
+          memset(buf + within, 0, fs->bytes_per_cluster - within);
+          result = fat32_write_cluster(fs, last_cluster, buf);
+          kfree(buf);
+          if (result < 0)
+            return result;
+        }
+      }
+
+      result = fat32_read_fat(fs, last_cluster, &next);
+      if (result < 0)
+        return result;
+      if (next < FAT32_EOC && fat32_valid_cluster(fs, next)) {
+        result = fat32_write_fat(fs, last_cluster, 0x0FFFFFFFU);
+        if (result < 0)
+          return result;
+        result = fat32_free_chain(fs, next);
+        if (result < 0)
+          return result;
+      } else if (next != 0 && next < FAT32_EOC &&
+                 !fat32_valid_cluster(fs, next)) {
+        return -EIO;
+      }
+    }
+
+    fn->size = (uint32_t)size;
+    if (fn->vnode != NULL)
+      fn->vnode->size = fn->size;
+    return fat32_sync_node(fn);
+  }
+
+  /* Grow: zero-fill [old_size, new_size). */
+  {
+    uint32_t new_size = (uint32_t)size;
+    uint32_t pos = old_size;
+
+    while (pos < new_size) {
+      uint32_t cluster_index = pos / fs->bytes_per_cluster;
+      uint32_t within = pos % fs->bytes_per_cluster;
+      uint32_t chunk = fs->bytes_per_cluster - within;
+      uint32_t cluster = 0;
+      uint8_t *buf;
+
+      if (pos + chunk > new_size)
+        chunk = new_size - pos;
+
+      result =
+          fat32_ensure_cluster(fs, &fn->start_cluster, cluster_index, &cluster);
+      if (result < 0)
+        return result;
+
+      buf = kmalloc(fs->bytes_per_cluster);
+      if (buf == NULL)
+        return -ENOMEM;
+      if (within == 0 && chunk == fs->bytes_per_cluster) {
+        memset(buf, 0, fs->bytes_per_cluster);
+      } else {
+        result = fat32_read_cluster(fs, cluster, buf);
+        if (result < 0) {
+          kfree(buf);
+          return result;
+        }
+        memset(buf + within, 0, chunk);
+      }
+      result = fat32_write_cluster(fs, cluster, buf);
+      kfree(buf);
+      if (result < 0)
+        return result;
+
+      pos += chunk;
+    }
+
+    fn->size = new_size;
+    if (fn->vnode != NULL)
+      fn->vnode->size = fn->size;
+    return fat32_sync_node(fn);
+  }
+}
+
 static bool fat32_stat_op(struct vfs_node *node, struct atto_stat *st) {
   struct fat32_node *fn = fat32_node_of(node);
 
@@ -1859,6 +2232,8 @@ static const struct vfs_ops fat32_ops = {
     .write = fat32_write_op,
     .create = fat32_create_op,
     .unlink = fat32_unlink_op,
+    .rename = fat32_rename_op,
+    .truncate = fat32_truncate_op,
     .stat = fat32_stat_op,
     .sync = fat32_sync_op,
     .readdir = fat32_readdir_op,

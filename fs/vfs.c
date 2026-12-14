@@ -219,6 +219,37 @@ static int ram_unlink(struct vfs_node *dir, const char *name) {
   return 0;
 }
 
+static int ram_truncate(struct vfs_node *node, uint64_t size) {
+  uint8_t *new_data;
+
+  if (node == NULL || node->type != VFS_FILE)
+    return -EISDIR;
+  if (node->read_only)
+    return -EROFS;
+  if (size > VFS_MAX_FILE_SIZE)
+    return -ENOSPC;
+
+  if (size == node->size)
+    return 0;
+
+  new_data = NULL;
+  if (size != 0) {
+    new_data = kmalloc((size_t)size);
+    if (new_data == NULL)
+      return -ENOMEM;
+    memset(new_data, 0, (size_t)size);
+    if (node->data != NULL && node->size != 0) {
+      size_t copy = node->size < (size_t)size ? node->size : (size_t)size;
+      memcpy(new_data, node->data, copy);
+    }
+  }
+
+  if (node->data != NULL)
+    kfree(node->data);
+  node->data = new_data;
+  node->size = (size_t)size;
+  return 0;
+}
 static int ram_rename(struct vfs_node *old_dir, const char *old_name,
                       struct vfs_node *new_dir, const char *new_name) {
   struct vfs_node *node;
@@ -301,6 +332,7 @@ static const struct vfs_ops ram_ops = {
     .create = ram_create,
     .unlink = ram_unlink,
     .rename = ram_rename,
+    .truncate = ram_truncate,
     .stat = ram_stat,
     .destroy = ram_destroy,
 };
@@ -643,6 +675,21 @@ int vfs_write(struct vfs_node *node, const void *buffer, size_t size,
     return -EIO;
 
   return node->ops->write(node, buffer, size, offset);
+}
+
+int vfs_truncate(struct vfs_node *node, uint64_t size) {
+  if (node == NULL)
+    return -EINVAL;
+  if (node->type == VFS_DIR)
+    return -EISDIR;
+  if (node->type != VFS_FILE)
+    return -EINVAL;
+  if (node->read_only)
+    return -EROFS;
+  if (node->ops == NULL || node->ops->truncate == NULL)
+    return -ENOSYS;
+
+  return node->ops->truncate(node, size);
 }
 
 void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,

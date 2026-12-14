@@ -50,6 +50,9 @@
 #define SYS_fsync 74
 #define SYS_getcwd 79
 #define SYS_chdir 80
+#define SYS_truncate 76
+#define SYS_ftruncate 77
+#define SYS_rename 82
 #define SYS_mkdir 83
 #define SYS_unlink 87
 #define SYS_getdents64 217
@@ -327,6 +330,18 @@ int mkdir(const char *path, unsigned int mode) {
 
 int unlink(const char *path) {
   return (int)syscall1(SYS_unlink, (long)path);
+}
+
+int rename(const char *old_path, const char *new_path) {
+  return (int)syscall2(SYS_rename, (long)old_path, (long)new_path);
+}
+
+int truncate(const char *path, long length) {
+  return (int)syscall2(SYS_truncate, (long)path, length);
+}
+
+int ftruncate(int fd, long length) {
+  return (int)syscall2(SYS_ftruncate, (long)fd, length);
 }
 
 int stat(const char *path, struct stat *buf) {

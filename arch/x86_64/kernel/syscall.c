@@ -903,6 +903,40 @@ static int64_t syscall_rename(const char *old_path, const char *new_path) {
   return vfs_rename(old_kernel, new_kernel);
 }
 
+static int64_t syscall_truncate(const char *path, int64_t length) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct vfs_node *node;
+
+  if (length < 0)
+    return -EINVAL;
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+
+  node = vfs_lookup(kernel_path);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->type == VFS_DIR)
+    return -EISDIR;
+  return vfs_truncate(node, (uint64_t)length);
+}
+
+static int64_t syscall_ftruncate(uint64_t fd, int64_t length) {
+  struct file *file = task_get_file((int)fd);
+
+  if (length < 0)
+    return -EINVAL;
+  if (file == NULL)
+    return -EBADF;
+  if (file->type != FILE_VFS || file->node == NULL)
+    return -EINVAL;
+  if (file->node->type == VFS_DIR)
+    return -EISDIR;
+  return vfs_truncate(file->node, (uint64_t)length);
+}
+
 static int64_t syscall_unlink(const char *path) {
   char user_path[128];
   char kernel_path[PATH_BUFFER_SIZE];
@@ -3208,6 +3242,12 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_fsync:
     (void)frame->arg1;
     ret = vfs_sync();
+    break;
+  case SYS_truncate:
+    ret = syscall_truncate((const char *)frame->arg1, (int64_t)frame->arg2);
+    break;
+  case SYS_ftruncate:
+    ret = syscall_ftruncate(frame->arg1, (int64_t)frame->arg2);
     break;
   case SYS_getdents:
   case SYS_getdents64:
