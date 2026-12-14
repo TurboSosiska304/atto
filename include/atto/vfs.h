@@ -115,7 +115,7 @@ bool vfs_set_readonly_data(struct vfs_node *node, const void *data,
 void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
                       uint32_t gid);
 bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
-                uint32_t flags);
+                uint64_t caps, uint32_t flags);
 bool vfs_stat(const char *path, struct atto_stat *result);
 int vfs_unlink(const char *path);
 const void *vfs_data(const struct vfs_node *node);

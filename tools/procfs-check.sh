@@ -35,6 +35,7 @@ for marker in \
   "atto: procfs mounted at /proc" \
   "proc meminfo ok" \
   "proc mounts ok" \
+  "proc pagecache ok" \
   "proc status ok" \
   "proc cmdline ok" \
   "proc readdir ok" \

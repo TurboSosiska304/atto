@@ -13,6 +13,7 @@
 #define SYS_poll 7
 #define SYS_mmap 9
 #define SYS_munmap 11
+#define SYS_msync 26
 #define SYS_brk 12
 #define SYS_rt_sigaction 13
 #define SYS_rt_sigprocmask 14
@@ -52,20 +53,27 @@
 #define SYS_mkdir 83
 #define SYS_unlink 87
 #define SYS_getdents64 217
+#define SYS_getrlimit 97
 #define SYS_getuid 102
+#define SYS_getgid 104
 #define SYS_setuid 105
+#define SYS_setgid 106
+#define SYS_geteuid 107
+#define SYS_getegid 108
 #define SYS_getppid 110
 #define SYS_setpgid 109
 #define SYS_getpgid 121
 #define SYS_getpgrp 111
 #define SYS_setsid 112
 #define SYS_getsid 124
+#define SYS_setrlimit 160
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
 #define SYS_futex 202
 #define SYS_set_tid_address 218
 #define SYS_clock_gettime 228
 #define SYS_exit_group 231
+#define SYS_prlimit64 302
 #define SYS_getrandom 318
 
 #define SYS_atto_dns_resolve 500
@@ -75,6 +83,9 @@
 #define SYS_atto_net_inject_ra 506
 #define SYS_atto_dhcp 502
 #define SYS_atto_wifi 503
+#define SYS_atto_capget 507
+#define SYS_atto_capset 508
+#define SYS_atto_setfcap 509
 
 static inline long syscall0(long n) {
   long ret;
@@ -244,8 +255,50 @@ int getuid(void) {
   return (int)syscall0(SYS_getuid);
 }
 
+int geteuid(void) {
+  return (int)syscall0(SYS_geteuid);
+}
+
+int getgid(void) {
+  return (int)syscall0(SYS_getgid);
+}
+
+int getegid(void) {
+  return (int)syscall0(SYS_getegid);
+}
+
 int setuid(unsigned int uid) {
   return (int)syscall1(SYS_setuid, (long)uid);
+}
+
+int setgid(unsigned int gid) {
+  return (int)syscall1(SYS_setgid, (long)gid);
+}
+
+int atto_capget(struct atto_cap_set *caps) {
+  return (int)syscall1(SYS_atto_capget, (long)caps);
+}
+
+int atto_capset(const struct atto_cap_set *caps) {
+  return (int)syscall1(SYS_atto_capset, (long)caps);
+}
+
+int atto_setfcap(const char *path, const struct atto_cap_set *caps) {
+  return (int)syscall2(SYS_atto_setfcap, (long)path, (long)caps);
+}
+
+int getrlimit(int resource, struct rlimit *rlim) {
+  return (int)syscall2(SYS_getrlimit, (long)resource, (long)rlim);
+}
+
+int setrlimit(int resource, const struct rlimit *rlim) {
+  return (int)syscall2(SYS_setrlimit, (long)resource, (long)rlim);
+}
+
+int prlimit64(int pid, int resource, const struct rlimit *new_limit,
+              struct rlimit *old_limit) {
+  return (int)syscall4(SYS_prlimit64, (long)pid, (long)resource,
+                       (long)new_limit, (long)old_limit);
 }
 
 int pipe(int fds[2]) {
@@ -503,6 +556,10 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
 
 int munmap(void *addr, size_t length) {
   return (int)syscall2(SYS_munmap, (long)addr, (long)length);
+}
+
+int msync(void *addr, size_t length, int flags) {
+  return (int)syscall3(SYS_msync, (long)addr, (long)length, (long)flags);
 }
 
 int brk(void *addr) {

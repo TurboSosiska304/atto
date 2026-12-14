@@ -908,6 +908,27 @@ void ao_list_modules(void) {
   }
 }
 
+size_t ao_collect_info(struct ao_module_info *out, size_t max) {
+  struct ao_module *m = ao_modules;
+  size_t count = 0;
+
+  if (out == NULL || max == 0) {
+    return 0;
+  }
+  while (m != NULL && count < max) {
+    memset(&out[count], 0, sizeof(out[count]));
+    memcpy(out[count].name, m->name, sizeof(out[count].name) - 1);
+    out[count].name[sizeof(out[count].name) - 1] = '\0';
+    out[count].version_major = m->version_major;
+    out[count].version_minor = m->version_minor;
+    out[count].version_patch = m->version_patch;
+    out[count].refcount = m->refcount;
+    count++;
+    m = m->next;
+  }
+  return count;
+}
+
 int ao_unload_module(const char *name) {
   struct ao_module **pp = &ao_modules;
   struct ao_module *m;

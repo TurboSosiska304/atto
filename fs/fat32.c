@@ -6,6 +6,8 @@
 #include <atto/errno.h>
 #include <atto/fat32.h>
 #include <atto/fs.h>
+#include <atto/page_cache.h>
+#include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -1409,17 +1411,13 @@ static int fat32_sync_node(struct fat32_node *fn) {
   return fat32_dir_write_entry(fn->fs, fn->dir_cluster, fn->dir_offset, entry);
 }
 
-static int fat32_read_op(struct vfs_node *node, void *buffer, size_t size,
-                         size_t offset) {
-  struct fat32_node *fn = fat32_node_of(node);
-  struct fat32_fs *fs;
+static int fat32_file_read(struct fat32_node *fn, void *buffer, size_t size,
+                           size_t offset) {
+  struct fat32_fs *fs = fn->fs;
   uint8_t *out = (uint8_t *)buffer;
   size_t remaining;
   size_t copied = 0;
 
-  if (fn == NULL)
-    return -EINVAL;
-  fs = fn->fs;
   if (offset >= fn->size || size == 0)
     return 0;
   if (size > fn->size - offset)
@@ -1456,8 +1454,96 @@ static int fat32_read_op(struct vfs_node *node, void *buffer, size_t size,
     offset += chunk;
     remaining -= chunk;
   }
-
   return (int)copied;
+}
+
+static int fat32_cache_load(void *context, const void *owner, uint64_t index,
+                            void *page) {
+  struct fat32_node *fn = context;
+  int result;
+
+  (void)owner;
+  result = fat32_file_read(fn, page, ATTO_PAGE_SIZE, index * ATTO_PAGE_SIZE);
+  return result < 0 ? result : 0;
+}
+
+static int fat32_read_op(struct vfs_node *node, void *buffer, size_t size,
+                         size_t offset) {
+  struct fat32_node *fn = fat32_node_of(node);
+  struct page_cache *cache;
+  size_t done = 0;
+
+  if (fn == NULL)
+    return -EINVAL;
+  if (offset >= fn->size || size == 0)
+    return 0;
+  if (size > fn->size - offset)
+    size = fn->size - offset;
+
+  cache = page_cache_kernel();
+  if (cache == NULL)
+    return fat32_file_read(fn, buffer, size, offset);
+
+  while (done < size) {
+    size_t file_offset = offset + done;
+    uint64_t page_index = file_offset / ATTO_PAGE_SIZE;
+    size_t in_page = file_offset % ATTO_PAGE_SIZE;
+    size_t chunk = ATTO_PAGE_SIZE - in_page;
+    struct page_cache_page *page;
+    const uint8_t *data;
+
+    if (chunk > size - done)
+      chunk = size - done;
+
+    {
+      int error = 0;
+
+      page = page_cache_get_page(cache, node, page_index, fat32_cache_load, fn,
+                                 &error);
+      if (page == NULL)
+        return done > 0 ? (int)done : error;
+    }
+
+    data = page_cache_map(cache, page);
+    if (data == NULL) {
+      page_cache_put(cache, page);
+      return done > 0 ? (int)done : -EIO;
+    }
+    memcpy((uint8_t *)buffer + done, data + in_page, chunk);
+    page_cache_put(cache, page);
+    done += chunk;
+  }
+  return (int)done;
+}
+
+static void fat32_cache_update(struct vfs_node *node, const void *buffer,
+                               size_t size, size_t offset) {
+  struct page_cache *cache = page_cache_kernel();
+  size_t done = 0;
+
+  if (cache == NULL)
+    return;
+  while (done < size) {
+    size_t file_offset = offset + done;
+    uint64_t page_index = file_offset / ATTO_PAGE_SIZE;
+    size_t in_page = file_offset % ATTO_PAGE_SIZE;
+    size_t chunk = ATTO_PAGE_SIZE - in_page;
+    struct page_cache_page *page;
+    uint8_t *data;
+
+    if (chunk > size - done)
+      chunk = size - done;
+    page = page_cache_lookup(cache, node, page_index);
+    if (page != NULL) {
+      data = page_cache_map(cache, page);
+      if (data != NULL) {
+        memcpy(data + in_page, (const uint8_t *)buffer + done, chunk);
+        page->dirty = false;
+      }
+      page_cache_put(cache, page);
+    }
+    done += chunk;
+  }
 }
 
 static int fat32_write_op(struct vfs_node *node, const void *buffer,
@@ -1468,6 +1554,8 @@ static int fat32_write_op(struct vfs_node *node, const void *buffer,
   size_t remaining;
   size_t copied = 0;
   uint64_t end;
+  size_t start_offset = offset;
+  size_t total_size = size;
 
   if (fn == NULL)
     return -EINVAL;
@@ -1523,6 +1611,7 @@ static int fat32_write_op(struct vfs_node *node, const void *buffer,
     if (result < 0)
       return (copied > 0) ? (int)copied : result;
   }
+  fat32_cache_update(node, buffer, total_size, start_offset);
   return (int)copied;
 }
 
@@ -1755,8 +1844,11 @@ static int fat32_sync_op(struct vfs_node *node) {
 }
 
 static void fat32_destroy_op(struct vfs_node *node) {
+  struct page_cache *cache = page_cache_kernel();
+
   /* node->private_data is owned by cache; do not free here. */
-  (void)node;
+  if (cache != NULL)
+    page_cache_invalidate_owner(cache, node);
 }
 
 static const struct vfs_ops fat32_ops = {

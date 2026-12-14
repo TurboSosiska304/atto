@@ -16,6 +16,7 @@
  */
 
 #include <atto/errno.h>
+#include <atto/page_cache.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/procfs.h>
@@ -38,6 +39,7 @@ enum proc_kind {
   PROC_CMDLINE,
   PROC_MEMINFO,
   PROC_MOUNTS,
+  PROC_PAGECACHE,
 };
 
 struct proc_node {
@@ -154,6 +156,24 @@ static int proc_render(struct proc_node *info, char *buffer, size_t capacity) {
     text.length = strlen(buffer);
     text.capacity = capacity;
     break;
+  case PROC_PAGECACHE: {
+    struct page_cache *cache = page_cache_kernel();
+    struct page_cache_stats stats;
+
+    if (cache == NULL) {
+      text_put(&text, "enabled: 0\n");
+      break;
+    }
+    page_cache_get_stats(cache, &stats);
+    text_put(&text, "enabled: 1\n");
+    text_kv(&text, "Pages", page_cache_count(cache));
+    text_kv(&text, "Hits", stats.hits);
+    text_kv(&text, "Misses", stats.misses);
+    text_kv(&text, "Insertions", stats.insertions);
+    text_kv(&text, "Evictions", stats.evictions);
+    text_kv(&text, "Flushes", stats.flushes);
+    break;
+  }
   default:
     return -EISDIR;
   }
@@ -293,6 +313,8 @@ static struct vfs_node *proc_lookup(struct vfs_node *dir, const char *name,
       node = proc_node_create(PROC_MEMINFO, 0, name, length);
     } else if (length == 6 && memcmp(name, "mounts", 6) == 0) {
       node = proc_node_create(PROC_MOUNTS, 0, name, length);
+    } else if (length == 9 && memcmp(name, "pagecache", 9) == 0) {
+      node = proc_node_create(PROC_PAGECACHE, 0, name, length);
     } else if (parse_pid(name, length, &pid) && proc_task_exists(pid)) {
       if (pid_name(pid, buffer, sizeof(buffer)) == NULL)
         return NULL;
@@ -377,10 +399,15 @@ static int proc_readdir(struct vfs_node *dir, size_t index, char *name,
       *type = VFS_FILE;
       return 0;
     }
+    if (index == 3) {
+      memcpy(name, "pagecache", 10);
+      *type = VFS_FILE;
+      return 0;
+    }
     count = task_collect_info(tasks, PROC_MAX_TASKS);
-    if (index - 3 >= count)
+    if (index - 4 >= count)
       return -ENOENT;
-    if (pid_name(tasks[index - 3].pid, name, name_size) == NULL)
+    if (pid_name(tasks[index - 4].pid, name, name_size) == NULL)
       return -ENOENT;
     *type = VFS_DIR;
     return 0;

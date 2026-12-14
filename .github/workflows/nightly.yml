@@ -176,6 +176,12 @@ jobs:
       - name: Debug procfs check
         run: ./tools/procfs-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug page cache check
+        run: ./tools/page-cache-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug debugfs check
+        run: ./tools/debugfs-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug dynamic userland check
         run: ./tools/dyn-userland-check.sh build/x86_64-debug/atto.iso
 

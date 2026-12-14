@@ -17,9 +17,9 @@
 #ifdef CONFIG_ATTO_IWLWIFI
 #include <atto/iwl8265.h>
 #endif
+#include <atto/debugfs.h>
 #include <atto/ext2.h>
 #include <atto/fs.h>
-#include <atto/procfs.h>
 #include <atto/gdt.h>
 #include <atto/i2c_hid.h>
 #include <atto/i915.h>
@@ -29,12 +29,14 @@
 #include <atto/lapic.h>
 #include <atto/net.h>
 #include <atto/nvme.h>
+#include <atto/page_cache.h>
 #include <atto/paging.h>
 #include <atto/panic.h>
 #include <atto/partition.h>
 #include <atto/pci.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/procfs.h>
 #include <atto/ps2.h>
 #include <atto/ps2_mouse.h>
 #include <atto/sched.h>
@@ -47,6 +49,7 @@
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
 #include <atto/virtio_net.h>
+#include <atto/workqueue.h>
 #ifdef CONFIG_ATTO_WIFI_SIM
 #include <atto/wifi_sim.h>
 #endif
@@ -224,6 +227,8 @@ void kernel_main(const struct boot_info *info) {
   }
 
   slab_init();
+  if (!page_cache_kernel_init())
+    printk("atto: page cache disabled (no memory)\n");
   {
     void *objects[300];
     size_t index;
@@ -394,6 +399,14 @@ void kernel_main(const struct boot_info *info) {
     (void)vfs_create("/proc", VFS_DIR);
   (void)procfs_mount("/proc");
 
+  if (vfs_lookup("/sys") == NULL)
+    (void)vfs_create("/sys", VFS_DIR);
+  if (vfs_lookup("/sys/kernel") == NULL)
+    (void)vfs_create("/sys/kernel", VFS_DIR);
+  if (vfs_lookup("/sys/kernel/debug") == NULL)
+    (void)vfs_create("/sys/kernel/debug", VFS_DIR);
+  (void)debugfs_mount("/sys/kernel/debug");
+
   if (vfs_lookup("/mnt") == NULL)
     (void)vfs_create("/mnt", VFS_DIR);
   {
@@ -407,6 +420,10 @@ void kernel_main(const struct boot_info *info) {
 
   printk("atto: sched init\n");
   sched_init();
+  if (!workqueue_init())
+    printk("atto: workqueue disabled\n");
+  else if (!workqueue_selftest())
+    printk("atto: workqueue self-test FAILED\n");
   printk("atto: smp init\n");
   if (lapic_available)
     smp_init(info);

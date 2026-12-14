@@ -38,11 +38,14 @@ add_executable(atto-unit-tests
   test_crypto.c
   test_ed25519.c
   test_ao_modinfo.c
+  test_debugfs.c
   test_wpa.c
   test_ldso_util.c
   test_wifi_sim.c
   test_aslr.c
   test_wl_proto.c
+  test_page_cache.c
+  test_security.c
   ${ATTO_ROOT}/drivers/net/wifi_sim_proto.c
   ${ATTO_ROOT}/crypto/sha1.c
   ${ATTO_ROOT}/crypto/sha256.c
@@ -57,6 +60,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/lib/ldso_util.c
   ${ATTO_ROOT}/lib/aslr.c
   ${ATTO_ROOT}/mm/page_ref.c
+  ${ATTO_ROOT}/mm/page_cache.c
   ${ATTO_ROOT}/net/checksum.c
   ${ATTO_ROOT}/drivers/net/iwlwifi/iwl8265_fw.c
   ${ATTO_ROOT}/drivers/i2c/hid_report.c
@@ -67,6 +71,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/block/partition_parse.c
   ${ATTO_ROOT}/fs/ext2_bitmap.c
   ${ATTO_ROOT}/fs/iso9660_parse.c
+  ${ATTO_ROOT}/fs/debugfs_parse.c
 )
 
 target_include_directories(atto-unit-tests PRIVATE

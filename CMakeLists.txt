@@ -165,6 +165,8 @@ add_executable(atto.elf
   fs/fat32.c
   fs/fs.c
   fs/procfs.c
+  fs/debugfs.c
+  fs/debugfs_parse.c
   fs/ext2_bitmap.c
   fs/iso9660.c
   fs/iso9660_parse.c
@@ -192,8 +194,11 @@ add_executable(atto.elf
   net/udp6.c
   init/main.c
   kernel/panic.c
+  kernel/capability.c
+  kernel/stack_protector.c
   kernel/sched.c
   kernel/printk.c
+  kernel/workqueue.c
   lib/string.c
   lib/aslr.c
   lib/ao_modinfo.c
@@ -212,6 +217,9 @@ add_executable(atto.elf
   mm/page_ref.c
   mm/phys.c
   mm/slab.c
+  mm/page_cache.c
+  mm/page_cache_kernel.c
+  mm/vma.c
 )
 
 if(ATTO_RUST_NET80211)
@@ -286,7 +294,7 @@ target_include_directories(atto.elf PRIVATE
 target_compile_options(atto.elf PRIVATE
   -ffreestanding
   -fno-builtin
-  -fno-stack-protector
+  -fstack-protector-strong
   -fPIE
   -fvisibility=hidden
   -fno-omit-frame-pointer
@@ -417,9 +425,11 @@ set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
+set(ATTO_DEBUGFSTEST_ELF "${CMAKE_BINARY_DIR}/debugfstest.elf")
 set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
 set(ATTO_KMSTEST_ELF "${CMAKE_BINARY_DIR}/kmstest.elf")
+set(ATTO_CACHETEST_ELF "${CMAKE_BINARY_DIR}/cachetest.elf")
 set(ATTO_FSCK_MSDOSFS_TEST_ELF "${CMAKE_BINARY_DIR}/fsck_msdosfs_test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
@@ -434,7 +444,9 @@ set(ATTO_DNSTEST_ELF "${CMAKE_BINARY_DIR}/dnstest.elf")
 set(ATTO_POSIXTEST_ELF "${CMAKE_BINARY_DIR}/posixtest.elf")
 set(ATTO_PTHREADTEST_ELF "${CMAKE_BINARY_DIR}/pthreadtest.elf")
 set(ATTO_ABITEST_ELF "${CMAKE_BINARY_DIR}/abitest.elf")
+set(ATTO_SECURITYTEST_ELF "${CMAKE_BINARY_DIR}/securitytest.elf")
 set(ATTO_MMAPFILE_ELF "${CMAKE_BINARY_DIR}/mmapfile.elf")
+set(ATTO_MMAPFAULT_ELF "${CMAKE_BINARY_DIR}/mmapfault.elf")
 set(ATTO_PIETEST_ELF "${CMAKE_BINARY_DIR}/pietest.elf")
 set(ATTO_INTERPSTUB_ELF "${CMAKE_BINARY_DIR}/interpstub.elf")
 set(ATTO_INTERPMAIN_ELF "${CMAKE_BINARY_DIR}/interpmain.elf")
@@ -1041,6 +1053,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_DEBUGFSTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_DEBUGFSTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/debugfstest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/debugfstest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user debugfstest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_ISOTEST_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1097,6 +1124,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user fsck_msdosfs_test"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_CACHETEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_CACHETEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/cachetest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/cachetest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user cachetest"
   VERBATIM
 )
 
@@ -1296,6 +1338,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_SECURITYTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SECURITYTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/securitytest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/securitytest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user securitytest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_MMAPFILE_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1307,6 +1364,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user mmapfile"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_MMAPFAULT_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_MMAPFAULT_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/mmapfault.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/mmapfault.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user mmapfault"
   VERBATIM
 )
 
@@ -1540,6 +1612,9 @@ add_custom_command(
           "${ATTO_PROCTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/proctest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_DEBUGFSTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/debugfstest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/isotest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1548,6 +1623,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_KMSTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/kmstest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_CACHETEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/cachetest"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/fsck_msdosfs_test"
@@ -1591,8 +1669,14 @@ add_custom_command(
           "${ATTO_ABITEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/abitest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SECURITYTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/securitytest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_MMAPFILE_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/mmapfile"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MMAPFAULT_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/mmapfault"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PIETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/pietest"
@@ -1700,9 +1784,12 @@ add_custom_command(
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_PROCTEST_ELF}"
+          "${ATTO_DEBUGFSTEST_ELF}"
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_KMSTEST_ELF}"
+          "${ATTO_CACHETEST_ELF}"
+          "${ATTO_SECURITYTEST_ELF}"
           "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
           "${ATTO_PING_ELF}"
           "${ATTO_UDPECHO_ELF}"
@@ -1718,6 +1805,7 @@ add_custom_command(
           "${ATTO_PTHREADTEST_ELF}"
           "${ATTO_ABITEST_ELF}"
           "${ATTO_MMAPFILE_ELF}"
+          "${ATTO_MMAPFAULT_ELF}"
           "${ATTO_PIETEST_ELF}"
           "${ATTO_INTERPSTUB_ELF}"
           "${ATTO_INTERPMAIN_ELF}"

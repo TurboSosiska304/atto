@@ -130,10 +130,27 @@ void test_wl_msg_string_padding(void);
 void test_wl_msg_finish_size(void);
 void test_wl_msg_bounds(void);
 void test_wl_read_helpers(void);
+void test_page_cache_init(void);
+void test_page_cache_hit_miss(void);
+void test_page_cache_eviction_lru(void);
+void test_page_cache_dirty_not_evicted(void);
+void test_page_cache_flush(void);
+void test_page_cache_invalidate(void);
+void test_page_cache_invalidate_owner(void);
+void test_page_cache_invalidate_dirty(void);
+void test_page_cache_get_page(void);
+void test_page_cache_duplicate_insert(void);
 void test_aslr_prng_deterministic(void);
 void test_aslr_prng_nonzero(void);
 void test_aslr_layout_aligned_and_in_range(void);
 void test_aslr_layout_fallback_on_zero_seed(void);
+
+void test_debugfs_root_lookup(void);
+void test_debugfs_file_lookup(void);
+void test_debugfs_lookup_rejects_unknown(void);
+void test_cap_bits(void);
+void test_cap_bounding_set(void);
+void test_rlimit_constants(void);
 
 int main(void) {
   RUN_TEST(test_strlen_basic);
@@ -161,6 +178,9 @@ int main(void) {
   RUN_TEST(test_crypto);
   RUN_TEST(test_ed25519);
   RUN_TEST(test_ao_modinfo);
+  RUN_TEST(test_debugfs_root_lookup);
+  RUN_TEST(test_debugfs_file_lookup);
+  RUN_TEST(test_debugfs_lookup_rejects_unknown);
   RUN_TEST(test_wpa);
   RUN_TEST(test_wifi_sim);
   RUN_TEST(test_wl_msg_header);
@@ -169,6 +189,16 @@ int main(void) {
   RUN_TEST(test_wl_msg_finish_size);
   RUN_TEST(test_wl_msg_bounds);
   RUN_TEST(test_wl_read_helpers);
+  RUN_TEST(test_page_cache_init);
+  RUN_TEST(test_page_cache_hit_miss);
+  RUN_TEST(test_page_cache_eviction_lru);
+  RUN_TEST(test_page_cache_dirty_not_evicted);
+  RUN_TEST(test_page_cache_flush);
+  RUN_TEST(test_page_cache_invalidate);
+  RUN_TEST(test_page_cache_invalidate_owner);
+  RUN_TEST(test_page_cache_invalidate_dirty);
+  RUN_TEST(test_page_cache_get_page);
+  RUN_TEST(test_page_cache_duplicate_insert);
 
   RUN_TEST(test_iwl_fw_header_only);
   RUN_TEST(test_iwl_fw_tlvs);
@@ -260,6 +290,10 @@ int main(void) {
   RUN_TEST(test_aslr_prng_nonzero);
   RUN_TEST(test_aslr_layout_aligned_and_in_range);
   RUN_TEST(test_aslr_layout_fallback_on_zero_seed);
+
+  RUN_TEST(test_cap_bits);
+  RUN_TEST(test_cap_bounding_set);
+  RUN_TEST(test_rlimit_constants);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {

@@ -5,8 +5,10 @@
 #pragma once
 
 #include <atto/compiler.h>
+#include <atto/rlimit.h>
 #include <atto/user_arch.h>
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -42,10 +44,26 @@ int sched_sleep_until(uint64_t deadline_ticks);
 
 void task_set_current_cr3(uint64_t cr3);
 uint64_t task_current_cr3(void);
+struct task_mm *task_current_mm(void);
 uint32_t task_current_pid(void);
 uint32_t task_current_tid(void);
 uint32_t task_current_uid(void);
 uint32_t task_current_gid(void);
+uint64_t task_current_cap_effective(void);
+uint64_t task_current_cap_permitted(void);
+uint64_t task_current_cap_inheritable(void);
+bool task_current_has_cap(unsigned int cap);
+void task_current_get_caps(uint64_t *effective, uint64_t *permitted,
+                           uint64_t *inheritable);
+int task_current_set_caps(uint64_t effective, uint64_t permitted,
+                          uint64_t inheritable);
+void task_exec_apply_caps(uint64_t effective, uint64_t permitted,
+                          uint64_t inheritable);
+int task_rlimit_get(int resource, struct atto_rlimit *out);
+int task_rlimit_set(int resource, const struct atto_rlimit *lim);
+uint64_t task_rlimit_cur(int resource);
+int task_rlimit_count_proc(void);
+int task_current_setgid(uint32_t gid);
 uint32_t task_pid(const struct task *task);
 uint32_t task_tid(const struct task *task);
 

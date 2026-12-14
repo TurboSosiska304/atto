@@ -6,6 +6,8 @@
 #include <atto/errno.h>
 #include <atto/fs.h>
 #include <atto/iso9660.h>
+#include <atto/page_cache.h>
+#include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/slab.h>
 #include <atto/string.h>
@@ -265,34 +267,82 @@ static struct vfs_node *iso9660_lookup_op(struct vfs_node *dir,
   return NULL;
 }
 
+static int iso9660_file_read(struct iso9660_node *in, void *buffer, size_t size,
+                             size_t offset) {
+  uint64_t avail;
+  uint64_t start;
+
+  if (offset >= in->data_len)
+    return 0;
+  if (!iso9660_valid_extent(in->fs, in->extent_lba, in->data_len))
+    return -EIO;
+  avail = (uint64_t)in->data_len - (uint64_t)offset;
+  if ((uint64_t)size > avail)
+    size = (size_t)avail;
+  start = (uint64_t)in->extent_lba * (uint64_t)in->fs->block_size +
+          (uint64_t)offset;
+  return iso9660_read_bytes(in->fs, start, buffer, size);
+}
+
+static int iso9660_cache_load(void *context, const void *owner, uint64_t index,
+                              void *page) {
+  struct iso9660_node *in = context;
+  int result;
+
+  (void)owner;
+  result = iso9660_file_read(in, page, ATTO_PAGE_SIZE, index * ATTO_PAGE_SIZE);
+  return result < 0 ? result : 0;
+}
+
 static int iso9660_read_op(struct vfs_node *node, void *buffer, size_t size,
                            size_t offset) {
   struct iso9660_node *in = iso9660_node_of(node);
-  uint64_t avail;
-  uint64_t start;
-  int result;
+  struct page_cache *cache;
+  size_t done = 0;
 
   if (in == NULL)
     return -EINVAL;
   if (in->is_dir)
     return -EISDIR;
-  if (size == 0)
+  if (size == 0 || offset >= in->data_len)
     return 0;
-  if (offset >= in->data_len)
-    return 0;
-  if (!iso9660_valid_extent(in->fs, in->extent_lba, in->data_len))
-    return -EIO;
+  if ((uint64_t)size > (uint64_t)in->data_len - (uint64_t)offset)
+    size = (size_t)((uint64_t)in->data_len - (uint64_t)offset);
 
-  avail = (uint64_t)in->data_len - (uint64_t)offset;
-  if ((uint64_t)size > avail)
-    size = (size_t)avail;
+  cache = page_cache_kernel();
+  if (cache == NULL)
+    return iso9660_file_read(in, buffer, size, offset);
 
-  start = (uint64_t)in->extent_lba * (uint64_t)in->fs->block_size +
-          (uint64_t)offset;
-  result = iso9660_read_bytes(in->fs, start, buffer, size);
-  if (result < 0)
-    return result;
-  return result;
+  while (done < size) {
+    size_t file_offset = offset + done;
+    uint64_t page_index = file_offset / ATTO_PAGE_SIZE;
+    size_t in_page = file_offset % ATTO_PAGE_SIZE;
+    size_t chunk = ATTO_PAGE_SIZE - in_page;
+    struct page_cache_page *page;
+    const uint8_t *data;
+
+    if (chunk > size - done)
+      chunk = size - done;
+
+    {
+      int error = 0;
+
+      page = page_cache_get_page(cache, node, page_index, iso9660_cache_load,
+                                 in, &error);
+      if (page == NULL)
+        return done > 0 ? (int)done : error;
+    }
+
+    data = page_cache_map(cache, page);
+    if (data == NULL) {
+      page_cache_put(cache, page);
+      return done > 0 ? (int)done : -EIO;
+    }
+    memcpy((uint8_t *)buffer + done, data + in_page, chunk);
+    page_cache_put(cache, page);
+    done += chunk;
+  }
+  return (int)done;
 }
 
 static bool iso9660_stat_op(struct vfs_node *node, struct atto_stat *result) {
@@ -340,6 +390,12 @@ static void iso9660_destroy_op(struct vfs_node *node) {
 
   if (in == NULL)
     return;
+  {
+    struct page_cache *cache = page_cache_kernel();
+
+    if (cache != NULL)
+      page_cache_invalidate_owner(cache, node);
+  }
   kfree(in);
   node->private_data = NULL;
 }

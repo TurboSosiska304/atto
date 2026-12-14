@@ -185,7 +185,11 @@ int getpid(void);
 int getppid(void);
 int gettid(void);
 int getuid(void);
+int geteuid(void);
+int getgid(void);
+int getegid(void);
 int setuid(unsigned int uid);
+int setgid(unsigned int gid);
 int pipe(int fds[2]);
 int dup(int oldfd);
 int dup2(int oldfd, int newfd);
@@ -251,6 +255,52 @@ int dns_resolve6(const char *name, uint8_t address[16]);
 #define ATTO_WIFI_CMD_DIAG 2
 #define ATTO_WIFI_CMD_PATH 3
 int atto_wifi(int cmd);
+
+#define ATTO_CAP_CHOWN 0
+#define ATTO_CAP_DAC_OVERRIDE 1
+#define ATTO_CAP_DAC_READ_SEARCH 2
+#define ATTO_CAP_FOWNER 3
+#define ATTO_CAP_KILL 5
+#define ATTO_CAP_SETGID 6
+#define ATTO_CAP_SETUID 7
+#define ATTO_CAP_NET_ADMIN 12
+#define ATTO_CAP_SYS_MODULE 16
+#define ATTO_CAP_SYS_RAWIO 17
+#define ATTO_CAP_SYS_ADMIN 21
+#define ATTO_CAP_SYS_RESOURCE 24
+
+#define ATTO_CAP_BIT(n) (1ULL << (n))
+
+struct atto_cap_set {
+  uint64_t effective;
+  uint64_t permitted;
+  uint64_t inheritable;
+};
+
+int atto_capget(struct atto_cap_set *caps);
+int atto_capset(const struct atto_cap_set *caps);
+int atto_setfcap(const char *path, const struct atto_cap_set *caps);
+
+#define RLIMIT_CPU 0
+#define RLIMIT_FSIZE 1
+#define RLIMIT_DATA 2
+#define RLIMIT_STACK 3
+#define RLIMIT_CORE 4
+#define RLIMIT_RSS 5
+#define RLIMIT_NPROC 6
+#define RLIMIT_NOFILE 7
+#define RLIMIT_AS 9
+#define RLIM_INFINITY ((unsigned long long)~0ULL)
+
+struct rlimit {
+  unsigned long long rlim_cur;
+  unsigned long long rlim_max;
+};
+
+int getrlimit(int resource, struct rlimit *rlim);
+int setrlimit(int resource, const struct rlimit *rlim);
+int prlimit64(int pid, int resource, const struct rlimit *new_limit,
+              struct rlimit *old_limit);
 int net_inject_ra(const void *packet, unsigned int length);
 int dns_query(const char *name, uint32_t server, uint32_t *address);
 int dns_query6(const char *name, uint32_t server, uint8_t address[16]);
@@ -275,6 +325,7 @@ int set_fs_base(unsigned long base);
 int arch_prctl(int code, unsigned long addr);
 void *mmap(void *addr, size_t length, int prot, int flags, int fd, long offset);
 int munmap(void *addr, size_t length);
+int msync(void *addr, size_t length, int flags);
 int brk(void *addr);
 void exit_group(int status) __attribute__((noreturn));
 

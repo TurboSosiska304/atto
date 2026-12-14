@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/block.h>
+#include <atto/capability.h>
 #include <atto/errno.h>
 #include <atto/slab.h>
 #include <atto/spinlock.h>
@@ -542,12 +543,21 @@ void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
 }
 
 bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
-                uint32_t flags) {
+                uint64_t caps, uint32_t flags) {
   uint32_t bits;
 
   if (node == NULL)
     return false;
-  if (uid == 0)
+
+  /*
+   * Capability-based override. Root retains CAP_DAC_OVERRIDE by default, so
+   * existing root behavior is preserved; a root process that dropped its
+   * effective capability set is checked by mode bits like any other user.
+   */
+  if ((caps & ATTO_CAP_MASK_DAC_OVERRIDE) != 0)
+    return true;
+  if ((flags & (VFS_ACCESS_WRITE | VFS_ACCESS_EXEC)) == 0 &&
+      (caps & ATTO_CAP_MASK_DAC_READ_SEARCH) != 0)
     return true;
 
   if (uid == node->uid)

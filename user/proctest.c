@@ -86,6 +86,12 @@ int main(int argc, char **argv, char **envp) {
     fail("proctest: /proc/mounts content wrong\n");
   print("proc mounts ok\n");
 
+  if (read_file("/proc/pagecache", buffer, sizeof(buffer)) <= 0)
+    fail("proctest: cannot read /proc/pagecache\n");
+  if (!contains(buffer, "enabled:") || !contains(buffer, "Hits:"))
+    fail("proctest: /proc/pagecache content wrong\n");
+  print("proc pagecache ok\n");
+
   if (read_file("/proc/self/status", buffer, sizeof(buffer)) <= 0)
     fail("proctest: cannot read /proc/self/status\n");
   if (!contains(buffer, "Name:") || !contains(buffer, "Pid:") ||
