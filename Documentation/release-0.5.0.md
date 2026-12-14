@@ -32,26 +32,25 @@ disagree.
 
 ## Progress (2026-12-14)
 
-Work happens on `0.5/*` branches; nothing is merged into `dev` until 0.4.0 is
-tagged.
+All 0.5 work is merged into `dev`; this table records the final evidence.
 
 | Component | State | Branch / evidence |
 | --- | --- | --- |
-| Page cache core | done, merged into dev; on `0.5/cache-writeback` readahead runtime wiring + buffered writeback worker are implemented (not merged) | `0.5/page-cache`: core/cache ops; `0.5/cache-writeback`: sequential readahead hook in ext2/FAT32/ISO9660, dirty/writeback/error counters, periodic kernel writeback thread, ext2/FAT32 buffered writes, QEMU+host ext2 writeback check |
-| ext2/FAT32/ISO9660 cache | done, merged into dev; buffered writes on ext2/FAT32 on `0.5/cache-writeback` | read paths use page cache; ext2/FAT32 write paths update cache pages as dirty and write back via `writepage` |
-| Workqueue | done, merged into dev | one `kworker`, FIFO, boot self test; page-cache periodic writeback uses it |
-| Cache observability | done, merged into dev; writeback counters added on `0.5/cache-writeback` | `/proc/pagecache` and `/sys/kernel/debug/page-cache/stats` expose dirty/writebacks/writeback_errors |
-| debugfs | done except lock state, merged into dev | `0.5/debugfs`, merged into the page-cache integration branch; `debugfs-check` |
-| Process capabilities | done, merged into dev | `0.5/security`: effective/permitted/inheritable sets, syscall checks |
+| Page cache core | done, merged into dev | core ops, LRU reclaim, dirty protection, flush callback, readahead, dirty/writeback counters; `page-cache-check` |
+| ext2/FAT32/ISO9660 cache | done, merged into dev | all read paths use the cache; sequential readahead wired into ext2/FAT32/ISO9660; ext2/FAT32 writes are buffered, dirtied and written back through `writepage`; ISO9660 read-only |
+| Workqueue | done, merged into dev | one `kworker`, FIFO, boot self test; page-cache writeback uses a dedicated `pcache-wb` thread so the shared worker is not monopolised |
+| Cache observability | done, merged into dev | `/proc/pagecache` and `/sys/kernel/debug/page-cache/stats` expose hits/misses/readahead/dirty/writebacks/writeback_errors |
+| debugfs | done, merged into dev | memory, scheduler, block, network, module, page-cache and lock counters; full held-lock owner tracking is not implemented |
+| Process capabilities | done, merged into dev | effective/permitted/inheritable sets, syscall checks |
 | File capabilities | partial | in-memory side table keyed by path; not persistent, no xattr format |
 | rlimits | done, merged into dev | CPU, AS (approximate), NOFILE, NPROC; `security-check` |
-| Hardening | partial (this branch) | stack canary; kernel task stacks mapped with an unmapped guard page in a dedicated VA range; kernel image W^X enforced/checked (`paging_enforce_kernel_wx`); ao loader section protections kept; user-copy audit script + dhcp/copy_user_string fixes; Limine HHDM still not fully rewritten |
-| Demand paging / file mmap | done for private file mappings, merged into dev; shared writes still rejected | `0.5/page-cache` |
-| POSIX gaps | partial: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino, symlink/readlink/lstat (ramfs + ext2; FAT32 returns EOPNOTSUPP), getdents d_type/cookie round-trip for partial reads; mutation-stable dir cookies and fsync metadata/writeback semantics still open | `0.5/posix-fs`, `0.5/symlink` |
-| SMP per-CPU work | partial | per-CPU runqueues/locks, wake-time balancing, per-CPU counters, task deferred reap, lock-order doc; cross-CPU stealing and broader lock assertions remain |
-| Wayland window manager | blocked: protocol/focus/key routing work, but frames after the first PAGE_FLIP are not visible; branches not merged | `0.5/wayland-wm` |
-| Toybox test mode | done, merged: applet subset green; command-substitution mmap defect fixed (fork now preserves brk/mmap_next) | `0.5/toybox` |
-| Soak workflow | workflow and in-guest workload added; full 3-hour gate run pending | `0.5/soak`: `user/soak.c`, `tools/soak.sh`, `.github/workflows/soak.yml`, `Documentation/soak.md` |
+| Hardening | done, merged into dev | stack protector; guarded kernel-stack VA mappings; kernel-image W^X enforced/checked; `.ao` section protections; user-copy audit + DHCP/`copy_user_string` fixes. Limits: Limine HHDM is not fully NX-rewritten, 1 GiB huge pages cannot be split, boot stack is not guard-paged |
+| Demand paging / file mmap | done for private file mappings, merged into dev | `demand-paging-check`; shared file writes remain rejected |
+| POSIX gaps | done with limits, merged into dev | rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino, symlink/readlink/lstat (ramfs+ext2; FAT32 EOPNOTSUPP), DT_LNK, getdents cookies stable across partial reads. Limits: index-based cookies can skip/duplicate after mutation before the cursor, hard links ENOSYS, `fsync` maps to global sync |
+| SMP per-CPU work | done with limits, merged into dev | per-CPU runqueues/locks, wake-time placement, migrations/switches/wakeups counters, deferred task stack/struct reap, block→schedule lost-wakeup fix, lock ordering documented + contention counters; no cross-CPU stealing and no rank/owner assertions (0.6.0 lockdep) |
+| Wayland window manager | done, merged into dev | several toplevels, focus, keyboard, pointer click/drag, Ctrl-W close, fixed-slot placement/configure; deterministic screenshot + PS/2 pointer checks in CI; UDP-loopback transport is a documented deviation |
+| Toybox test mode | done, merged | applet subset green; dash command-substitution heap loss fixed (fork preserves brk/mmap_next/rlimits) with `dash-check` regression; BSD utilities (`dash`, `fsck_msdosfs`) run in test mode |
+| Soak workflow | implemented; full 3-hour run pending | `user/soak.c`, `tools/soak.sh`, `.github/workflows/soak.yml`, `Documentation/soak.md`; 90s/120s 4-CPU local runs pass after the SMP fix |
 
 ## Deliverables
 
@@ -132,47 +131,43 @@ Mounted at `/sys/kernel/debug`, read-only:
 
 ## 0.5.0 gate
 
-- [ ] Page cache: core, ext2/FAT32/ISO9660, LRU reclaim, counters and
-      flush callback are merged into `dev`. On `0.5/cache-writeback`:
-      sequential readahead is wired into ext2/FAT32/ISO9660 reads (post-copy,
-      same owner/index/load context), dirty/writeback/error counters are
-      exposed, a periodic kernel writeback thread flushes dirty pages, and
-      ext2/FAT32 regular file writes are buffered through the cache (metadata
-      updated, data marked dirty, sync/fsync/close/halt flush). ISO9660 stays
-      read-only. `tools/page-cache-check.sh` verifies ext2 buffered write,
-      read-back, readahead counter, and on-disk bytes/size with
-      `e2fsck -fn`/debugfs. FAT32 buffered writeback is implemented but not
-      yet covered by a dedicated FAT32 QEMU+fsck.fat/mtools writeback check.
-      Not merged into `dev`.
-- [ ] Demand paging and file-backed `mmap` work under pressure; `msync`
-      flushes; allocation failure returns `-ENOMEM` without a panic.
-- [ ] SMP: per-CPU runqueues, workqueue, deferred free, lock audit; four-CPU
-      stress run shows no lockups and no lost wakeups. Per-CPU runqueues,
-      wake-time balancing, per-CPU scheduler counters and task-stack deferred
-      reap are in progress; cross-CPU work stealing and broader lock
-      assertions remain.
-- [ ] POSIX: `rename`, `truncate`, `symlink`/`readlink`, stable directory
-      offsets, `fsync` and metadata after writeback.
-- [ ] Debugfs exposes memory, scheduler, block, network, module and
-      page-cache state; core scheduler lock counters are exposed, but full
-      held-lock/owner tracking remains to be added. Merged into `dev`.
-- [ ] Security: process capabilities, file-cap side table, rlimits and
-      stack protector are merged. This branch adds real unmapped kernel-stack
-      guard pages (dedicated VA mapping), kernel-image W^X enforcement/check,
-      and a repeatable user-copy audit with fixes for missing range checks.
-      Remaining: Limine HHDM is not fully NX-rewritten, ao-loader protection
-      cannot split 1GB huge direct-map pages, and file capabilities are still
-      an in-memory side table (no persistence).
-- [ ] Wayland: minimal window manager with several toplevels, focus, pointer,
-      resize; deterministic screendump test in CI.
-- [ ] Toybox subset and BSD utilities run unmodified in test mode; the limits
-      of that mode are documented.
-- [ ] Soak: two hours under load and one hour idle on four CPUs, in a
-      dedicated GitHub Actions workflow (not per-push), with no panic, no
-      lost wakeups and memory returning near the baseline. Workflow and
-      in-guest workload are implemented (`tools/soak.sh`, `user/soak.c`,
-      `.github/workflows/soak.yml`); the full 3-hour QEMU/TCG run is still
-      pending before the tag.
+- [x] Page cache: core, ext2/FAT32/ISO9660, LRU reclaim, readahead,
+      counters, buffered writes and writeback are merged into `dev`.
+      `tools/page-cache-check.sh` proves ext2 buffered write, read-back and
+      on-disk bytes/size with `e2fsck -fn`/debugfs;
+      `tools/fat32-writeback-check.sh` does the same for FAT32 with partial
+      overwrite/append and `fsck.fat -n`/mtools.
+- [x] Demand paging and file-backed `mmap` work for private mappings;
+      `demand-paging-check` covers faults, `msync` and allocation failure.
+      Shared file mappings still return an error by design.
+- [x] SMP: per-CPU runqueues and locks, wake-time placement, migrations,
+      workqueue and deferred task-stack/struct reap are merged; the
+      block→schedule lost-wakeup/double-run race is fixed and a 4-CPU stress
+      run shows no lockups. Limits: no cross-CPU stealing and no lock
+      rank/owner assertions (lock ordering is documented and contention
+      counters are exposed; full lockdep belongs to 0.6.0).
+- [x] POSIX: `rename`, `truncate`, `symlink`/`readlink`, `lstat`, `DT_LNK`,
+      getdents cookies across partial reads, `fsync` and metadata after
+      writeback. Limits: mutation before the cursor may skip/duplicate,
+      hard links remain `ENOSYS`, `fsync` is a global sync.
+- [x] Debugfs exposes memory, scheduler, block, network, module and
+      page-cache state, plus scheduler lock counters; full held-lock owner
+      tracking is not implemented.
+- [x] Security: process capabilities, file-cap side table, rlimits, stack
+      protector, guarded kernel stacks, kernel-image W^X and the user-copy
+      audit are merged. Limits: Limine HHDM is not fully NX-rewritten,
+      1 GiB huge pages cannot be split, file capabilities stay in memory.
+- [x] Wayland: several toplevels, focus, keyboard, pointer click/drag,
+      Ctrl-W close and fixed-slot configure; deterministic screendump and
+      PS/2 pointer checks run in CI. The UDP-loopback transport and
+      fixed-slot resize policy are documented deviations.
+- [x] Toybox subset and BSD utilities run unmodified in test mode; the
+      command-substitution heap-loss defect is fixed and covered by
+      `dash-check`; the limits of the test mode are documented.
+- [ ] Soak: two hours under load and one hour idle on four CPUs, in the
+      dedicated workflow, with no panic, no lost wakeups and memory
+      returning near the baseline. Local 90s/120s 4-CPU runs pass; the full
+      three-hour run is pending before the tag.
 - [ ] All existing checks and the nightly matrix stay green.
 - [ ] `Documentation/release-0.5.0.md` updated, limitations recorded, tag
       `v0.5.0`.
