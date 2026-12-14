@@ -148,6 +148,17 @@ resolution, SLAAC from router advertisements, and `ping6`/`udpecho6`/
 Boot messages and the shell are mirrored to a framebuffer text console and to
 the serial port.
 
+0.4.0 turns atto into a complete QEMU development target. musl is built as
+`libc.so` with the `ld-atto` loader, `dlopen`, ASLR and RELRO; dash and the
+utilities run dynamically. Kernel extensions use the signed `.ao` format
+(ELF64 `ET_REL`, Ed25519, trust store, `off`/`warn`/`enforce`). FAT32 is
+read-write and ISO9660 read-only on block devices, with `fsck_msdosfs` ported
+from FreeBSD. procfs exposes process and memory state. virtio-gpu provides KMS
+dumb buffers, page flip and a cursor, and a minimal Wayland compositor runs a
+terminal and an image viewer. An in-kernel Wi-Fi simulator drives the 802.11
+stack through scan, association, DHCP/DNS/TCP and reconnect. Real hardware is
+still parked.
+
 - [x] Boot on x86_64 via Limine
 - [x] Serial console, panic path, and CPU exception handlers
 - [x] GDT/TSS and LAPIC timer interrupts
@@ -190,6 +201,14 @@ the serial port.
 - [x] DHCPv4 client and DNS A-record resolver with user tools
 - [x] IPv6: link-local/global addressing, ND, ICMPv6, UDPv6, loopback
 - [x] TCP over IPv6, DNS AAAA, SLAAC
+- [x] Dynamic userland: `libc.so`, `ld-atto`, `dlopen`, ASLR, RELRO
+- [x] Signed `.ao` kernel extensions with Ed25519 and a trust store
+- [x] FAT32 read-write and ISO9660 read-only on block devices
+- [x] procfs with processes, memory and mounts
+- [x] `fsck_msdosfs` port with in-place repair
+- [x] virtio-gpu KMS and a minimal Wayland desktop
+- [x] In-kernel Wi-Fi simulator for the 802.11 stack
+- [x] Licence and attribution audits in CI
 - [ ] Ports to multiple architectures
 
 ## Building
@@ -278,10 +297,16 @@ See the interactive [kernel map](Documentation/kernel-map.html) and
 [Documentation/tcp.md](Documentation/tcp.md),
 [Documentation/dhcp-dns.md](Documentation/dhcp-dns.md),
 [Documentation/ipv6.md](Documentation/ipv6.md),
-[Documentation/release.md](Documentation/release.md),
-[Documentation/ci.md](Documentation/ci.md),
-[Documentation/linux-abi.md](Documentation/linux-abi.md), and
-[Documentation/modules.md](Documentation/modules.md) for details.
+[Documentation/roadmap-1.0.md](Documentation/roadmap-1.0.md),
+[Documentation/release-0.4.0.md](Documentation/release-0.4.0.md),
+[Documentation/ao-abi.md](Documentation/ao-abi.md),
+[Documentation/fat32.md](Documentation/fat32.md),
+[Documentation/iso9660.md](Documentation/iso9660.md),
+[Documentation/procfs.md](Documentation/procfs.md),
+[Documentation/wifi-sim.md](Documentation/wifi-sim.md),
+[Documentation/wayland.md](Documentation/wayland.md),
+[Documentation/ci.md](Documentation/ci.md), and the interactive
+[kernel map](Documentation/kernel-map.html) for details.
 
 For an interactive shell, use the run target or `tools/run-qemu.sh` directly
 and type at the `atto# ` prompt.
