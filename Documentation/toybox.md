@@ -29,6 +29,11 @@ and the configured applet set lives in `userland/toybox/atto.config`. Changing
 the applet set means regenerating that file with upstream Kconfig outside this
 repository and committing the result.
 
+The build links through a small generated compiler wrapper that adds
+`-nostdlib` with the musl sysroot's `crt1.o`, `crti.o`, `libc.a` and `crtn.o`.
+This keeps the binary on atto's ABI and avoids depending on the host GCC
+runtime (`crtbeginT.o`, `-lgcc`), which minimal CI images do not provide.
+
 The CMake build produces `build/<preset>/toybox-build/toybox.elf` and installs
 it into the initramfs as `/bin/toybox`.
 
