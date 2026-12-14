@@ -15,7 +15,7 @@ cd "$root"
 forbidden='GNU (General|Lesser|Affero) Public License|SPDX-License-Identifier: *(GPL|AGPL|LGPL)|Advertising materials mentioning features'
 
 files=$(git ls-files '*.c' '*.h' '*.S' '*.s' '*.rs' |
-  grep -v -E '^(external/|third_party/|drivers/third_party/|userland/(musl|dash|makefs|fsck_msdosfs)/)' || true)
+  grep -v -E '^(external/|third_party/|drivers/third_party/|userland/(musl|dash|makefs|fsck_msdosfs|bearssl|toybox)/)' || true)
 
 status=0
 for file in $files; do
@@ -26,7 +26,7 @@ for file in $files; do
 done
 
 for dir in drivers/third_party/* userland/musl userland/dash \
-  userland/makefs userland/fsck_msdosfs userland/toybox; do
+  userland/makefs userland/fsck_msdosfs userland/toybox userland/bearssl; do
   [ -d "$dir" ] || continue
   if ! ls "$dir" | grep -qiE '^(readme\.atto|copying|licen[cs]e)'; then
     echo "license-audit: no licence or README.atto in $dir" >&2

@@ -7,6 +7,7 @@
 #include <atto/compiler.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 ATTO_NORETURN void cpu_halt_forever(void);
@@ -19,6 +20,9 @@ void cpu_set_kernel_stack(uint64_t stack_top);
 void cpu_enable_hardening(void);
 bool cpu_smep_enabled(void);
 bool cpu_smap_enabled(void);
+bool cpu_has_rdrand(void);
+bool cpu_has_rdseed(void);
+bool cpu_fill_random(void *buf, size_t len);
 void cpu_stac(void);
 void cpu_clac(void);
 

@@ -88,6 +88,33 @@ The full shape, including the CPU/RAM scale matrix, is in
 4. Soak: eight hours under load on four CPUs, then idle with counters, no
    panic, no leak growth and no lost wakeups.
 
+## TLS track status
+
+The first 0.6.0 TLS slice is implemented:
+
+- BearSSL (MIT) is vendored in `userland/bearssl/` and built as a static
+  userland library against the musl sysroot.
+- `getrandom(2)` is backed by x86_64 `RDSEED`/`RDRAND` and fails closed with
+  `-EIO` when no supported hardware entropy source is present.
+- `userland/tls/` provides a small HTTPS GET client API (`atto_https_get`) and
+  the `httpsfetch` demo. Certificate validation uses a PEM CA bundle
+  (`/etc/ssl/ca-bundle.pem` by default) and mandatory hostname verification.
+- `tools/tls-check.sh` boots QEMU, serves HTTPS from a local Python test server
+  with a committed test CA, verifies a successful fetch, rejects wrong hostname,
+  wrong CA, expired certificate and tampered certificate, and checks the
+  entropy-failure path by booting with a CPU model lacking RDRAND/RDSEED.
+
+Known limits:
+
+- HTTPS GET only (no POST/PUT, redirects, chunked decoding, HTTP keep-alive,
+  client certificates, or TLS 1.3).
+- The clock falls back to 2024-01-01 UTC when the RTC is unset; this keeps local
+  test certificates verifiable but is not a full time-validation solution.
+- The shipped CA bundle is a convenience copy of the host Mozilla bundle; real
+  deployments should install an explicit trust store.
+- No package manager uses this path yet; the `.apkg` track will consume the
+  `atto_https_get` interface documented in `Documentation/tls.md`.
+
 ## 0.6.0 gate
 
 - [ ] TLS: HTTPS request with certificate validation against a test server;
