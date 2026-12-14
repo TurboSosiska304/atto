@@ -75,11 +75,58 @@ FAT32 and ramfs.
   directory, truncate on a directory (`EISDIR`), and rename a directory over a
   non-directory.
 
+## Symlinks
+
+- VFS: added `VFS_SYMLINK`, `vfs_symlink()`, `vfs_readlink()`, and
+  `vfs_lstat()` / `vfs_lookup_nofollow()`. Normal path lookup follows
+  intermediate symlink components and follows a final symlink for
+  `stat`/`open`/lookup. `lstat`, `readlink`, `unlink` and `rename` operate on
+  the final name without following it. Symlink resolution uses a bounded
+  depth (`VFS_SYMLOOP_MAX = 8`) and returns `-ELOOP` on loops.
+- `open()` with `O_NOFOLLOW` returns `-ELOOP` when the final component is a
+  symlink (Linux-compatible behavior; `O_PATH` is not implemented).
+- `readlink` copies at most the caller-provided buffer size and returns the
+  number of bytes copied (truncation is not an error), matching Linux.
+- ramfs stores the target string in the symlink node and supports create,
+  readlink, lstat/stat, rename and unlink.
+- ext2 stores short targets as fast symlinks in `i_block` when the target fits
+  in 60 bytes; longer targets use regular data blocks. Directory entries use
+  ext2 file type `EXT2_FT_SYMLINK` and inode mode `0120000|0777`.
+- FAT32 does not support symlinks. `symlink()` returns `-EOPNOTSUPP` and
+  `readlink()` returns `-EINVAL` for non-symlink nodes (no FAT32 symlink nodes
+  exist). This is a documented limitation.
+- Hard links remain out of scope: `linkat` returns `-ENOSYS`.
+
+## getdents
+
+- `getdents64` uses `file->offset` as the directory cookie/index. `d_off`
+  stores the next cookie (`index + 1`) and `lseek(fd, d_off, SEEK_SET)` resumes
+  from that position. This is stable across partial reads and buffer refills.
+- For unchanged directories, reads do not duplicate or skip entries.
+- Concurrent mutation is not fully stabilized: index-based cookies may skip or
+  duplicate entries if directory entries before the cursor are inserted/removed
+  (documented limitation). Filesystems with on-disk directory slots (ext2/FAT32)
+  inherit the same cookie model.
+- `d_type` reports `DT_DIR`, `DT_REG`, `DT_BLK`, and `DT_LNK`.
+
+## Tests
+
+- `user/symlinktest.c` + `tools/symlink-check.sh` cover ramfs and ext2:
+  symlink creation, readlink length/truncation, lstat vs stat,
+  relative/absolute targets, dangling target, `ELOOP`, rename/unlink of a
+  symlink, directory symlink traversal, and stable getdents cookies (small
+  buffer reads, no duplicates/skips, `d_off` round-trip via `lseek`). Host-side
+  ext2 checks run `e2fsck -fn` and `debugfs stat` to confirm the symlink inode
+  type and target. FAT32 is asserted to return `EOPNOTSUPP` for `symlink()`.
+
 ## Remaining gaps
 
-- No symlink/readlink.
 - No hard links.
 - No cross-filesystem move/copy fallback in the kernel (VFS returns `EXDEV`).
 - No directory cycle detection for ext2 rename.
-- No crash-consistent rename/truncate journaling.
-- `renameat` only supports `AT_FDCWD` for both directory fds.
+- No crash-consistent rename/truncate/journaling for symlink metadata updates.
+- `renameat`/`symlinkat`/`readlinkat` only support `AT_FDCWD` (or absolute
+  paths) for the directory fd.
+- FAT32/exFAT have no symlink support.
+- getdents cookies are index-based; mutation before the cursor can skip or
+  duplicate entries.

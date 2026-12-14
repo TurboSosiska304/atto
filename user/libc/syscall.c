@@ -8,8 +8,10 @@
 #define SYS_write 1
 #define SYS_open 2
 #define SYS_close 3
+#define SYS_lseek 8
 #define SYS_stat 4
 #define SYS_fstat 5
+#define SYS_lstat 6
 #define SYS_poll 7
 #define SYS_mmap 9
 #define SYS_munmap 11
@@ -54,6 +56,8 @@
 #define SYS_ftruncate 77
 #define SYS_rename 82
 #define SYS_mkdir 83
+#define SYS_symlink 88
+#define SYS_readlink 89
 #define SYS_unlink 87
 #define SYS_getdents64 217
 #define SYS_getrlimit 97
@@ -160,6 +164,10 @@ long write(int fd, const void *buf, size_t count) {
 
 long read(int fd, void *buf, size_t count) {
   return syscall3(SYS_read, (long)fd, (long)buf, (long)count);
+}
+
+long lseek(int fd, long offset, int whence) {
+  return syscall3(SYS_lseek, (long)fd, offset, (long)whence);
 }
 
 void exit(int status) {
@@ -342,6 +350,18 @@ int truncate(const char *path, long length) {
 
 int ftruncate(int fd, long length) {
   return (int)syscall2(SYS_ftruncate, (long)fd, length);
+}
+
+int symlink(const char *target, const char *linkpath) {
+  return (int)syscall2(SYS_symlink, (long)target, (long)linkpath);
+}
+
+long readlink(const char *path, char *buf, size_t bufsiz) {
+  return syscall3(SYS_readlink, (long)path, (long)buf, (long)bufsiz);
+}
+
+int lstat(const char *path, struct stat *buf) {
+  return (int)syscall2(SYS_lstat, (long)path, (long)buf);
 }
 
 int stat(const char *path, struct stat *buf) {
