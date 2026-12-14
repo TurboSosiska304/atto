@@ -86,7 +86,7 @@ target release.
 - Bluetooth and a package manager (opportunistic, not gate items).
 - Architectures other than x86_64.
 
-## Status (2026-12-13)
+## Status (2026-12-14)
 
 Every feature item is implemented and merged into `dev`: the Wi-Fi simulator,
 dynamic userland with `dlopen`/ASLR/RELRO, the signed `.ao` loader, TCPv6 and
@@ -94,9 +94,9 @@ SLAAC, FAT32 and ISO9660, the BSD-2 `fsck_msdosfs` port, the virtio-gpu KMS
 path and the minimal Wayland desktop. Each has a QEMU check; CI also runs the
 licence and attribution audits.
 
-The remaining gate items are the final CI/nightly run on the release tree and
-the release itself: merge `dev` into `mainline`, tag `v0.4.0`, publish the
-ISOs and USB images.
+Release `v0.4.0` is published from `0900f3b` (`dev` merged ff-only into
+`mainline`): https://github.com/TurboSosiska304/atto/releases/tag/v0.4.0. CI
+and nightly were green on the same SHA before the tag.
 
 ## 0.4.0 gate
 
@@ -122,12 +122,14 @@ ISOs and USB images.
 - [x] TCPv6, DNS AAAA and SLAAC over virtio-net and e1000.
 - [x] Unit tests: Ed25519, ELF loader/relocations, Wayland protocol, Wi-Fi
       scan/assoc state machines, crypto KATs.
-- [ ] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
-      stress, static analysis, host tests, Wayland screenshot test — green.
+- [x] CI per-push + nightly: build matrix, four L2 variants, one-hour SMP
+      stress, static analysis, host tests, Wayland screenshot test — green on
+      `0900f3b` (CI 49295278123, Nightly 49295275604).
 - [x] QEMU hardware matrix documented: every subsystem above marked as tested
       in QEMU, with the exact check that covers it.
-- [ ] Release: `Documentation/release-0.4.0.md` updated, limitations recorded,
-      tag `v0.4.0`.
+- [x] Release: `Documentation/release-0.4.0.md` updated, limitations recorded,
+      tag `v0.4.0` published:
+      https://github.com/TurboSosiska304/atto/releases/tag/v0.4.0.
 
 ### Already present at the start of 0.4.0
 
