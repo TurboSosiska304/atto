@@ -43,6 +43,8 @@ struct vfs_ops {
   int (*create)(struct vfs_node *dir, const char *name, enum vfs_type type,
                 uint32_t mode, struct vfs_node **result);
   int (*unlink)(struct vfs_node *dir, const char *name);
+  int (*rename)(struct vfs_node *old_dir, const char *old_name,
+                struct vfs_node *new_dir, const char *new_name);
   bool (*stat)(struct vfs_node *node, struct atto_stat *result);
   int (*sync)(struct vfs_node *node);
   void (*destroy)(struct vfs_node *node);
@@ -118,5 +120,6 @@ bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
                 uint64_t caps, uint32_t flags);
 bool vfs_stat(const char *path, struct atto_stat *result);
 int vfs_unlink(const char *path);
+int vfs_rename(const char *old_path, const char *new_path);
 const void *vfs_data(const struct vfs_node *node);
 size_t vfs_size(const struct vfs_node *node);

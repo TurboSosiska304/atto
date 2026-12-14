@@ -173,6 +173,9 @@ jobs:
       - name: Debug fsck_msdosfs check
         run: ./tools/fsck-msdosfs-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug toybox check
+        run: ./tools/toybox-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug procfs check
         run: ./tools/procfs-check.sh build/x86_64-debug/atto.iso
 

@@ -887,6 +887,22 @@ static int64_t syscall_mkdir(const char *path, uint64_t mode) {
   return 0;
 }
 
+static int64_t syscall_rename(const char *old_path, const char *new_path) {
+  char old_user[128];
+  char new_user[128];
+  char old_kernel[PATH_BUFFER_SIZE];
+  char new_kernel[PATH_BUFFER_SIZE];
+
+  if (!copy_user_string(old_user, old_path, sizeof(old_user)))
+    return -EFAULT;
+  if (!copy_user_string(new_user, new_path, sizeof(new_user)))
+    return -EFAULT;
+  if (!resolve_path(old_user, old_kernel, sizeof(old_kernel)) ||
+      !resolve_path(new_user, new_kernel, sizeof(new_kernel)))
+    return -ENAMETOOLONG;
+  return vfs_rename(old_kernel, new_kernel);
+}
+
 static int64_t syscall_unlink(const char *path) {
   char user_path[128];
   char kernel_path[PATH_BUFFER_SIZE];
@@ -2047,6 +2063,8 @@ static int64_t syscall_futex(uint64_t uaddr, uint64_t op, uint64_t val) {
 
 static void fill_linux_stat(struct linux_stat *st, const struct atto_stat *in) {
   memset(st, 0, sizeof(*st));
+  st->st_dev = in->dev;
+  st->st_ino = in->ino;
   st->st_nlink = 1;
   st->st_mode = in->mode;
   st->st_uid = in->uid;
@@ -2114,12 +2132,16 @@ static int64_t syscall_fstat_linux(uint64_t fd, struct linux_stat *user) {
     info.type = file->node->type == VFS_DIR     ? ATTO_STAT_DIR
                 : file->node->type == VFS_BLOCK ? ATTO_STAT_BLOCK
                                                 : ATTO_STAT_FILE;
+    info.ino = (uint64_t)(uintptr_t)file->node;
+    info.dev = 1;
   } else if (file->type == FILE_BLOCK) {
     info.type = ATTO_STAT_BLOCK;
     info.mode = 0600;
   } else {
     info.type = ATTO_STAT_FILE;
     info.mode = 0600;
+    info.ino = (uint64_t)(uintptr_t)file;
+    info.dev = 1;
   }
   fill_linux_stat(&st, &info);
   cpu_stac();
@@ -3198,7 +3220,7 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = syscall_chdir((const char *)frame->arg1);
     break;
   case SYS_rename:
-    ret = -ENOSYS;
+    ret = syscall_rename((const char *)frame->arg1, (const char *)frame->arg2);
     break;
   case SYS_mkdir:
     ret = syscall_mkdir((const char *)frame->arg1, frame->arg2);
@@ -3344,6 +3366,12 @@ void syscall_dispatch(struct syscall_frame *frame) {
       ret = syscall_unlink((const char *)frame->arg2);
     break;
   case SYS_renameat:
+    if ((int)frame->arg1 != AT_FDCWD || (int)frame->arg3 != AT_FDCWD)
+      ret = -ENOSYS;
+    else
+      ret =
+          syscall_rename((const char *)frame->arg2, (const char *)frame->arg4);
+    break;
   case SYS_linkat:
   case SYS_symlinkat:
     ret = -ENOSYS;

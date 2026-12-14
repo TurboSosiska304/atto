@@ -1,0 +1,31 @@
+Toybox (vendored for atto)
+
+Upstream project: Toybox
+Upstream version: 0.8.12
+Upstream source: https://github.com/landley/toybox
+Upstream commit: 7eaddbdb9c1712801ddf131ed79ead0c981ffcb1 (tag 0.8.12)
+
+License: 0BSD (see LICENSE in this directory and LICENSES/0BSD.txt at repo root).
+SPDX-License-Identifier: 0BSD
+
+Files included:
+  Full upstream Toybox 0.8.12 source tree as imported from the upstream git tag
+  (lib/, toys/, scripts/, kconfig/, tests/, Makefile, configure, main.c, etc.).
+
+Local modifications (atto test-mode compatibility shim, documented):
+  - lib/portability.h: declare atto_test_mode() when ATTO_TEST_MODE is defined.
+  - lib/portability.c: define atto_test_mode() (runtime switch via ATTO_TEST=1
+    environment variable), enabled only when built with -DATTO_TEST_MODE.
+  - lib/xwrap.c: when ATTO_TEST_MODE is active, relax hard failures for missing
+    /dev/tty by falling back to stdio, and tolerate missing /proc and /sys paths
+    in xopen_stdio/xaccess. This is a narrow test aid for running a subset of
+    unmodified applets on atto; it is not a Linux compatibility layer.
+
+Build integration:
+  tools/build-toybox.sh builds a static x86_64 Linux multicall binary against
+  the atto musl sysroot. The build uses a minimal Kconfig selection (allnoconfig
+  plus the supported applets) and compiles with -DATTO_TEST_MODE.
+
+Notes:
+  Toybox is built as a static third-party program for atto's Linux ABI in a
+  documented test mode. No GPL source is included.

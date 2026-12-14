@@ -219,6 +219,58 @@ static int ram_unlink(struct vfs_node *dir, const char *name) {
   return 0;
 }
 
+static int ram_rename(struct vfs_node *old_dir, const char *old_name,
+                      struct vfs_node *new_dir, const char *new_name) {
+  struct vfs_node *node;
+  struct vfs_node **link;
+  struct vfs_node *target;
+  size_t length;
+
+  if (old_dir == NULL || new_dir == NULL || old_name == NULL ||
+      new_name == NULL)
+    return -EINVAL;
+  if (old_dir->type != VFS_DIR || new_dir->type != VFS_DIR)
+    return -ENOTDIR;
+  length = strlen(old_name);
+  node = ram_lookup(old_dir, old_name, length);
+  if (node == NULL)
+    return -ENOENT;
+  if (node->read_only || old_dir->read_only || new_dir->read_only)
+    return -EROFS;
+  if (strlen(new_name) >= sizeof(node->name))
+    return -ENAMETOOLONG;
+  if (node->type == VFS_DIR && strlen(new_name) >= VFS_NAME_SIZE)
+    return -ENAMETOOLONG;
+
+  target = ram_lookup(new_dir, new_name, strlen(new_name));
+  if (target != NULL) {
+    if (target == node)
+      return 0;
+    if (target->type == VFS_DIR && target->children != NULL)
+      return -ENOTEMPTY;
+    {
+      int result = ram_unlink(new_dir, new_name);
+
+      if (result < 0)
+        return result;
+    }
+  }
+
+  link = &old_dir->children;
+  while (*link != NULL && *link != node)
+    link = &(*link)->next;
+  if (*link != node)
+    return -ENOENT;
+  *link = node->next;
+
+  memset(node->name, 0, sizeof(node->name));
+  memcpy(node->name, new_name, strlen(new_name));
+  node->parent = new_dir;
+  node->next = new_dir->children;
+  new_dir->children = node;
+  return 0;
+}
+
 static bool ram_stat(struct vfs_node *node, struct atto_stat *result) {
   result->size = node->size;
   result->mode = node->mode;
@@ -229,6 +281,8 @@ static bool ram_stat(struct vfs_node *node, struct atto_stat *result) {
           ? ATTO_STAT_DIR
           : (node->type == VFS_BLOCK ? ATTO_STAT_BLOCK : ATTO_STAT_FILE);
   result->pad = 0;
+  result->ino = (uint64_t)(uintptr_t)node;
+  result->dev = 1;
   return true;
 }
 
@@ -246,6 +300,7 @@ static const struct vfs_ops ram_ops = {
     .write = ram_write,
     .create = ram_create,
     .unlink = ram_unlink,
+    .rename = ram_rename,
     .stat = ram_stat,
     .destroy = ram_destroy,
 };
@@ -468,6 +523,64 @@ size_t vfs_mounts_text(char *buffer, size_t size) {
     buffer[end] = '\0';
   }
   return used;
+}
+
+int vfs_rename(const char *old_path, const char *new_path) {
+  char old_parent_path[VFS_MAX_PATH_SIZE];
+  char new_parent_path[VFS_MAX_PATH_SIZE];
+  const char *old_name;
+  const char *new_name;
+  size_t old_name_length;
+  size_t new_name_length;
+  struct vfs_node *old_node;
+  struct vfs_node *old_parent;
+  struct vfs_node *new_parent;
+  uint64_t flags;
+  int result;
+
+  if (old_path == NULL || new_path == NULL || old_path[0] != '/' ||
+      new_path[0] != '/')
+    return -EINVAL;
+  if (!split_path(old_path, old_parent_path, sizeof(old_parent_path), &old_name,
+                  &old_name_length) ||
+      !split_path(new_path, new_parent_path, sizeof(new_parent_path), &new_name,
+                  &new_name_length))
+    return -EINVAL;
+  (void)old_name_length;
+  (void)new_name_length;
+
+  flags = spin_lock_irqsave(&vfs_lock);
+  old_node = vfs_lookup_unlocked(old_path);
+  old_parent = vfs_lookup_unlocked(old_parent_path);
+  new_parent = vfs_lookup_unlocked(new_parent_path);
+  if (old_node == NULL || old_parent == NULL || new_parent == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -ENOENT;
+  }
+  if (old_node == root || old_node->mount_root != NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -EBUSY;
+  }
+  if (old_parent->mount_root != NULL)
+    old_parent = old_parent->mount_root;
+  if (new_parent->mount_root != NULL)
+    new_parent = new_parent->mount_root;
+  if (old_parent->type != VFS_DIR || new_parent->type != VFS_DIR) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -ENOTDIR;
+  }
+  if (old_parent->ops != new_parent->ops) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -EXDEV;
+  }
+  if (old_parent->ops == NULL || old_parent->ops->rename == NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return -ENOSYS;
+  }
+
+  result = old_parent->ops->rename(old_parent, old_name, new_parent, new_name);
+  spin_unlock_irqrestore(&vfs_lock, flags);
+  return result;
 }
 
 int vfs_sync(void) {
