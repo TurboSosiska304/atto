@@ -97,9 +97,11 @@ defect for 0.6.0/0.7.0, not hidden as a Toybox gap.
 - File mode/owner semantics are limited by atto's current VFS/ext2 behavior.
 - `cp` now works: Linux `struct stat` receives real `st_dev`/`st_ino` values
   from the VFS and filesystems instead of zeros.
-- `mv` needs the `rename` syscall, which still returns `-ENOSYS`. The check
-  records the skip and falls back to copy+remove so the data path is still
-  verified; implementing `rename` (and `renameat`) is a 0.6.0 POSIX item.
+- `mv` now works on ramfs: `rename`/`renameat` are implemented at the VFS
+  level and ramfs provides the operation. ext2 and FAT32 still return
+  `-ENOSYS` for `rename`, so cross-directory moves on those filesystems remain
+  a 0.6.0 POSIX item; the Toybox check exercises the ramfs path and keeps the
+  ext2 write check separate.
 - No `/dev/tty`, `/proc`, or `/sys` compatibility is provided by the kernel;
   the Toybox test mode only softens a few userspace failure paths.
 
