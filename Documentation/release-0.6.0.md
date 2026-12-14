@@ -170,5 +170,5 @@ Known limitations:
 - Console readability remains opportunistic/limited compared to Linux TTY
   semantics.
 - `ppoll`/`pselect6` do not apply signal masks.
-- No dedicated CI mux-check is wired yet; validation is via existing QEMU
-  checks plus local/manual multiplex smoke coverage.
+- `tools/multiplex-check.sh` (`muxtest`) covers basic eventfd/timerfd/epoll/
+  pipe/poll/select/socket-accept-nonblock/shutdown readiness cases in CI.

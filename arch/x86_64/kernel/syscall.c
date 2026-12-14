@@ -1938,6 +1938,7 @@ static int64_t syscall_epoll_ctl(uint64_t epfd, uint64_t op, uint64_t fd,
     cpu_stac();
     memcpy(&event, user_event, sizeof(event));
     cpu_clac();
+
     return epoll_ctl(ep_file->epoll, (int)op, (int)fd, target, &event);
   }
   return epoll_ctl(ep_file->epoll, (int)op, (int)fd, target, NULL);
@@ -1946,7 +1947,7 @@ static int64_t syscall_epoll_ctl(uint64_t epfd, uint64_t op, uint64_t fd,
 static int64_t syscall_epoll_wait(uint64_t epfd, void *user_events,
                                   uint64_t maxevents, int64_t timeout_ms) {
   struct file *ep_file = task_get_file((int)epfd);
-  struct linux_epoll_event events[32];
+  struct linux_epoll_event events[16];
   uint64_t deadline = 0;
   bool has_timeout = timeout_ms >= 0;
 
@@ -1954,7 +1955,7 @@ static int64_t syscall_epoll_wait(uint64_t epfd, void *user_events,
     return -EBADF;
   if (ep_file->type != FILE_EPOLL || ep_file->epoll == NULL)
     return -EINVAL;
-  if (maxevents == 0 || maxevents > 32)
+  if (maxevents == 0 || maxevents > 16)
     return -EINVAL;
   if (!valid_user_pointer(user_events, maxevents * sizeof(events[0])))
     return -EFAULT;
@@ -1965,7 +1966,13 @@ static int64_t syscall_epoll_wait(uint64_t epfd, void *user_events,
     int ready =
         epoll_wait_collect(ep_file->epoll, events, (int)maxevents, poll_file);
 
-    if (ready != 0)
+    if (ready > 0) {
+      cpu_stac();
+      memcpy(user_events, events, (size_t)ready * sizeof(events[0]));
+      cpu_clac();
+      return ready;
+    }
+    if (ready < 0)
       return ready;
     if (has_timeout) {
       if (timeout_ms == 0 || sched_ticks() >= deadline)

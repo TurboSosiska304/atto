@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EPOLL_MAX_WATCHES 32
+#define EPOLL_MAX_WATCHES 16
 
 struct epoll_watch {
   bool used;
