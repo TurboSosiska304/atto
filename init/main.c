@@ -248,6 +248,9 @@ void kernel_main(const struct boot_info *info) {
   }
   printk("atto: slab ready\n");
 
+  paging_enforce_kernel_wx();
+  paging_check_kernel_wx();
+
   if (!vfs_init())
     panic("vfs initialization failed");
   ps2_mouse_register_dev();
@@ -448,6 +451,8 @@ void kernel_main(const struct boot_info *info) {
     panic("failed to create worker a");
   if (task_create("worker-b", worker, "b", 2) == NULL)
     panic("failed to create worker b");
+
+  sched_check_stack_guard();
 
   {
     uint64_t user_cr3;

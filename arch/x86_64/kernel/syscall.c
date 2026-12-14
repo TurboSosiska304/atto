@@ -126,22 +126,29 @@ static bool valid_user_pointer(const void *pointer, uint64_t count) {
 static bool copy_user_string(char *destination, const char *source,
                              size_t maximum) {
   size_t index = 0;
+  size_t limit;
 
   if (source == NULL || (uintptr_t)source >= USER_ADDRESS_LIMIT || maximum == 0)
     return false;
 
+  limit = (size_t)(USER_ADDRESS_LIMIT - (uintptr_t)source);
+  if (limit > maximum)
+    limit = maximum;
+
   cpu_stac();
-  while (index + 1 < maximum) {
+  while (index + 1 < limit) {
     char value = source[index];
 
     destination[index] = value;
     index++;
-    if (value == '\0')
-      break;
+    if (value == '\0') {
+      cpu_clac();
+      return true;
+    }
   }
   cpu_clac();
 
-  return index > 0 && destination[index - 1] == '\0';
+  return false;
 }
 
 static bool normalize_path(const char *input, char *output, size_t size) {
@@ -1392,15 +1399,23 @@ static int64_t syscall_dhcp(void *user_ip, void *user_netmask,
   if (result < 0)
     return result;
 
+  if ((user_ip != NULL && !valid_user_pointer(user_ip, sizeof(*user_ip))) ||
+      (user_netmask != NULL &&
+       !valid_user_pointer(user_netmask, sizeof(*user_netmask))) ||
+      (user_gateway != NULL &&
+       !valid_user_pointer(user_gateway, sizeof(*user_gateway))) ||
+      (user_dns != NULL && !valid_user_pointer(user_dns, sizeof(*user_dns))))
+    return -EFAULT;
+
   cpu_stac();
   if (user_ip != NULL)
-    *(uint32_t *)user_ip = ip;
+    memcpy(user_ip, &ip, sizeof(ip));
   if (user_netmask != NULL)
-    *(uint32_t *)user_netmask = netmask;
+    memcpy(user_netmask, &netmask, sizeof(netmask));
   if (user_gateway != NULL)
-    *(uint32_t *)user_gateway = gateway;
+    memcpy(user_gateway, &gateway, sizeof(gateway));
   if (user_dns != NULL)
-    *(uint32_t *)user_dns = dns;
+    memcpy(user_dns, &dns, sizeof(dns));
   cpu_clac();
   return 0;
 }
@@ -2763,7 +2778,7 @@ static int64_t syscall_arch_prctl(uint64_t code, uint64_t addr) {
     if (!valid_user_pointer((void *)addr, sizeof(value)))
       return -EFAULT;
     cpu_stac();
-    *(uint64_t *)addr = value;
+    memcpy((void *)(uintptr_t)addr, &value, sizeof(value));
     cpu_clac();
     return 0;
   }

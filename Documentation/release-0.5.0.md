@@ -45,7 +45,7 @@ tagged.
 | Process capabilities | done, merged into dev | `0.5/security`: effective/permitted/inheritable sets, syscall checks |
 | File capabilities | partial | in-memory side table keyed by path; not persistent, no xattr format |
 | rlimits | done, merged into dev | CPU, AS (approximate), NOFILE, NPROC; `security-check` |
-| Hardening | partial | stack protector done; kernel guard pages and full W^X audit open |
+| Hardening | partial (this branch) | stack canary; kernel task stacks mapped with an unmapped guard page in a dedicated VA range; kernel image W^X enforced/checked (`paging_enforce_kernel_wx`); ao loader section protections kept; user-copy audit script + dhcp/copy_user_string fixes; Limine HHDM still not fully rewritten |
 | Demand paging / file mmap | done for private file mappings, merged into dev; shared writes still rejected | `0.5/page-cache` |
 | POSIX gaps | partial: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino, symlink/readlink/lstat (ramfs + ext2; FAT32 returns EOPNOTSUPP), getdents d_type/cookie round-trip for partial reads; mutation-stable dir cookies and fsync metadata/writeback semantics still open | `0.5/posix-fs`, `0.5/symlink` |
 | SMP per-CPU work | not started | runqueues, migration, lock audit |
@@ -144,8 +144,12 @@ Mounted at `/sys/kernel/debug`, read-only:
 - [ ] Debugfs exposes memory, scheduler, block, network, module and
       page-cache state; lock state remains to be added. Merged into `dev`.
 - [ ] Security: process capabilities, file-cap side table, rlimits and
-      stack protector are merged; kernel guard pages, W^X tightening and the
-      user-copy audit remain.
+      stack protector are merged. This branch adds real unmapped kernel-stack
+      guard pages (dedicated VA mapping), kernel-image W^X enforcement/check,
+      and a repeatable user-copy audit with fixes for missing range checks.
+      Remaining: Limine HHDM is not fully NX-rewritten, ao-loader protection
+      cannot split 1GB huge direct-map pages, and file capabilities are still
+      an in-memory side table (no persistence).
 - [ ] Wayland: minimal window manager with several toplevels, focus, pointer,
       resize; deterministic screendump test in CI.
 - [ ] Toybox subset and BSD utilities run unmodified in test mode; the limits

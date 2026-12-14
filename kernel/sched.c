@@ -9,7 +9,9 @@
 #include <atto/file.h>
 #include <atto/lapic.h>
 #include <atto/paging.h>
+#include <atto/panic.h>
 #include <atto/phys.h>
+#include <atto/printk.h>
 #include <atto/rlimit.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
@@ -32,6 +34,16 @@
 #define TASK_DEFAULT_QUANTUM 5
 #define TASK_CWD_SIZE 128
 #define USER_ADDRESS_LIMIT (1ULL << 47)
+
+#define KSTACK_GUARD_PAGES 1
+#define KSTACK_SLOT_PAGES (KSTACK_GUARD_PAGES + TASK_STACK_PAGES)
+/*
+ * Kernel stack VA window inside PML4 511 / PDPT 509. This PDPT slot is within
+ * the shared kernel-half PML4 entry, so PTEs added here are visible in every
+ * address space that copies the kernel PML4 entries.
+ */
+#define KSTACK_VA_BASE 0xFFFFFFFF40000000ULL
+#define KSTACK_MAX_SLOTS 256
 
 enum task_state {
   TASK_READY,
@@ -98,6 +110,7 @@ struct task {
   unsigned int ticks;
   uint64_t stack_top;
   uint64_t stack_phys;
+  uint64_t stack_virt;
   uint64_t cr3;
   uint64_t user_entry;
   uint64_t user_stack;
@@ -219,6 +232,117 @@ static void copy_name(char *dest, const char *src, size_t size) {
   }
 
   dest[index] = '\0';
+}
+
+static uint64_t kstack_bitmap[KSTACK_MAX_SLOTS / 64];
+static struct spinlock kstack_lock = SPINLOCK_INIT("kstack");
+
+static int kstack_slot_alloc(void) {
+  uint64_t flags = spin_lock_irqsave(&kstack_lock);
+
+  for (size_t word = 0; word < KSTACK_MAX_SLOTS / 64; word++) {
+    if (kstack_bitmap[word] == UINT64_MAX)
+      continue;
+    for (unsigned int bit = 0; bit < 64; bit++) {
+      uint64_t mask = 1ULL << bit;
+      int slot = (int)(word * 64 + bit);
+
+      if (slot >= KSTACK_MAX_SLOTS)
+        break;
+      if ((kstack_bitmap[word] & mask) != 0)
+        continue;
+      kstack_bitmap[word] |= mask;
+      spin_unlock_irqrestore(&kstack_lock, flags);
+      return slot;
+    }
+  }
+
+  spin_unlock_irqrestore(&kstack_lock, flags);
+  return -1;
+}
+
+static void kstack_slot_free(int slot) {
+  uint64_t flags;
+
+  if (slot < 0 || slot >= KSTACK_MAX_SLOTS)
+    return;
+
+  flags = spin_lock_irqsave(&kstack_lock);
+  kstack_bitmap[slot / 64] &= ~(1ULL << (slot % 64));
+  spin_unlock_irqrestore(&kstack_lock, flags);
+}
+
+static uint64_t kstack_slot_base(int slot) {
+  return KSTACK_VA_BASE + (uint64_t)slot * KSTACK_SLOT_PAGES * ATTO_PAGE_SIZE;
+}
+
+static int kstack_slot_from_virt(uint64_t stack_virt) {
+  uint64_t offset;
+
+  if (stack_virt < KSTACK_VA_BASE)
+    return -1;
+  offset = (stack_virt - KSTACK_VA_BASE) / (KSTACK_SLOT_PAGES * ATTO_PAGE_SIZE);
+  if (offset >= KSTACK_MAX_SLOTS)
+    return -1;
+  return (int)offset;
+}
+
+static bool kstack_map(struct task *task, uint64_t stack_phys) {
+  int slot = kstack_slot_alloc();
+  uint64_t base;
+  uint64_t cr3 = paging_kernel_cr3();
+
+  if (slot < 0)
+    return false;
+
+  base = kstack_slot_base(slot);
+  /* Guard page at base is intentionally left unmapped. */
+  for (uint64_t i = 0; i < TASK_STACK_PAGES; i++) {
+    uint64_t virt = base + (KSTACK_GUARD_PAGES + i) * ATTO_PAGE_SIZE;
+    uint64_t phys = stack_phys + i * ATTO_PAGE_SIZE;
+
+    if (!paging_map_page_in(cr3, virt, phys,
+                            PAGING_WRITABLE | PAGING_GLOBAL |
+                                PAGING_NO_EXECUTE)) {
+      for (uint64_t j = 0; j < i; j++)
+        (void)paging_unmap_page_in(
+            cr3, base + (KSTACK_GUARD_PAGES + j) * ATTO_PAGE_SIZE, NULL);
+      kstack_slot_free(slot);
+      return false;
+    }
+  }
+
+  task->stack_phys = stack_phys;
+  task->stack_virt = base;
+  task->stack_top = base + KSTACK_SLOT_PAGES * ATTO_PAGE_SIZE;
+  return true;
+}
+
+static void kstack_unmap(struct task *task) {
+  uint64_t cr3 = paging_kernel_cr3();
+  int slot;
+
+  if (task == NULL || task->stack_virt == 0)
+    return;
+
+  slot = kstack_slot_from_virt(task->stack_virt);
+  for (uint64_t i = 0; i < TASK_STACK_PAGES; i++) {
+    (void)paging_unmap_page_in(
+        cr3, task->stack_virt + (KSTACK_GUARD_PAGES + i) * ATTO_PAGE_SIZE,
+        NULL);
+  }
+  kstack_slot_free(slot);
+  task->stack_virt = 0;
+}
+
+static void task_free_kernel_stack(struct task *task) {
+  if (task == NULL || task->stack_phys == 0)
+    return;
+  if (task->stack_virt != 0)
+    kstack_unmap(task);
+  phys_free_pages(task->stack_phys, TASK_STACK_PAGES);
+  task->stack_phys = 0;
+  task->stack_top = 0;
 }
 
 static void task_mm_ref(struct task_mm *mm) {
@@ -2227,8 +2351,7 @@ static void task_reap(struct task *task) {
   task_detach_locked(task);
   task_release_resources(task);
 
-  if (task->stack_phys != 0)
-    phys_free_pages(task->stack_phys, TASK_STACK_PAGES);
+  task_free_kernel_stack(task);
 
   kfree(task);
 }
@@ -2653,6 +2776,7 @@ static struct task *task_alloc_common(const char *name, unsigned int quantum) {
   uint64_t stack_phys;
   uint64_t *stack;
   uint64_t *stack_pointer;
+  uintptr_t frame_offset;
 
   if (task == NULL)
     return NULL;
@@ -2677,12 +2801,11 @@ static struct task *task_alloc_common(const char *name, unsigned int quantum) {
   *--stack_pointer = 0;
   *--stack_pointer = 0;
 
-  task->rsp = (uint64_t)(uintptr_t)stack_pointer;
+  frame_offset = (uintptr_t)stack + TASK_STACK_PAGES * ATTO_PAGE_SIZE -
+                 (uintptr_t)stack_pointer;
+
   task->state = TASK_READY;
   task->quantum = quantum != 0 ? quantum : TASK_DEFAULT_QUANTUM;
-  task->stack_top =
-      (uint64_t)(uintptr_t)stack + TASK_STACK_PAGES * ATTO_PAGE_SIZE;
-  task->stack_phys = stack_phys;
   task->cr3 = paging_kernel_cr3();
   copy_name(task->name, name, sizeof(task->name));
   task->wait_next = NULL;
@@ -2691,6 +2814,13 @@ static struct task *task_alloc_common(const char *name, unsigned int quantum) {
   task->wait_timed_out = false;
   task->wait_interrupted = false;
   fpu_init_task_state(task);
+
+  if (!kstack_map(task, stack_phys)) {
+    phys_free_pages(stack_phys, TASK_STACK_PAGES);
+    kfree(task);
+    return NULL;
+  }
+  task->rsp = task->stack_top - frame_offset;
   return task;
 }
 
@@ -2710,7 +2840,7 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
 
   task->shared_files = task_files_alloc_console();
   if (task->shared_files == NULL) {
-    phys_free_pages(task->stack_phys, TASK_STACK_PAGES);
+    task_free_kernel_stack(task);
     kfree(task);
     return NULL;
   }
@@ -2719,7 +2849,7 @@ static struct task *task_alloc(const char *name, unsigned int quantum) {
   task->mm = task_mm_alloc(task->cr3);
   if (task->shared_signals == NULL || task->proc == NULL || task->mm == NULL) {
     task_release_resources(task);
-    phys_free_pages(task->stack_phys, TASK_STACK_PAGES);
+    task_free_kernel_stack(task);
     kfree(task);
     return NULL;
   }
@@ -2816,13 +2946,13 @@ struct task *task_fork_current(uint64_t cr3,
   if (child->mm == NULL || child->shared_files == NULL ||
       child->shared_signals == NULL || child->proc == NULL) {
     task_release_resources(child);
-    phys_free_pages(child->stack_phys, TASK_STACK_PAGES);
+    task_free_kernel_stack(child);
     kfree(child);
     return NULL;
   }
   if (current->mm != NULL && vma_clone_mm(child->mm, current->mm) < 0) {
     task_release_resources(child);
-    phys_free_pages(child->stack_phys, TASK_STACK_PAGES);
+    task_free_kernel_stack(child);
     kfree(child);
     return NULL;
   }
@@ -2998,6 +3128,45 @@ static struct task *create_idle_task(const char *name) {
   task->shared_files = task_files_alloc_console();
   task->shared_signals = task_signals_alloc();
   return task;
+}
+
+void sched_check_stack_guard(void) {
+  struct task *task = current_task_local();
+  uint64_t guard_va;
+  uint64_t first_stack_va;
+  uint64_t phys;
+
+  if (task == NULL || task->stack_virt == 0) {
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    for (struct task *it = all_tasks; it != NULL; it = it->all_next) {
+      if (it->stack_virt != 0) {
+        task = it;
+        break;
+      }
+    }
+    spin_unlock_irqrestore(&sched_lock, flags);
+  }
+
+  if (task == NULL || task->stack_virt == 0) {
+    printk("atto: kstack guard self-check skipped (no mapped stack)\n");
+    return;
+  }
+
+  guard_va = task->stack_virt;
+  first_stack_va = task->stack_virt + KSTACK_GUARD_PAGES * ATTO_PAGE_SIZE;
+  if (paging_virt_to_phys(guard_va) != 0)
+    panic("kstack guard page is mapped guard=%p", (void *)guard_va);
+  phys = paging_virt_to_phys(first_stack_va);
+  if (phys == 0)
+    panic("kstack first page is not mapped va=%p", (void *)first_stack_va);
+  if (phys != task->stack_phys)
+    panic("kstack mapping mismatch phys=%p expected=%p", (void *)phys,
+          (void *)task->stack_phys);
+  if (paging_virt_to_phys(task->stack_top - ATTO_PAGE_SIZE) == 0)
+    panic("kstack top page is not mapped");
+
+  printk("atto: kstack guard ok guard=%p stack=%p top=%p\n", (void *)guard_va,
+         (void *)first_stack_va, (void *)task->stack_top);
 }
 
 void sched_init_ap(void) {

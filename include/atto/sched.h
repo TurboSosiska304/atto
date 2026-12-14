@@ -23,6 +23,7 @@ struct wait_queue;
 
 void sched_init(void);
 void sched_init_ap(void);
+void sched_check_stack_guard(void);
 void sched_ap_entry(void *cpu);
 struct task *task_create(const char *name, void (*entry)(void *), void *arg,
                          unsigned int quantum);

@@ -4,6 +4,7 @@
 
 #include <atto/page_ref.h>
 #include <atto/paging.h>
+#include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/string.h>
@@ -385,6 +386,149 @@ bool paging_unmap_page_in(uint64_t cr3, uint64_t virt, uint64_t *phys_out) {
   return true;
 }
 
+static bool split_huge_pd(uint64_t *pd, uint16_t pd_index) {
+  uint64_t entry = pd[pd_index];
+  uint64_t base;
+  uint64_t flags;
+  uint64_t phys;
+  uint64_t *pt;
+  size_t i;
+
+  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_HUGE) == 0)
+    return false;
+
+  base = entry & ~((1ULL << 21) - 1);
+  flags = (entry & (PAGING_WRITABLE | PAGING_USER | PAGING_WRITE_THROUGH |
+                    PAGING_CACHE_DISABLE | PAGING_GLOBAL | PAGING_NO_EXECUTE)) |
+          PAGING_PRESENT;
+  phys = phys_alloc_page();
+  if (phys == 0)
+    return false;
+
+  pt = phys_to_virt(phys);
+  for (i = 0; i < PAGING_ENTRIES; i++)
+    pt[i] = (base + (uint64_t)i * ATTO_PAGE_SIZE) | flags;
+
+  pd[pd_index] = phys | PAGING_PRESENT | PAGING_WRITABLE | PAGING_USER;
+  return true;
+}
+
+extern char __text_start[];
+extern char __text_end[];
+extern char __rodata_start[];
+extern char __rodata_end[];
+extern char __data_start[];
+extern char __data_end[];
+
+static void protect_range(uint64_t cr3, uint64_t start, uint64_t end,
+                          uint64_t set_flags, uint64_t clear_flags,
+                          const char *name) {
+  uint64_t addr = start & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+  uint64_t limit = (end + ATTO_PAGE_SIZE - 1) & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+
+  for (; addr < limit; addr += ATTO_PAGE_SIZE) {
+    if (!paging_protect_page_in(cr3, addr, set_flags, clear_flags)) {
+      /* Mapping may be absent or use an unsupported huge level. */
+      printk("atto: wx: could not protect %s page %p\n", name, (void *)addr);
+    }
+  }
+}
+
+void paging_enforce_kernel_wx(void) {
+  uint64_t cr3 = read_cr3() & PAGING_ADDRESS_MASK;
+  uint64_t text_start = (uint64_t)(uintptr_t)__text_start;
+  uint64_t text_end = (uint64_t)(uintptr_t)__text_end;
+  uint64_t ro_start = (uint64_t)(uintptr_t)__rodata_start;
+  uint64_t ro_end = (uint64_t)(uintptr_t)__rodata_end;
+  uint64_t data_start = (uint64_t)(uintptr_t)__data_start;
+  uint64_t data_end = (uint64_t)(uintptr_t)__data_end;
+
+  /* Text: executable, not writable. */
+  protect_range(cr3, text_start, text_end, 0, PAGING_WRITABLE, "text");
+  /* Rodata: not writable, not executable. */
+  protect_range(cr3, ro_start, ro_end, PAGING_NO_EXECUTE, PAGING_WRITABLE,
+                "rodata");
+  /* Data/BSS: writable, not executable. */
+  protect_range(cr3, data_start, data_end, PAGING_WRITABLE | PAGING_NO_EXECUTE,
+                0, "data");
+  paging_flush_tlb();
+}
+
+static bool range_is_wx(uint64_t cr3, uint64_t start, uint64_t end,
+                        const char *name) {
+  uint64_t addr = start & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+  uint64_t limit = (end + ATTO_PAGE_SIZE - 1) & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
+  bool bad = false;
+
+  for (; addr < limit; addr += ATTO_PAGE_SIZE) {
+    uint64_t *pml4 = phys_to_virt(cr3 & PAGING_ADDRESS_MASK);
+    uint16_t pml4_index = (uint16_t)((addr >> 39) & 0x1ff);
+    uint16_t pdpt_index = (uint16_t)((addr >> 30) & 0x1ff);
+    uint16_t pd_index = (uint16_t)((addr >> 21) & 0x1ff);
+    uint16_t pt_index = (uint16_t)((addr >> 12) & 0x1ff);
+    uint64_t entry;
+    uint64_t *pdpt;
+    uint64_t *pd;
+    uint64_t *pt;
+
+    entry = pml4[pml4_index];
+    if ((entry & PAGING_PRESENT) == 0)
+      continue;
+    pdpt = table_from_entry(entry);
+    entry = pdpt[pdpt_index];
+    if ((entry & PAGING_PRESENT) == 0)
+      continue;
+    if ((entry & PAGING_HUGE) != 0) {
+      if ((entry & PAGING_WRITABLE) != 0 && (entry & PAGING_NO_EXECUTE) == 0) {
+        printk("atto: wx: W+X huge %s va=%p pte=%p\n", name, (void *)addr,
+               (void *)entry);
+        bad = true;
+      }
+      addr = (addr | ((1ULL << 30) - 1)) & ~((uint64_t)ATTO_PAGE_SIZE - 1);
+      continue;
+    }
+    pd = table_from_entry(entry);
+    entry = pd[pd_index];
+    if ((entry & PAGING_PRESENT) == 0)
+      continue;
+    if ((entry & PAGING_HUGE) != 0) {
+      if ((entry & PAGING_WRITABLE) != 0 && (entry & PAGING_NO_EXECUTE) == 0) {
+        printk("atto: wx: W+X huge %s va=%p pte=%p\n", name, (void *)addr,
+               (void *)entry);
+        bad = true;
+      }
+      addr = (addr | ((1ULL << 21) - 1)) & ~((uint64_t)ATTO_PAGE_SIZE - 1);
+      continue;
+    }
+    pt = table_from_entry(entry);
+    entry = pt[pt_index];
+    if ((entry & PAGING_PRESENT) == 0)
+      continue;
+    if ((entry & PAGING_WRITABLE) != 0 && (entry & PAGING_NO_EXECUTE) == 0) {
+      printk("atto: wx: W+X %s va=%p pte=%p\n", name, (void *)addr,
+             (void *)entry);
+      bad = true;
+    }
+  }
+
+  return bad;
+}
+
+void paging_check_kernel_wx(void) {
+  uint64_t cr3 = read_cr3() & PAGING_ADDRESS_MASK;
+  bool bad = false;
+
+  bad |= range_is_wx(cr3, (uint64_t)(uintptr_t)__text_start,
+                     (uint64_t)(uintptr_t)__text_end, "text");
+  bad |= range_is_wx(cr3, (uint64_t)(uintptr_t)__rodata_start,
+                     (uint64_t)(uintptr_t)__rodata_end, "rodata");
+  bad |= range_is_wx(cr3, (uint64_t)(uintptr_t)__data_start,
+                     (uint64_t)(uintptr_t)__data_end, "data");
+  if (bad)
+    panic("kernel W^X violation");
+  printk("atto: wx self-check ok\n");
+}
+
 bool paging_protect_page_in(uint64_t cr3, uint64_t virt, uint64_t set_flags,
                             uint64_t clear_flags) {
   uint64_t *pml4 = phys_to_virt(cr3 & PAGING_ADDRESS_MASK);
@@ -406,8 +550,13 @@ bool paging_protect_page_in(uint64_t cr3, uint64_t virt, uint64_t set_flags,
     return false;
   pd = table_from_entry(entry);
   entry = pd[pd_index];
-  if ((entry & PAGING_PRESENT) == 0 || (entry & PAGING_HUGE) != 0)
+  if ((entry & PAGING_PRESENT) == 0)
     return false;
+  if ((entry & PAGING_HUGE) != 0) {
+    if (!split_huge_pd(pd, pd_index))
+      return false;
+    entry = pd[pd_index];
+  }
   pt = table_from_entry(entry);
   entry = pt[pt_index];
   if ((entry & PAGING_PRESENT) == 0)
