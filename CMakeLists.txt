@@ -425,6 +425,7 @@ set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
 set(ATTO_POSIXFSTEST_ELF "${CMAKE_BINARY_DIR}/posixfs.elf")
+set(ATTO_SYMLINKTEST_ELF "${CMAKE_BINARY_DIR}/symlinktest.elf")
 set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
 set(ATTO_DEBUGFSTEST_ELF "${CMAKE_BINARY_DIR}/debugfstest.elf")
 set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
@@ -1077,6 +1078,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_SYMLINKTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SYMLINKTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/symlinktest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/symlinktest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user symlinktest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_PROCTEST_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1652,6 +1668,9 @@ add_custom_command(
           "${ATTO_POSIXFSTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/posixfs"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SYMLINKTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/symlinktest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_PROCTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/proctest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1834,6 +1853,7 @@ add_custom_command(
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_POSIXFSTEST_ELF}"
+          "${ATTO_SYMLINKTEST_ELF}"
           "${ATTO_PROCTEST_ELF}"
           "${ATTO_DEBUGFSTEST_ELF}"
           "${ATTO_ISOTEST_ELF}"

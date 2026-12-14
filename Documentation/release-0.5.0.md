@@ -47,7 +47,7 @@ tagged.
 | rlimits | done, merged into dev | CPU, AS (approximate), NOFILE, NPROC; `security-check` |
 | Hardening | partial | stack protector done; kernel guard pages and full W^X audit open |
 | Demand paging / file mmap | done for private file mappings, merged into dev; shared writes still rejected | `0.5/page-cache` |
-| POSIX gaps | partial, merged: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino; symlink/readlink and stable offsets open | `0.5/posix-fs` |
+| POSIX gaps | partial: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino, symlink/readlink/lstat (ramfs + ext2; FAT32 returns EOPNOTSUPP), getdents d_type/cookie round-trip for partial reads; mutation-stable dir cookies and fsync metadata/writeback semantics still open | `0.5/posix-fs`, `0.5/symlink` |
 | SMP per-CPU work | not started | runqueues, migration, lock audit |
 | Wayland window manager | blocked: protocol/focus/key routing work, but frames after the first PAGE_FLIP are not visible; branches not merged | `0.5/wayland-wm` |
 | Toybox test mode | done, merged: applet subset green; dash loses an mmap heap page under repeated command substitution (open POSIX defect) | `0.5/toybox` |
