@@ -431,6 +431,7 @@ set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
 set(ATTO_KMSTEST_ELF "${CMAKE_BINARY_DIR}/kmstest.elf")
 set(ATTO_CACHETEST_ELF "${CMAKE_BINARY_DIR}/cachetest.elf")
+set(ATTO_SOAK_ELF "${CMAKE_BINARY_DIR}/soak.elf")
 set(ATTO_FSCK_MSDOSFS_TEST_ELF "${CMAKE_BINARY_DIR}/fsck_msdosfs_test.elf")
 set(ATTO_PING_ELF "${CMAKE_BINARY_DIR}/ping.elf")
 set(ATTO_UDPECHO_ELF "${CMAKE_BINARY_DIR}/udpecho.elf")
@@ -1183,6 +1184,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_SOAK_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_SOAK_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/soak.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/soak.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user soak"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_PING_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1670,6 +1686,9 @@ add_custom_command(
           "${ATTO_CACHETEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/cachetest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_SOAK_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/soak"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/fsck_msdosfs_test"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1840,6 +1859,7 @@ add_custom_command(
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_KMSTEST_ELF}"
           "${ATTO_CACHETEST_ELF}"
+          "${ATTO_SOAK_ELF}"
           "${ATTO_SECURITYTEST_ELF}"
           "${ATTO_FSCK_MSDOSFS_TEST_ELF}"
           "${ATTO_PING_ELF}"

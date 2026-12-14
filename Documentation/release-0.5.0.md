@@ -51,7 +51,7 @@ tagged.
 | SMP per-CPU work | not started | runqueues, migration, lock audit |
 | Wayland window manager | blocked: protocol/focus/key routing work, but frames after the first PAGE_FLIP are not visible; branches not merged | `0.5/wayland-wm` |
 | Toybox test mode | done, merged: applet subset green; dash loses an mmap heap page under repeated command substitution (open POSIX defect) | `0.5/toybox` |
-| Soak workflow | not started | needs the full 0.5.0 tree |
+| Soak workflow | workflow and in-guest workload added; full 3-hour gate run pending | `0.5/soak`: `user/soak.c`, `tools/soak.sh`, `.github/workflows/soak.yml`, `Documentation/soak.md` |
 
 ## Deliverables
 
@@ -152,7 +152,10 @@ Mounted at `/sys/kernel/debug`, read-only:
       of that mode are documented.
 - [ ] Soak: two hours under load and one hour idle on four CPUs, in a
       dedicated GitHub Actions workflow (not per-push), with no panic, no
-      lost wakeups and memory returning near the baseline.
+      lost wakeups and memory returning near the baseline. Workflow and
+      in-guest workload are implemented (`tools/soak.sh`, `user/soak.c`,
+      `.github/workflows/soak.yml`); the full 3-hour QEMU/TCG run is still
+      pending before the tag.
 - [ ] All existing checks and the nightly matrix stay green.
 - [ ] `Documentation/release-0.5.0.md` updated, limitations recorded, tag
       `v0.5.0`.
@@ -163,8 +166,14 @@ The soak test is a separate `workflow_dispatch` (and optionally weekly)
 workflow because it occupies a runner for three hours. It boots the debug
 image with four CPUs, runs a mixed workload (I/O through the page cache,
 fork/exec, mmap, TCP) for two hours, then idles for one hour while sampling
-`/sys/kernel/debug` counters. It fails on a panic, a counter that keeps
-growing, or free memory that does not return near the baseline.
+memory counters. It fails on a panic, an assertion, a timeout, or free
+memory that does not return near the baseline.
+
+Implementation: `user/soak.c` (`/bin/soak`) runs the load/idle phases and
+prints periodic counters from `/proc/meminfo` and `/proc/pagecache`.
+`tools/soak.sh` boots QEMU, drives the workload, and checks markers and
+memory recovery. `.github/workflows/soak.yml` runs the 2h load + 1h idle
+gate manually or on the weekly schedule. See `Documentation/soak.md`.
 
 ## Non-goals for 0.5.0
 
