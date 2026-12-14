@@ -9,8 +9,16 @@ License: 0BSD (see LICENSE in this directory and LICENSES/0BSD.txt at repo root)
 SPDX-License-Identifier: 0BSD
 
 Files included:
-  Full upstream Toybox 0.8.12 source tree as imported from the upstream git tag
-  (lib/, toys/, scripts/, kconfig/, tests/, Makefile, configure, main.c, etc.).
+  Upstream Toybox 0.8.12 source tree as imported from the upstream git tag
+  (lib/, toys/, scripts/, tests/, Makefile, configure, main.c, etc.), with
+  these exceptions:
+  - kconfig/*.c, kconfig/*.h and kconfig/lxdialog/ are not included. Toybox's
+    Kconfig implementation is derived from Linux and licensed GPL-2.0, which
+    atto's licence policy does not allow in the tree. Only the inert
+    kconfig/Makefile, documentation and miniconfig examples are kept.
+  - atto.config (new) is the resolved minimal configuration that the excluded
+    Kconfig tools would have produced. tools/build-toybox.sh copies it into
+    the build tree instead of running allnoconfig/oldconfig.
 
 Local modifications (atto test-mode compatibility shim, documented):
   - lib/portability.h: declare atto_test_mode() when ATTO_TEST_MODE is defined.
@@ -23,8 +31,8 @@ Local modifications (atto test-mode compatibility shim, documented):
 
 Build integration:
   tools/build-toybox.sh builds a static x86_64 Linux multicall binary against
-  the atto musl sysroot. The build uses a minimal Kconfig selection (allnoconfig
-  plus the supported applets) and compiles with -DATTO_TEST_MODE.
+  the atto musl sysroot. The build uses the committed atto.config
+  selection and compiles with -DATTO_TEST_MODE.
 
 Notes:
   Toybox is built as a static third-party program for atto's Linux ABI in a

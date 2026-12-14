@@ -26,7 +26,7 @@ for file in $files; do
 done
 
 for dir in drivers/third_party/* userland/musl userland/dash \
-  userland/makefs userland/fsck_msdosfs; do
+  userland/makefs userland/fsck_msdosfs userland/toybox; do
   [ -d "$dir" ] || continue
   if ! ls "$dir" | grep -qiE '^(readme\.atto|copying|licen[cs]e)'; then
     echo "license-audit: no licence or README.atto in $dir" >&2

@@ -37,21 +37,21 @@ tagged.
 
 | Component | State | Branch / evidence |
 | --- | --- | --- |
-| Page cache core | done | `0.5/page-cache`: owner/index cache, pins, LRU eviction, dirty-page protection, flush callback, counters |
-| ext2/FAT32/ISO9660 cache | done | all three read paths use `page_cache_get_page`; QEMU `page-cache-check`, `ext2-check`, `fat32-check`, `iso9660-check` |
-| Workqueue | done | one `kworker`, FIFO, boot self test |
-| Cache observability | done | `/proc/pagecache` and `/sys/kernel/debug/page-cache/stats` |
-| debugfs | done except lock state | `0.5/debugfs`, merged into the page-cache integration branch; `debugfs-check` |
-| Process capabilities | done | `0.5/security`: effective/permitted/inheritable sets, syscall checks |
+| Page cache core | done, merged into dev | `0.5/page-cache`: owner/index cache, pins, LRU eviction, dirty-page protection, flush callback, counters |
+| ext2/FAT32/ISO9660 cache | done, merged into dev | all three read paths use `page_cache_get_page`; QEMU `page-cache-check`, `ext2-check`, `fat32-check`, `iso9660-check` |
+| Workqueue | done, merged into dev | one `kworker`, FIFO, boot self test |
+| Cache observability | done, merged into dev | `/proc/pagecache` and `/sys/kernel/debug/page-cache/stats` |
+| debugfs | done except lock state, merged into dev | `0.5/debugfs`, merged into the page-cache integration branch; `debugfs-check` |
+| Process capabilities | done, merged into dev | `0.5/security`: effective/permitted/inheritable sets, syscall checks |
 | File capabilities | partial | in-memory side table keyed by path; not persistent, no xattr format |
-| rlimits | done | CPU, AS (approximate), NOFILE, NPROC; `security-check` |
+| rlimits | done, merged into dev | CPU, AS (approximate), NOFILE, NPROC; `security-check` |
 | Hardening | partial | stack protector done; kernel guard pages and full W^X audit open |
-| Demand paging / file mmap | in progress | `0.5/demand-paging` |
-| POSIX gaps | not started | rename, truncate, symlink, stable `getdents` |
+| Demand paging / file mmap | done for private file mappings, merged into dev; shared writes still rejected | `0.5/page-cache` |
+| POSIX gaps | partial, merged: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino; symlink/readlink and stable offsets open | `0.5/posix-fs` |
 | SMP per-CPU work | not started | runqueues, migration, lock audit |
-| Wayland window manager | not started | 0.5.0 work begins after 0.4.0 |
-| Toybox test mode | in progress | `0.5/toybox`, 0BSD, applet subset |
-| Soak workflow | not started | needs the 0.5.0 tree |
+| Wayland window manager | blocked: protocol/focus/key routing work, but frames after the first PAGE_FLIP are not visible; branches not merged | `0.5/wayland-wm` |
+| Toybox test mode | done, merged: applet subset green; dash loses an mmap heap page under repeated command substitution (open POSIX defect) | `0.5/toybox` |
+| Soak workflow | not started | needs the full 0.5.0 tree |
 
 ## Deliverables
 
@@ -133,8 +133,8 @@ Mounted at `/sys/kernel/debug`, read-only:
 ## 0.5.0 gate
 
 - [ ] Page cache: core, ext2/FAT32/ISO9660, LRU reclaim, counters and
-      flush callback are done on `0.5/page-cache`; readahead and the
-      writeback worker remain, and buffered/direct agreement needs a test.
+      flush callback are merged into `dev`; readahead and the writeback
+      worker remain, and buffered/direct agreement needs a test.
 - [ ] Demand paging and file-backed `mmap` work under pressure; `msync`
       flushes; allocation failure returns `-ENOMEM` without a panic.
 - [ ] SMP: per-CPU runqueues, workqueue, deferred free, lock audit; four-CPU
@@ -142,9 +142,9 @@ Mounted at `/sys/kernel/debug`, read-only:
 - [ ] POSIX: `rename`, `truncate`, `symlink`/`readlink`, stable directory
       offsets, `fsync` and metadata after writeback.
 - [ ] Debugfs exposes memory, scheduler, block, network, module and
-      page-cache state; lock state remains to be added.
+      page-cache state; lock state remains to be added. Merged into `dev`.
 - [ ] Security: process capabilities, file-cap side table, rlimits and
-      stack protector are done; kernel guard pages, W^X tightening and the
+      stack protector are merged; kernel guard pages, W^X tightening and the
       user-copy audit remain.
 - [ ] Wayland: minimal window manager with several toplevels, focus, pointer,
       resize; deterministic screendump test in CI.

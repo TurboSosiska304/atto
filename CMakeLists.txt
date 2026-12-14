@@ -781,6 +781,7 @@ add_custom_command(
           "${CMAKE_C_COMPILER}"
   DEPENDS "${ATTO_MUSL_LIBC}"
           "${CMAKE_SOURCE_DIR}/tools/build-toybox.sh"
+          "${ATTO_TOYBOX_SRC}/atto.config"
           "${ATTO_TOYBOX_SRC}/LICENSE"
           "${ATTO_TOYBOX_SRC}/Makefile"
           "${ATTO_TOYBOX_SRC}/main.c"

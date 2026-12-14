@@ -20,9 +20,14 @@ musl sysroot:
 ```
 
 `tools/build-toybox.sh` copies the vendored source into the build directory
-(Toybox's Kconfig/make build is in-tree), generates a minimal `.config` from
-`allnoconfig` plus the selected applets, and compiles with
-`-DATTO_TEST_MODE`.
+(Toybox's make build is in-tree), installs the committed `atto.config` as
+`.config`, and compiles with `-DATTO_TEST_MODE`.
+
+Toybox's Kconfig implementation is derived from Linux and is GPL-2.0, so it is
+not vendored: `userland/toybox/kconfig/` keeps only inert Makefile/documentation
+and the configured applet set lives in `userland/toybox/atto.config`. Changing
+the applet set means regenerating that file with upstream Kconfig outside this
+repository and committing the result.
 
 The CMake build produces `build/<preset>/toybox-build/toybox.elf` and installs
 it into the initramfs as `/bin/toybox`.

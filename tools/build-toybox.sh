@@ -43,30 +43,12 @@ cp -a "$src" "$build/src"
 
 cd "$build/src"
 
-# Minimal config: start from allnoconfig and enable supported applets.
-make allnoconfig HOSTCC="$hostcc" >/dev/null
-
-python3 - <<'PY'
-path='.config'
-cfg=open(path).read()
-enable=[
-  'TOYBOX','TOYBOX_SUID','TOYBOX_LSM_NONE',
-  'BASENAME','CAT','CHMOD','CP','CUT','DIRNAME','ECHO','ENV','FALSE','FIND',
-  'GREP','HEAD','LS','MKDIR','MV','PRINTF','PWD','RM','RMDIR','SEQ','SH',
-  'SLEEP','SORT','TAIL','TEE','TEST','TOUCH','TRUE','TR','UNIQ','WC','XARGS',
-  'YES',
-]
-for name in enable:
-    old=f'# CONFIG_{name} is not set'
-    new=f'CONFIG_{name}=y'
-    if old in cfg:
-        cfg=cfg.replace(old,new)
-    elif f'CONFIG_{name}=' not in cfg:
-        cfg += new + '\n'
-open(path,'w').write(cfg)
-PY
-
-yes "" | make oldconfig HOSTCC="$hostcc" >/dev/null
+# atto keeps a resolved configuration next to the vendored source. Toybox's
+# Kconfig implementation is GPL-2.0, so it is not vendored; the committed
+# configuration is the source of truth. A fresh timestamp keeps make from
+# trying to invoke the removed kconfig tools.
+cp atto.config .config
+touch .config
 
 cflags="--target=x86_64-unknown-linux-gnu --sysroot=$sysroot \
 -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f \
