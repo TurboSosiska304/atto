@@ -59,6 +59,20 @@ static const struct page_cache_ops fake_ops = {
     .free = fake_free,
 };
 
+static void teardown(struct page_cache *cache) {
+  size_t i;
+
+  for (i = 0; i < cache->capacity; i++) {
+    struct page_cache_page *page = &cache->entries[i];
+
+    if (!page->valid || page->phys == 0)
+      continue;
+    fake_free(NULL, page->phys);
+    page->valid = false;
+    page->phys = 0;
+  }
+}
+
 static void setup(struct page_cache *cache, struct page_cache_page *entries,
                   int *buckets) {
   fake_frees = 0;
@@ -95,6 +109,7 @@ void test_page_cache_init(void) {
                                &fake_ops, NULL));
   TEST_ASSERT(page_cache_init(&cache, entries, TEST_CAPACITY, buckets,
                               TEST_BUCKETS, &fake_ops, NULL));
+  teardown(&cache);
 }
 
 void test_page_cache_hit_miss(void) {
@@ -120,6 +135,7 @@ void test_page_cache_hit_miss(void) {
   TEST_ASSERT_EQ_UINT(1, stats.hits);
   TEST_ASSERT_EQ_UINT(1, stats.misses);
   TEST_ASSERT_EQ_UINT(1, stats.insertions);
+  teardown(&cache);
 }
 
 void test_page_cache_eviction_lru(void) {
@@ -144,6 +160,7 @@ void test_page_cache_eviction_lru(void) {
   TEST_ASSERT_EQ_UINT(1, fake_frees);
   TEST_ASSERT(page_cache_lookup(&cache, &owner, 1) == NULL);
   TEST_ASSERT(page_cache_lookup(&cache, &owner, 0) != NULL);
+  teardown(&cache);
 }
 
 void test_page_cache_dirty_not_evicted(void) {
@@ -162,6 +179,7 @@ void test_page_cache_dirty_not_evicted(void) {
   /* Page 0 is dirty and pinned nowhere, but must survive; page 1 goes. */
   TEST_ASSERT(page_cache_lookup(&cache, &owner, 0) != NULL);
   TEST_ASSERT(page_cache_lookup(&cache, &owner, 1) == NULL);
+  teardown(&cache);
 }
 
 void test_page_cache_flush(void) {
@@ -187,6 +205,7 @@ void test_page_cache_flush(void) {
 
   TEST_ASSERT(page_cache_flush(&cache, fake_write, NULL));
   TEST_ASSERT_EQ_UINT(1, fake_writes);
+  teardown(&cache);
 }
 
 void test_page_cache_invalidate(void) {
@@ -205,6 +224,7 @@ void test_page_cache_invalidate(void) {
   TEST_ASSERT(page_cache_invalidate(&cache, &owner, 0));
   TEST_ASSERT_EQ_UINT(1, fake_frees);
   TEST_ASSERT(page_cache_lookup(&cache, &owner, 0) == NULL);
+  teardown(&cache);
 }
 
 void test_page_cache_invalidate_owner(void) {
@@ -222,6 +242,7 @@ void test_page_cache_invalidate_owner(void) {
   TEST_ASSERT_EQ_UINT(2, page_cache_invalidate_owner(&cache, &first));
   TEST_ASSERT(page_cache_lookup(&cache, &first, 0) == NULL);
   TEST_ASSERT(page_cache_lookup(&cache, &second, 0) != NULL);
+  teardown(&cache);
 }
 
 void test_page_cache_invalidate_dirty(void) {
@@ -240,6 +261,7 @@ void test_page_cache_invalidate_dirty(void) {
   TEST_ASSERT_EQ_UINT(0, page_cache_invalidate_owner(&cache, &owner));
   TEST_ASSERT(page_cache_flush(&cache, fake_write, NULL));
   TEST_ASSERT(page_cache_invalidate(&cache, &owner, 0));
+  teardown(&cache);
 }
 
 static int fake_load(void *context, const void *owner, uint64_t index,
@@ -290,6 +312,7 @@ void test_page_cache_get_page(void) {
   TEST_ASSERT(page == NULL);
   TEST_ASSERT_EQ_INT(-5, error);
   TEST_ASSERT_EQ_UINT(1, fake_frees);
+  teardown(&cache);
 }
 
 void test_page_cache_duplicate_insert(void) {
@@ -315,4 +338,5 @@ void test_page_cache_duplicate_insert(void) {
   TEST_ASSERT_EQ_UINT(first, page_cache_phys(page));
   page_cache_put(&cache, page);
   free((void *)(uintptr_t)second);
+  teardown(&cache);
 }
