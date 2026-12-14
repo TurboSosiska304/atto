@@ -12,19 +12,26 @@
 struct spinlock {
   volatile uint32_t value;
   const char *name;
+  uint64_t acquisitions;
+  uint64_t contentions;
 };
 
-#define SPINLOCK_INIT(lock_name) {0, (lock_name)}
+#define SPINLOCK_INIT(lock_name) {0, (lock_name), 0, 0}
 
 static inline void spinlock_init(struct spinlock *lock, const char *name) {
   lock->value = 0;
   lock->name = name;
+  lock->acquisitions = 0;
+  lock->contentions = 0;
 }
 
 static inline void spin_lock(struct spinlock *lock) {
   for (;;) {
-    if (__atomic_test_and_set(&lock->value, __ATOMIC_ACQUIRE) == false)
+    if (__atomic_test_and_set(&lock->value, __ATOMIC_ACQUIRE) == false) {
+      __atomic_fetch_add(&lock->acquisitions, 1, __ATOMIC_RELAXED);
       return;
+    }
+    __atomic_fetch_add(&lock->contentions, 1, __ATOMIC_RELAXED);
     while (__atomic_load_n(&lock->value, __ATOMIC_RELAXED) != 0)
       cpu_relax();
   }

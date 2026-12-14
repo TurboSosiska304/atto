@@ -45,6 +45,9 @@ int debugfs_lookup_kind(enum debugfs_kind dir_kind, const char *name,
     if (name_eq(name, length, "page-cache")) {
       return DEBUGFS_PAGE_CACHE_DIR;
     }
+    if (name_eq(name, length, "locks")) {
+      return DEBUGFS_LOCKS_DIR;
+    }
     return -1;
   case DEBUGFS_MEMORY_DIR:
     if (name_eq(name, length, "free")) {
@@ -77,6 +80,11 @@ int debugfs_lookup_kind(enum debugfs_kind dir_kind, const char *name,
   case DEBUGFS_PAGE_CACHE_DIR:
     if (name_eq(name, length, "stats")) {
       return DEBUGFS_PAGE_CACHE_STATS;
+    }
+    return -1;
+  case DEBUGFS_LOCKS_DIR:
+    if (name_eq(name, length, "state")) {
+      return DEBUGFS_LOCKS_STATE;
     }
     return -1;
   default:

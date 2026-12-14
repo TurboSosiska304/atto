@@ -29,6 +29,7 @@ struct cpu_local {
   volatile uint32_t online;
   struct task *current_task;
   struct task *idle_task;
+  struct task *switch_prev;
   struct gdt_cpu gdt;
   uint8_t stack[CPU_STACK_SIZE] __attribute__((aligned(16)));
 };

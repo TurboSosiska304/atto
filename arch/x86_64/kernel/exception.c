@@ -10,6 +10,7 @@
 #include <atto/printk.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
+#include <atto/smp.h>
 #include <atto/vma.h>
 
 #include <stdint.h>
@@ -87,6 +88,25 @@ bool exception_handler(struct interrupt_frame *frame) {
     task_exit(SIGSEGV);
   }
 
+  {
+    struct cpu_local *cpu = cpu_local();
+    uint32_t cpu_idx = cpu != NULL ? cpu->cpu_index : 0xFFFFFFFFU;
+    uint32_t pid = task_current_pid();
+    uint32_t tid = task_current_tid();
+    const char *name_str = task_current_name();
+    uint64_t *sp = (uint64_t *)frame->rsp;
+
+    printk("atto: cpu=%u pid=%u tid=%u name=%s rsp=%p cs=%p\n", cpu_idx, pid,
+           tid, name_str != NULL ? name_str : "?", (void *)frame->rsp,
+           (void *)frame->cs);
+    printk("atto: handler=%p\n", (void *)exception_handler);
+    if (((uint64_t)sp & 0x7) == 0 && frame->rsp != 0) {
+      printk("atto: stack[0]=%p [1]=%p [2]=%p [3]=%p\n", (void *)sp[0],
+             (void *)sp[1], (void *)sp[2], (void *)sp[3]);
+      printk("atto: stack[4]=%p [5]=%p [6]=%p [7]=%p\n", (void *)sp[4],
+             (void *)sp[5], (void *)sp[6], (void *)sp[7]);
+    }
+  }
   panic("exception %u (%s) error=0x%x rip=%p", vector, name,
         (unsigned int)frame->error_code, (void *)frame->rip);
 }
