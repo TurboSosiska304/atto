@@ -70,6 +70,15 @@ static bool copy_table(uint64_t *parent, uint64_t *child, unsigned int level,
 
     if (level == 1) {
       page_ref_inc(entry & PAGING_ADDRESS_MASK);
+      /*
+       * Shared device mappings stay writable and shared in both address
+       * spaces. Making them COW would redirect the parent's writes to a
+       * private page while the device keeps reading the original one.
+       */
+      if ((entry & PAGING_SHARED) != 0) {
+        child[index] = entry;
+        continue;
+      }
       if ((entry & PAGING_WRITABLE) != 0) {
         entry = (entry & ~PAGING_WRITABLE) | PAGING_COW;
         parent[index] = entry;

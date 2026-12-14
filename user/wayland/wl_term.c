@@ -5,6 +5,7 @@
 #include "font8x8.h"
 #include "wl_client.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -183,64 +184,44 @@ int main(void) {
   printf("wl_term: ready\n");
   fflush(stdout);
 
-  /* wait for socket messages and stdin keys */
+  /* wait for compositor messages (keys arrive via wl_keyboard) */
   for (;;) {
-    fd_set rfds;
-    int maxfd = fd > 0 ? fd : 0;
-    struct timeval tv;
-    FD_ZERO(&rfds);
-    FD_SET(fd, &rfds);
-    FD_SET(0, &rfds);
-    tv.tv_sec = 1;
-    tv.tv_usec = 0;
-    if (select(maxfd + 1, &rfds, NULL, NULL, &tv) < 0)
-      continue;
-    if (FD_ISSET(0, &rfds)) {
-      char c;
-      ssize_t rr = read(0, &c, 1);
-      if (rr > 0 && c >= 32 && c < 127 && line_len + 1 < sizeof(line)) {
-        line[line_len++] = c;
-        line[line_len] = '\0';
-        draw();
-        save();
-        send_commit(fd);
-        printf("wl_term: key %c\n", c);
-        fflush(stdout);
-      }
+    ssize_t r = read(fd, buf + have, sizeof(buf) - have);
+    if (r < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
     }
-    if (FD_ISSET(fd, &rfds)) {
-      ssize_t r = read(fd, buf + have, sizeof(buf) - have);
-      if (r <= 0)
+    if (r == 0)
+      continue;
+    have += (size_t)r;
+    while (have >= 8) {
+      uint32_t hdr1 = *(uint32_t *)(buf + 4);
+      uint32_t msg_size = hdr1 >> 16;
+      uint16_t opcode = (uint16_t)(hdr1 & 0xffffU);
+      uint32_t obj = *(uint32_t *)buf;
+      if (msg_size < 8 || msg_size > sizeof(buf)) {
+        have = 0;
         break;
-      have += (size_t)r;
-      while (have >= 8) {
-        uint32_t hdr1 = *(uint32_t *)(buf + 4);
-        uint32_t msg_size = hdr1 >> 16;
-        uint16_t opcode = (uint16_t)(hdr1 & 0xffffU);
-        uint32_t obj = *(uint32_t *)buf;
-        if (msg_size < 8 || msg_size > sizeof(buf)) {
-          have = 0;
-          break;
-        }
-        if (have < msg_size)
-          break;
-        if (obj == 150 && opcode == WL_KEYBOARD_KEY && msg_size >= 24) {
-          uint32_t key = *(uint32_t *)(buf + 16);
-          uint32_t state = *(uint32_t *)(buf + 20);
-          if (state == 1 && key >= 32 && key < 127 &&
-              line_len + 1 < sizeof(line)) {
-            line[line_len++] = (char)key;
-            line[line_len] = '\0';
-            draw();
-            save();
-            send_commit(fd);
-            printf("wl_term: key %c\n", (char)key);
-            fflush(stdout);
-          }
-        }
-        memmove(buf, buf + msg_size, have - msg_size);
-        have -= msg_size;
       }
+      if (have < msg_size)
+        break;
+      if (obj == 150 && opcode == WL_KEYBOARD_KEY && msg_size >= 24) {
+        uint32_t key = *(uint32_t *)(buf + 16);
+        uint32_t state = *(uint32_t *)(buf + 20);
+        if (state == 1 && key >= 32 && key < 127 &&
+            line_len + 1 < sizeof(line)) {
+          line[line_len++] = (char)key;
+          line[line_len] = '\0';
+          draw();
+          save();
+          send_commit(fd);
+          printf("wl_term: key %c\n", (char)key);
+          fflush(stdout);
+        }
+      }
+      memmove(buf, buf + msg_size, have - msg_size);
+      have -= msg_size;
     }
   }
   close(fd);

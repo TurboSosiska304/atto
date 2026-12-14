@@ -17,6 +17,13 @@
 #define PAGING_HUGE (1ULL << 7)
 #define PAGING_GLOBAL (1ULL << 8)
 #define PAGING_COW (1ULL << 9)
+/*
+ * Shared device mapping. fork must not turn these pages into copy-on-write
+ * private copies: the device (for example a GPU dumb buffer) keeps reading the
+ * original physical pages, so writes to the copy would silently never reach
+ * the display.
+ */
+#define PAGING_SHARED (1ULL << 10)
 #define PAGING_NO_EXECUTE (1ULL << 63)
 
 #define PAGING_ADDRESS_MASK 0x000ffffffffff000ULL

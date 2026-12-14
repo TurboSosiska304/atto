@@ -239,6 +239,9 @@ jobs:
       - name: Wayland check
         run: ./tools/wayland-check.sh build/x86_64-debug/atto.iso
 
+      - name: Wayland pointer check
+        run: ./tools/wayland-pointer-check.sh build/x86_64-debug/atto.iso
+
       - name: Audio check
         run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
 
