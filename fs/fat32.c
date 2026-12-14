@@ -236,6 +236,15 @@ static int fat32_write_fsinfo(struct fat32_fs *fs) {
   uint64_t offset;
   int result;
 
+  /*
+   * Only rewrite FSInfo after this mount changed the allocation state.
+   * vfs_sync() calls every mounted filesystem at shutdown; writing the
+   * cached free count unconditionally would clobber changes made by a
+   * userland tool that writes the block device directly (for example
+   * fsck_msdosfs while the kernel still has the image mounted).
+   */
+  if (!fs->fsinfo_dirty)
+    return 0;
   if (fs->bpb.fsinfo_sector == 0 || fs->bpb.fsinfo_sector == 0xFFFFU)
     return 0;
   if (fs->bpb.bytes_per_sector != 512)
