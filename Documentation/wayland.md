@@ -111,16 +111,34 @@ and page flip.
   switches back, injects `a`, captures an HMP screendump, and compares
   deterministic regions against `tests/fixtures/wayland.ppm` (tolerance for
   minor rounding).
+- `tools/wayland-pointer-check.sh <image.iso>` injects PS/2 mouse events via
+  the QEMU monitor: it clicks `wl_view` (click-to-focus), drags it, releases,
+  then sends `Ctrl-W` and requires the `wl: pointer click`, `wl: drag` and
+  `wl: close` markers.
 - `tools/wayland-refresh.sh <image.iso>` regenerates the fixture. **Review the
   image before committing.**
-- Both scripts fail fast with a clear message when QEMU lacks virtio-gpu.
+- All scripts fail fast with a clear message when QEMU lacks virtio-gpu.
 
 The reviewed fixture (`tests/fixtures/wayland.ppm`, 1280x800) is a real QEMU
 virtio-gpu screendump captured after the `wl: compositor ready`,
 `wl_view: ready`, `wl_term: ready`, `wl: focus wl_view`, `wl: focus wl_term`,
-and `wl_term: key a` serial markers. It contains the dark compositor background
-and the "atto wayland wm" banner/status line. The deterministic check compares
-the banner and both window slot regions.
+and `wl_term: key a` serial markers. It contains the dark compositor
+background, the "atto wayland wm" banner/status line, the `wl_view` window with
+its red/green/blue/white image bars in the left slot, and the focused `wl_term`
+window with its green border and "atto term" / "atto$ a" text in the right
+slot. The deterministic check compares the banner and both window slot regions,
+and separately fails if either slot has no visible client pixels.
+
+## Fork and the GPU mapping
+
+The compositor maps the virtio-gpu dumb buffer, then forks the demo clients.
+Fork must not turn shared device mappings into copy-on-write private pages:
+the device keeps reading the original physical pages, so the parent's later
+draws would never reach the scanout and the screen would freeze on the frame
+from before the first client was spawned. GPU pages carry `PAGING_SHARED`; the
+address-space copy keeps them writable and shared instead of marking them COW.
+`tools/wayland-check.sh` fails if either client slot is blank, so this
+regression is covered end to end.
 
 ## Limitations
 

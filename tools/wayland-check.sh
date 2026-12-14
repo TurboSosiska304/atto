@@ -165,7 +165,35 @@ for (x0, y0), (x1, y1) in regions:
                     break
 if bad > 0:
     raise SystemExit('pixel mismatch: %d/%d pixels differ beyond tolerance' % (bad, total))
-print('wayland-check: pixel verification ok (%dx%d, regions=%d, checked=%d)' % (sw, sh, len(regions), total))
+
+# The fixture comparison alone would accept a frame with empty slots if the
+# fixture were regenerated blank. Require real client pixels in both windows.
+def region_pixels(sp, w, x0, y0, x1, y1):
+    for y in range(y0, min(y1, sh)):
+        for x in range(x0, min(x1, w)):
+            i = (y * w + x) * 3
+            yield sp[i], sp[i + 1], sp[i + 2]
+
+viewer = list(region_pixels(sp, sw, 38, 26, 342, 242))
+term = list(region_pixels(sp, sw, 358, 26, 662, 242))
+
+red = sum(1 for r, g, b in viewer if r > 200 and g < 80 and b < 80)
+green = sum(1 for r, g, b in viewer if g > 200 and r < 80 and b < 80)
+focus_border = sum(1 for r, g, b in term
+                   if abs(r - 160) < 24 and g > 230 and abs(b - 160) < 24)
+term_text = sum(1 for r, g, b in term if r > 180 and g > 180 and b > 180)
+if red < 200 or green < 200:
+    raise SystemExit('wayland-check: viewer window is blank '
+                     '(red=%d green=%d)' % (red, green))
+if focus_border < 100 or term_text < 20:
+    raise SystemExit('wayland-check: terminal window is blank '
+                     '(border=%d text=%d)' % (focus_border, term_text))
+print('wayland-check: visible windows ok '
+      '(viewer red=%d green=%d, term border=%d text=%d)' %
+      (red, green, focus_border, term_text))
+print('wayland-check: pixel verification ok '
+      '(%dx%d, regions=%d, checked=%d)' %
+      (sw, sh, len(regions), total))
 PY
 
 echo "wayland-check: passed"

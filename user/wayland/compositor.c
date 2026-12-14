@@ -620,14 +620,19 @@ static void pointer_update(bool moved, bool left_changed, bool left_down) {
   if (left_changed && left_down && hit >= 0) {
     focus_surface(hit);
     s = &g_surfaces[hit];
+    fprintf(stderr, "wl: pointer click %s\n", surface_name(s));
     g_drag = hit;
     g_drag_off_x = g_ptr_x - s->x;
     g_drag_off_y = g_ptr_y - s->y;
     send_pointer_button(hit, 0x110 /* BTN_LEFT */, 1);
   }
   if (left_changed && !left_down) {
-    if (g_drag >= 0)
+    if (g_drag >= 0) {
+      struct surface *ds = &g_surfaces[g_drag];
+
       send_pointer_button(g_drag, 0x110, 0);
+      fprintf(stderr, "wl: drag %s %d %d\n", surface_name(ds), ds->x, ds->y);
+    }
     g_drag = -1;
   }
   if (moved && g_drag >= 0 && left_down) {
