@@ -68,7 +68,7 @@
 #define SI_QUEUE -1
 
 /* Kernel-mapped rt_sigreturn trampoline for handlers without SA_RESTORER. */
-#define USER_SIGRETURN_TRAMPOLINE 0x00000000007ef000ULL
+#define USER_SIGRETURN_TRAMPOLINE 0x0000000000900000ULL
 
 static inline uint64_t sig_bit(int sig) {
   if (sig <= 0 || sig >= NSIG)

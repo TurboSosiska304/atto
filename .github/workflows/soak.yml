@@ -64,8 +64,11 @@ jobs:
 
       - name: Soak test
         env:
-          SOAK_LOAD_SECONDS: ${{ fromJSON(inputs.load_minutes || '120') * 60 }}
-          SOAK_IDLE_SECONDS: ${{ fromJSON(inputs.idle_minutes || '60') * 60 }}
+          SOAK_LOAD_MINUTES: ${{ inputs.load_minutes || '120' }}
+          SOAK_IDLE_MINUTES: ${{ inputs.idle_minutes || '60' }}
           SOAK_CPUS: ${{ inputs.cpus || '4' }}
           SOAK_BOOT_MARGIN: 180
-        run: ./tools/soak.sh build/x86_64-debug/atto.iso
+        run: |
+          SOAK_LOAD_SECONDS=$((SOAK_LOAD_MINUTES * 60)) \
+          SOAK_IDLE_SECONDS=$((SOAK_IDLE_MINUTES * 60)) \
+          ./tools/soak.sh build/x86_64-debug/atto.iso

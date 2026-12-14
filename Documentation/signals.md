@@ -47,7 +47,7 @@ The handler is entered as:
 
 `rt_sigaction` accepts `SA_RESTORER`. For in-tree/legacy callers that do not
 provide a restorer, the kernel installs a default restorer trampoline mapped at
-`USER_SIGRETURN_TRAMPOLINE` (`0x7fe000`, RX user page) which executes:
+`USER_SIGRETURN_TRAMPOLINE` (`0x900000`, RX user page, above the ASLR stack range) which executes:
 
 ```asm
 mov $15, %eax   /* SYS_rt_sigreturn */
