@@ -27,3 +27,6 @@ void ps2_mouse_handle_byte(uint8_t data);
 
 /** Dequeue one decoded mouse event. */
 bool ps2_mouse_poll_event(struct ps2_mouse_event *event);
+
+/** Register /dev/input/mouse0 after VFS is initialized. */
+void ps2_mouse_register_dev(void);

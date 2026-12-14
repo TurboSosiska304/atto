@@ -27,59 +27,76 @@ if ! qemu-system-x86_64 -device help 2>&1 | grep -q "virtio-gpu"; then
   exit 1
 fi
 
-{
-  sleep 3
+wait_for_marker() {
+  marker=$1
+  timeout_secs=$2
   i=0
-  while [ "$i" -lt 40 ]; do
-    if grep -q "atto# " "$serial" 2>/dev/null; then
-      break
+  while [ "$i" -lt "$timeout_secs" ]; do
+    if grep -q "$marker" "$serial" 2>/dev/null; then
+      return 0
     fi
     sleep 1
     i=$((i + 1))
   done
-  printf 'sendkey w\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey shift-minus\n'; sleep 0.1; printf 'sendkey c\n'; sleep 0.1
-  printf 'sendkey o\n'; sleep 0.1; printf 'sendkey m\n'; sleep 0.1
-  printf 'sendkey p\n'; sleep 0.1; printf 'sendkey o\n'; sleep 0.1
-  printf 'sendkey s\n'; sleep 0.1; printf 'sendkey i\n'; sleep 0.1
-  printf 'sendkey t\n'; sleep 0.1; printf 'sendkey o\n'; sleep 0.1
-  printf 'sendkey r\n'; sleep 0.1; printf 'sendkey spc\n'; sleep 0.1
-  printf 'sendkey shift-7\n'; sleep 0.1; printf 'sendkey ret\n'
-  i=0; while [ "$i" -lt 20 ]; do grep -q "wl: compositor ready" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
-  printf 'sendkey w\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey shift-minus\n'; sleep 0.1; printf 'sendkey v\n'; sleep 0.1
-  printf 'sendkey i\n'; sleep 0.1; printf 'sendkey e\n'; sleep 0.1
-  printf 'sendkey w\n'; sleep 0.1; printf 'sendkey spc\n'; sleep 0.1
-  printf 'sendkey slash\n'; sleep 0.1; printf 'sendkey s\n'; sleep 0.1
-  printf 'sendkey h\n'; sleep 0.1; printf 'sendkey a\n'; sleep 0.1
-  printf 'sendkey r\n'; sleep 0.1; printf 'sendkey e\n'; sleep 0.1
-  printf 'sendkey slash\n'; sleep 0.1; printf 'sendkey s\n'; sleep 0.1
-  printf 'sendkey a\n'; sleep 0.1; printf 'sendkey m\n'; sleep 0.1
-  printf 'sendkey p\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey e\n'; sleep 0.1; printf 'sendkey dot\n'; sleep 0.1
-  printf 'sendkey p\n'; sleep 0.1; printf 'sendkey p\n'; sleep 0.1
-  printf 'sendkey m\n'; sleep 0.1; printf 'sendkey spc\n'; sleep 0.1
-  printf 'sendkey shift-7\n'; sleep 0.1; printf 'sendkey ret\n'
-  i=0; while [ "$i" -lt 20 ]; do grep -q "wl_view: ready" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
-  printf 'sendkey w\n'; sleep 0.1; printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey shift-minus\n'; sleep 0.1; printf 'sendkey t\n'; sleep 0.1
-  printf 'sendkey e\n'; sleep 0.1; printf 'sendkey r\n'; sleep 0.1
-  printf 'sendkey m\n'; sleep 0.1; printf 'sendkey ret\n'
-  i=0; while [ "$i" -lt 20 ]; do grep -q "wl_term: ready" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
+  return 1
+}
+
+{
+  sleep 3
+  wait_for_marker "atto# " 40 || true
+
+  printf 'sendkey w\n'; sleep 0.1
+  printf 'sendkey l\n'; sleep 0.1
+  printf 'sendkey shift-minus\n'; sleep 0.1
+  printf 'sendkey c\n'; sleep 0.1
+  printf 'sendkey o\n'; sleep 0.1
+  printf 'sendkey m\n'; sleep 0.1
+  printf 'sendkey p\n'; sleep 0.1
+  printf 'sendkey o\n'; sleep 0.1
+  printf 'sendkey s\n'; sleep 0.1
+  printf 'sendkey i\n'; sleep 0.1
+  printf 'sendkey t\n'; sleep 0.1
+  printf 'sendkey o\n'; sleep 0.1
+  printf 'sendkey r\n'; sleep 0.1
+  printf 'sendkey spc\n'; sleep 0.1
+  printf 'sendkey d\n'; sleep 0.1
+  printf 'sendkey e\n'; sleep 0.1
+  printf 'sendkey m\n'; sleep 0.1
+  printf 'sendkey o\n'; sleep 0.1
+  printf 'sendkey ret\n'
+
+  wait_for_marker "wl: compositor ready" 30 || true
+  wait_for_marker "wl_view: ready" 30 || true
+  wait_for_marker "wl_term: ready" 30 || true
+  wait_for_marker "wl: focus wl_term" 20 || true
+  sleep 1
+
+  printf 'sendkey tab\n'
+  wait_for_marker "wl: focus wl_view" 10 || true
+  sleep 1
+  printf 'sendkey tab\n'
+  wait_for_marker "wl: focus wl_term" 10 || true
   sleep 1
   printf 'sendkey a\n'
-  i=0; while [ "$i" -lt 10 ]; do grep -q "wl_term: key a" "$serial" 2>/dev/null && break; sleep 1; i=$((i+1)); done
+  wait_for_marker "wl_term: key a" 10 || true
   sleep 1
+
   printf 'screendump %s\n' "$screenshot"
   sleep 2
   printf 'quit\n'
-} | timeout 120 qemu-system-x86_64 \
+} | timeout 150 qemu-system-x86_64 \
   -M q35 -accel tcg -cpu max -smp 1 -m 2G \
   -cdrom "$image" -boot d \
   -device virtio-gpu-pci -vga none \
   -serial "file:$serial" -monitor stdio -display none -no-reboot >"$monitor" 2>&1 || true
 
-for marker in "wl: compositor ready" "wl_view: ready" "wl_term: ready" "wl_term: key a"; do
+for marker in \
+  "wl: compositor ready" \
+  "wl_view: ready" \
+  "wl_term: ready" \
+  "wl: focus wl_view" \
+  "wl: focus wl_term" \
+  "wl_term: key a"; do
   if ! grep -q "$marker" "$serial"; then
     echo "wayland-refresh: missing marker: $marker" >&2
     cat "$serial" >&2

@@ -56,6 +56,7 @@
 #define USER_O_WRONLY 1
 #define USER_O_RDWR 2
 #define USER_O_CREAT 0x40
+#define USER_O_NOFOLLOW 0x20000
 #define USER_MSG_DONTWAIT 0x40
 #define PATH_BUFFER_SIZE 256
 
@@ -516,6 +517,13 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
     return -ENAMETOOLONG;
 
+  if ((flags & USER_O_NOFOLLOW) != 0) {
+    struct vfs_node *link = vfs_lookup_nofollow(kernel_path);
+
+    if (link != NULL && vfs_type_of(link) == VFS_SYMLINK)
+      return -ELOOP;
+  }
+
   node = vfs_lookup(kernel_path);
   if (node == NULL && (flags & USER_O_CREAT) != 0) {
     node = vfs_create_mode(kernel_path, VFS_FILE, 0644);
@@ -542,8 +550,6 @@ static int64_t syscall_open(const char *path, uint64_t flags) {
   if (!vfs_access(node, task_current_uid(), task_current_gid(),
                   task_current_cap_effective(), access))
     return -EACCES;
-  if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
-    return -EROFS;
   if ((access & VFS_ACCESS_WRITE) != 0 && node->read_only)
     return -EROFS;
 
@@ -2110,6 +2116,8 @@ static void fill_linux_stat(struct linux_stat *st, const struct atto_stat *in) {
     st->st_mode |= 0040000;
   else if (in->type == ATTO_STAT_BLOCK)
     st->st_mode |= 0060000;
+  else if (in->type == ATTO_STAT_SYMLINK)
+    st->st_mode |= 0120000;
   else
     st->st_mode |= 0100000;
 }
@@ -2133,6 +2141,85 @@ static int64_t syscall_stat_linux(const char *path, struct linux_stat *user) {
   memcpy(user, &st, sizeof(st));
   cpu_clac();
   return 0;
+}
+
+static int64_t syscall_lstat_linux(const char *path, struct linux_stat *user) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  struct atto_stat info;
+  struct linux_stat st;
+
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!valid_user_pointer(user, sizeof(*user)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!vfs_lstat(kernel_path, &info))
+    return -ENOENT;
+  fill_linux_stat(&st, &info);
+  cpu_stac();
+  memcpy(user, &st, sizeof(st));
+  cpu_clac();
+  return 0;
+}
+
+static int64_t syscall_symlink(const char *target, const char *linkpath) {
+  char user_target[PATH_BUFFER_SIZE];
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  char parent_path[PATH_BUFFER_SIZE];
+  const char *name;
+  struct vfs_node *parent = NULL;
+
+  if (!copy_user_string(user_target, target, sizeof(user_target)))
+    return -EFAULT;
+  if (!copy_user_string(user_path, linkpath, sizeof(user_path)))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+  if (!split_parent(kernel_path, parent_path, sizeof(parent_path), &name))
+    return -EINVAL;
+
+  parent = vfs_lookup(parent_path);
+  if (parent == NULL)
+    return -ENOENT;
+  if (!vfs_access(parent, task_current_uid(), task_current_gid(),
+                  task_current_cap_effective(),
+                  VFS_ACCESS_WRITE | VFS_ACCESS_EXEC))
+    return -EACCES;
+
+  return vfs_symlink(user_target, kernel_path);
+}
+
+static int64_t syscall_readlink(const char *path, char *user_buf,
+                                uint64_t bufsiz) {
+  char user_path[128];
+  char kernel_path[PATH_BUFFER_SIZE];
+  char target[PATH_BUFFER_SIZE];
+  int result;
+  size_t copy;
+
+  if (bufsiz == 0)
+    return -EINVAL;
+  if (!copy_user_string(user_path, path, sizeof(user_path)))
+    return -EFAULT;
+  if (!valid_user_pointer(user_buf, bufsiz))
+    return -EFAULT;
+  if (!resolve_path(user_path, kernel_path, sizeof(kernel_path)))
+    return -ENAMETOOLONG;
+
+  result = vfs_readlink(kernel_path, target, sizeof(target));
+  if (result < 0)
+    return result;
+
+  copy = (size_t)result;
+  if (copy > bufsiz)
+    copy = (size_t)bufsiz;
+  cpu_stac();
+  memcpy(user_buf, target, copy);
+  cpu_clac();
+  return (int64_t)copy;
 }
 
 static int64_t syscall_fstat_linux(uint64_t fd, struct linux_stat *user) {
@@ -2163,9 +2250,14 @@ static int64_t syscall_fstat_linux(uint64_t fd, struct linux_stat *user) {
     info.mode = file->node->mode;
     info.uid = file->node->uid;
     info.gid = file->node->gid;
-    info.type = file->node->type == VFS_DIR     ? ATTO_STAT_DIR
-                : file->node->type == VFS_BLOCK ? ATTO_STAT_BLOCK
-                                                : ATTO_STAT_FILE;
+    if (file->node->type == VFS_DIR)
+      info.type = ATTO_STAT_DIR;
+    else if (file->node->type == VFS_BLOCK)
+      info.type = ATTO_STAT_BLOCK;
+    else if (file->node->type == VFS_SYMLINK)
+      info.type = ATTO_STAT_SYMLINK;
+    else
+      info.type = ATTO_STAT_FILE;
     info.ino = (uint64_t)(uintptr_t)file->node;
     info.dev = 1;
   } else if (file->type == FILE_BLOCK) {
@@ -2190,8 +2282,8 @@ static int64_t syscall_newfstatat(int dirfd, const char *path, void *user,
   char kernel_path[PATH_BUFFER_SIZE];
   struct atto_stat info;
   struct linux_stat st;
+  bool ok;
 
-  (void)flags;
   if (!copy_user_string(user_path, path, sizeof(user_path)))
     return -EFAULT;
   if (user_path[0] == '/' || dirfd == AT_FDCWD) {
@@ -2202,7 +2294,11 @@ static int64_t syscall_newfstatat(int dirfd, const char *path, void *user,
   }
   if (!valid_user_pointer(user, sizeof(struct linux_stat)))
     return -EFAULT;
-  if (!vfs_stat(kernel_path, &info))
+  if ((flags & AT_SYMLINK_NOFOLLOW) != 0)
+    ok = vfs_lstat(kernel_path, &info);
+  else
+    ok = vfs_stat(kernel_path, &info);
+  if (!ok)
     return -ENOENT;
   fill_linux_stat(&st, &info);
   cpu_stac();
@@ -2324,9 +2420,14 @@ static int64_t syscall_getdents64(uint64_t fd, void *dirp, uint64_t count) {
     de->d_ino = 1;
     de->d_off = (int64_t)(index + 1);
     de->d_reclen = (uint16_t)reclen;
-    de->d_type = type == VFS_DIR     ? LINUX_DT_DIR
-                 : type == VFS_BLOCK ? LINUX_DT_BLK
-                                     : LINUX_DT_REG;
+    if (type == VFS_DIR)
+      de->d_type = LINUX_DT_DIR;
+    else if (type == VFS_BLOCK)
+      de->d_type = LINUX_DT_BLK;
+    else if (type == VFS_SYMLINK)
+      de->d_type = LINUX_DT_LNK;
+    else
+      de->d_type = LINUX_DT_REG;
     memcpy(de->d_name, name, name_len + 1);
     cpu_clac();
     pos += reclen;
@@ -2472,6 +2573,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     vma_prot |= VMA_PROT_EXEC;
   else
     pflags |= PAGING_NO_EXECUTE;
+  /* Device mappings are shared; fork must not copy them on write. */
+  if (gpu)
+    pflags |= PAGING_SHARED;
 
   vma_flags = is_private ? VMA_FLAG_PRIVATE : VMA_FLAG_SHARED;
   if (anonymous)
@@ -3049,9 +3153,12 @@ void syscall_dispatch(struct syscall_frame *frame) {
     ret = syscall_close(frame->arg1);
     break;
   case SYS_stat:
-  case SYS_lstat:
     ret = syscall_stat_linux((const char *)frame->arg1,
                              (struct linux_stat *)frame->arg2);
+    break;
+  case SYS_lstat:
+    ret = syscall_lstat_linux((const char *)frame->arg1,
+                              (struct linux_stat *)frame->arg2);
     break;
   case SYS_fstat:
     ret = syscall_fstat_linux(frame->arg1, (struct linux_stat *)frame->arg2);
@@ -3274,7 +3381,11 @@ void syscall_dispatch(struct syscall_frame *frame) {
                        LINUX_O_CREAT | LINUX_O_WRONLY | 01000);
     break;
   case SYS_readlink:
-    ret = -EINVAL;
+    ret = syscall_readlink((const char *)frame->arg1, (char *)frame->arg2,
+                           frame->arg3);
+    break;
+  case SYS_symlink:
+    ret = syscall_symlink((const char *)frame->arg1, (const char *)frame->arg2);
     break;
   case SYS_chmod:
   case SYS_fchmod:
@@ -3413,11 +3524,37 @@ void syscall_dispatch(struct syscall_frame *frame) {
           syscall_rename((const char *)frame->arg2, (const char *)frame->arg4);
     break;
   case SYS_linkat:
-  case SYS_symlinkat:
     ret = -ENOSYS;
     break;
+  case SYS_symlinkat:
+    if ((int)frame->arg1 != AT_FDCWD) {
+      char p[128];
+
+      if (!copy_user_string(p, (const char *)frame->arg3, sizeof(p))) {
+        ret = -EFAULT;
+        break;
+      }
+      if (p[0] != '/') {
+        ret = -EBADF;
+        break;
+      }
+    }
+    ret = syscall_symlink((const char *)frame->arg2, (const char *)frame->arg3);
+    break;
   case SYS_readlinkat:
-    ret = -EINVAL;
+    if ((int)frame->arg1 != AT_FDCWD) {
+      char p[128];
+      if (!copy_user_string(p, (const char *)frame->arg2, sizeof(p)))
+        ret = -EFAULT;
+      else if (p[0] != '/')
+        ret = -EBADF;
+      else
+        ret = syscall_readlink((const char *)frame->arg2, (char *)frame->arg3,
+                               frame->arg4);
+    } else {
+      ret = syscall_readlink((const char *)frame->arg2, (char *)frame->arg3,
+                             frame->arg4);
+    }
     break;
   case SYS_fchmodat:
     ret = 0;

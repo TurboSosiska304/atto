@@ -1,0 +1,71 @@
+name: Soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      load_minutes:
+        description: "Load phase duration in minutes"
+        required: false
+        default: "120"
+      idle_minutes:
+        description: "Idle phase duration in minutes"
+        required: false
+        default: "60"
+      cpus:
+        description: "QEMU SMP CPU count"
+        required: false
+        default: "4"
+  schedule:
+    - cron: "0 3 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: SMP soak test
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/downloads
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-1.98.1-${{ runner.os }}-${{ hashFiles('rust/net80211/Cargo.lock') }}
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal \
+            --target x86_64-unknown-none
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang clang-tidy lld clang-format cmake ninja-build \
+            qemu-system-x86 qemu-utils ovmf xorriso cpio curl tar make python3 \
+            mtools dosfstools gdisk \
+            netcat-openbsd iproute2
+
+      - name: Configure (x86_64-debug)
+        run: cmake --preset x86_64-debug
+
+      - name: Build (x86_64-debug)
+        run: cmake --build --preset x86_64-debug
+
+      - name: Soak test
+        env:
+          SOAK_LOAD_SECONDS: ${{ fromJSON(inputs.load_minutes || '120') * 60 }}
+          SOAK_IDLE_SECONDS: ${{ fromJSON(inputs.idle_minutes || '60') * 60 }}
+          SOAK_CPUS: ${{ inputs.cpus || '4' }}
+          SOAK_BOOT_MARGIN: 180
+        run: ./tools/soak.sh build/x86_64-debug/atto.iso

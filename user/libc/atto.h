@@ -12,6 +12,7 @@
 #define O_RDWR 2
 #define O_CREAT 0100
 #define O_NONBLOCK 00004000
+#define O_NOFOLLOW 00400000
 
 #define F_GETFL 3
 #define F_SETFL 4
@@ -41,6 +42,7 @@
 #define MSG_DONTWAIT 0x40
 
 #define AT_FDCWD -100
+#define AT_SYMLINK_NOFOLLOW 0x100
 
 #define PROT_READ 0x1
 #define PROT_WRITE 0x2
@@ -74,10 +76,12 @@ struct sockaddr_in6 {
 #define S_IFDIR 0040000
 #define S_IFREG 0100000
 #define S_IFBLK 0060000
+#define S_IFLNK 0120000
 
 #define STAT_TYPE_DIR 1
 #define STAT_TYPE_FILE 2
 #define STAT_TYPE_BLOCK 3
+#define STAT_TYPE_SYMLINK 4
 
 #define SIGINT 2
 #define SIGKILL 9
@@ -165,6 +169,7 @@ char *strchr(const char *s, int c);
 
 long write(int fd, const void *buf, size_t count);
 long read(int fd, void *buf, size_t count);
+long lseek(int fd, long offset, int whence);
 void exit(int status) __attribute__((noreturn));
 long execve(const char *path, char *const argv[], char *const envp[]);
 int open(const char *path, int flags, ...);
@@ -200,6 +205,9 @@ int unlink(const char *path);
 int rename(const char *old_path, const char *new_path);
 int truncate(const char *path, long length);
 int ftruncate(int fd, long length);
+int symlink(const char *target, const char *linkpath);
+long readlink(const char *path, char *buf, size_t bufsiz);
+int lstat(const char *path, struct stat *buf);
 int stat(const char *path, struct stat *buf);
 int fstat(int fd, struct stat *buf);
 int access(const char *path, int mode);

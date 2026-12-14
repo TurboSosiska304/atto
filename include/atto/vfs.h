@@ -20,11 +20,14 @@ struct vfs_ops;
 #define VFS_ACCESS_WRITE 2
 #define VFS_ACCESS_READ 4
 
+#define VFS_SYMLOOP_MAX 8
+
 enum vfs_type {
   VFS_DIR = 1,
   VFS_FILE = 2,
   VFS_BLOCK = 3,
   VFS_GPU = 4,
+  VFS_SYMLINK = 5,
 };
 
 /**
@@ -58,6 +61,10 @@ struct vfs_ops {
    */
   int (*readdir)(struct vfs_node *dir, size_t index, char *name,
                  size_t name_size, enum vfs_type *type);
+  /** Create a symbolic link named \p name in \p dir pointing to \p target. */
+  int (*symlink)(struct vfs_node *dir, const char *name, const char *target);
+  /** Read the target of a symbolic link node into \p buffer. */
+  int (*readlink)(struct vfs_node *node, char *buffer, size_t size);
   /** Name printed in /proc/mounts, for example "ext2" or "proc". */
   const char *fs_type;
 };
@@ -84,6 +91,7 @@ bool vfs_init(void);
 struct vfs_node *vfs_root(void);
 
 struct vfs_node *vfs_lookup(const char *path);
+struct vfs_node *vfs_lookup_nofollow(const char *path);
 struct vfs_node *vfs_create(const char *path, enum vfs_type type);
 struct vfs_node *vfs_create_mode(const char *path, enum vfs_type type,
                                  uint32_t mode);
@@ -120,8 +128,11 @@ void vfs_set_metadata(struct vfs_node *node, uint32_t mode, uint32_t uid,
 bool vfs_access(const struct vfs_node *node, uint32_t uid, uint32_t gid,
                 uint64_t caps, uint32_t flags);
 bool vfs_stat(const char *path, struct atto_stat *result);
+bool vfs_lstat(const char *path, struct atto_stat *result);
 int vfs_unlink(const char *path);
 int vfs_rename(const char *old_path, const char *new_path);
 int vfs_truncate(struct vfs_node *node, uint64_t size);
+int vfs_symlink(const char *target, const char *path);
+int vfs_readlink(const char *path, char *buffer, size_t size);
 const void *vfs_data(const struct vfs_node *node);
 size_t vfs_size(const struct vfs_node *node);

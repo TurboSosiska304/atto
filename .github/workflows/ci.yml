@@ -239,6 +239,9 @@ jobs:
       - name: Wayland check
         run: ./tools/wayland-check.sh build/x86_64-debug/atto.iso
 
+      - name: Wayland pointer check
+        run: ./tools/wayland-pointer-check.sh build/x86_64-debug/atto.iso
+
       - name: Audio check
         run: ./tools/audio-check.sh build/x86_64-debug/atto.iso
 
@@ -253,6 +256,18 @@ jobs:
 
       - name: debugfs check
         run: ./tools/debugfs-check.sh build/x86_64-debug/atto.iso
+
+      - name: Security check
+        run: ./tools/security-check.sh build/x86_64-debug/atto.iso
+
+      - name: Demand paging check
+        run: ./tools/demand-paging-check.sh build/x86_64-debug/atto.iso
+
+      - name: POSIX filesystem check
+        run: ./tools/posix-fs-check.sh build/x86_64-debug/atto.iso
+
+      - name: Symlink check
+        run: ./tools/symlink-check.sh build/x86_64-debug/atto.iso
 
       - name: .ao loader check
         run: ./tools/ao-check.sh build/x86_64-debug

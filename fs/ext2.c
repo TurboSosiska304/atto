@@ -25,9 +25,11 @@
 
 #define EXT2_FT_REG_FILE 1U
 #define EXT2_FT_DIR 2U
+#define EXT2_FT_SYMLINK 7U
 
 #define EXT2_S_IFREG 0100000U
 #define EXT2_S_IFDIR 0040000U
+#define EXT2_S_IFLNK 0120000U
 
 #define EXT2_NDIR_BLOCKS 12U
 #define EXT2_IND_BLOCK 12U
@@ -1408,6 +1410,96 @@ static int ext2_dir_lookup(struct ext2_fs *fs, struct ext2_inode *dir_inode,
   return -ENOENT;
 }
 
+static struct ext2_node *ext2_node_of(struct vfs_node *node);
+
+static int ext2_readdir_op(struct vfs_node *dir, size_t index, char *name,
+                           size_t name_size, enum vfs_type *type) {
+  struct ext2_node *dn = ext2_node_of(dir);
+  struct ext2_inode dir_inode;
+  uint8_t *buf;
+  uint32_t offset = 0;
+  uint32_t block = 0;
+  size_t seen = 0;
+  int result;
+
+  if (dn == NULL || name == NULL || type == NULL || name_size == 0)
+    return -EINVAL;
+
+  result = ext2_read_inode(dn->fs, dn->ino, &dir_inode);
+  if (result < 0)
+    return result;
+  if ((dir_inode.i_mode & 0xF000U) != EXT2_S_IFDIR)
+    return -ENOTDIR;
+
+  buf = kmalloc(dn->fs->block_size);
+  if (buf == NULL)
+    return -ENOMEM;
+
+  while (offset < dir_inode.i_size) {
+    uint32_t block_off = offset % dn->fs->block_size;
+    uint32_t lblock = offset / dn->fs->block_size;
+    uint16_t rec_len;
+    uint32_t ino;
+    uint8_t name_len;
+    uint8_t file_type;
+
+    if (block_off == 0) {
+      result =
+          ext2_get_block(dn->fs, &dir_inode, dn->ino, lblock, false, &block);
+      if (result < 0) {
+        kfree(buf);
+        return result;
+      }
+      if (block == 0) {
+        offset += dn->fs->block_size;
+        continue;
+      }
+      result = ext2_read_block(dn->fs, block, buf);
+      if (result < 0) {
+        kfree(buf);
+        return result;
+      }
+    }
+
+    ino = ext2_get_u32(buf, block_off / 4);
+    rec_len = rd_le16(buf + block_off + 4);
+    name_len = buf[block_off + 6];
+    file_type = buf[block_off + 7];
+
+    if (rec_len < 8 || block_off + rec_len > dn->fs->block_size) {
+      kfree(buf);
+      return -EIO;
+    }
+
+    if (ino != 0 && name_len != 0) {
+      if (seen == index) {
+        size_t copy = name_len;
+
+        if (copy >= name_size)
+          copy = name_size - 1;
+        memcpy(name, buf + block_off + 8, copy);
+        name[copy] = '\0';
+
+        if (file_type == EXT2_FT_DIR)
+          *type = VFS_DIR;
+        else if (file_type == EXT2_FT_SYMLINK)
+          *type = VFS_SYMLINK;
+        else
+          *type = VFS_FILE;
+
+        kfree(buf);
+        return 0;
+      }
+      seen++;
+    }
+
+    offset += rec_len;
+  }
+
+  kfree(buf);
+  return -ENOENT;
+}
+
 static int ext2_dir_add(struct ext2_fs *fs, struct ext2_inode *dir_inode,
                         uint32_t dir_ino, const char *name, uint8_t name_len,
                         uint32_t ino, uint8_t file_type) {
@@ -1619,6 +1711,16 @@ static void ext2_cache_remove(struct ext2_fs *fs, uint32_t ino) {
   }
 }
 
+static enum vfs_type ext2_type_from_mode(uint16_t mode) {
+  uint16_t fmt = mode & 0xF000U;
+
+  if (fmt == EXT2_S_IFDIR)
+    return VFS_DIR;
+  if (fmt == EXT2_S_IFLNK)
+    return VFS_SYMLINK;
+  return VFS_FILE;
+}
+
 static struct vfs_node *ext2_make_vnode(struct ext2_fs *fs, uint32_t ino,
                                         const char *name, size_t name_len,
                                         const struct ext2_inode *inode) {
@@ -1634,12 +1736,11 @@ static struct vfs_node *ext2_make_vnode(struct ext2_fs *fs, uint32_t ino,
     node->mode = inode->i_mode & 07777;
     node->uid = inode->i_uid;
     node->gid = inode->i_gid;
-    node->type =
-        ((inode->i_mode & 0xF000U) == EXT2_S_IFDIR) ? VFS_DIR : VFS_FILE;
+    node->type = ext2_type_from_mode(inode->i_mode);
     return node;
   }
 
-  type = ((inode->i_mode & 0xF000U) == EXT2_S_IFDIR) ? VFS_DIR : VFS_FILE;
+  type = ext2_type_from_mode(inode->i_mode);
   node = vfs_alloc_node(type, &ext2_ops, NULL);
   if (node == NULL)
     return NULL;
@@ -1767,6 +1868,145 @@ static int ext2_cache_read(struct vfs_node *node, struct ext2_node *en,
   return (int)done;
 }
 
+static int ext2_symlink_op(struct vfs_node *dir, const char *name,
+                           const char *target) {
+  struct ext2_node *dn = ext2_node_of(dir);
+  struct ext2_fs *fs;
+  struct ext2_inode dir_inode;
+  struct ext2_inode inode;
+  uint32_t ino = 0;
+  size_t name_len;
+  size_t target_len;
+  int result;
+
+  if (dn == NULL || target == NULL)
+    return -EINVAL;
+  fs = dn->fs;
+  name_len = strlen(name);
+  target_len = strlen(target);
+  if (name_len == 0 || name_len > 255)
+    return -EINVAL;
+  if (target_len == 0 || target_len >= 128)
+    return -EINVAL;
+
+  result = ext2_read_inode(fs, dn->ino, &dir_inode);
+  if (result < 0)
+    return result;
+  if ((dir_inode.i_mode & 0xF000U) != EXT2_S_IFDIR)
+    return -ENOTDIR;
+
+  {
+    uint32_t existing = 0;
+    uint8_t existing_type = 0;
+    int lookup_result = ext2_dir_lookup(fs, &dir_inode, dn->ino, name, name_len,
+                                        &existing, &existing_type);
+
+    if (lookup_result == 0)
+      return -EEXIST;
+    if (lookup_result != -ENOENT)
+      return lookup_result;
+  }
+
+  result = ext2_alloc_inode(fs, false, &ino);
+  if (result < 0)
+    return result;
+
+  memset(&inode, 0, sizeof(inode));
+  {
+    uint32_t now = time_now();
+
+    if (now != 0) {
+      inode.i_atime = now;
+      inode.i_ctime = now;
+      inode.i_mtime = now;
+    }
+  }
+  inode.i_mode = (uint16_t)(EXT2_S_IFLNK | 0777);
+  inode.i_links_count = 1;
+  inode.i_size = (uint32_t)target_len;
+
+  if (target_len <= sizeof(inode.i_block)) {
+    memcpy(inode.i_block, target, target_len);
+  } else {
+    uint32_t lblock = 0;
+    size_t written = 0;
+
+    while (written < target_len) {
+      uint32_t pblock = 0;
+      uint8_t *buf;
+      size_t chunk = fs->block_size;
+
+      result = ext2_get_block(fs, &inode, ino, lblock, true, &pblock);
+      if (result < 0)
+        return result;
+      buf = kmalloc(fs->block_size);
+      if (buf == NULL)
+        return -ENOMEM;
+      memset(buf, 0, fs->block_size);
+      if (chunk > target_len - written)
+        chunk = target_len - written;
+      memcpy(buf, (const uint8_t *)target + written, chunk);
+      result = ext2_write_block(fs, pblock, buf);
+      kfree(buf);
+      if (result < 0)
+        return result;
+      written += chunk;
+      lblock++;
+    }
+    inode.i_blocks = (lblock * fs->block_size + 511) / 512;
+  }
+
+  result = ext2_write_inode(fs, ino, &inode);
+  if (result < 0)
+    return result;
+
+  result = ext2_dir_add(fs, &dir_inode, dn->ino, name, (uint8_t)name_len, ino,
+                        EXT2_FT_SYMLINK);
+  if (result < 0)
+    return result;
+
+  dir->size = dir_inode.i_size;
+  {
+    uint32_t now = time_now();
+
+    if (now != 0) {
+      dir_inode.i_mtime = now;
+      dir_inode.i_ctime = now;
+      (void)ext2_write_inode(fs, dn->ino, &dir_inode);
+    }
+  }
+  return 0;
+}
+
+static int ext2_readlink_op(struct vfs_node *node, char *buffer, size_t size) {
+  struct ext2_node *en = ext2_node_of(node);
+  struct ext2_inode inode;
+  size_t length;
+  int result;
+
+  if (en == NULL || buffer == NULL || size == 0)
+    return -EINVAL;
+  result = ext2_read_inode(en->fs, en->ino, &inode);
+  if (result < 0)
+    return result;
+  if ((inode.i_mode & 0xF000U) != EXT2_S_IFLNK)
+    return -EINVAL;
+
+  length = inode.i_size;
+  if (length > size)
+    length = size;
+
+  if (inode.i_size <= sizeof(inode.i_block) && inode.i_blocks == 0) {
+    memcpy(buffer, inode.i_block, length);
+    return (int)length;
+  }
+
+  result = ext2_inode_read(en->fs, &inode, en->ino, buffer, length, 0);
+  if (result < 0)
+    return result;
+  return result;
+}
+
 static int ext2_read_op(struct vfs_node *node, void *buffer, size_t size,
                         size_t offset) {
   struct ext2_node *en = ext2_node_of(node);
@@ -1858,6 +2098,8 @@ static int ext2_create_op(struct vfs_node *dir, const char *name,
   size_t name_len;
 
   if (dn == NULL)
+    return -EINVAL;
+  if (type != VFS_DIR && type != VFS_FILE)
     return -EINVAL;
   fs = dn->fs;
   name_len = strlen(name);
@@ -2453,8 +2695,16 @@ static bool ext2_stat_op(struct vfs_node *node, struct atto_stat *result) {
   result->mode = node->mode;
   result->uid = node->uid;
   result->gid = node->gid;
-  result->type = ((inode.i_mode & 0xF000U) == EXT2_S_IFDIR) ? ATTO_STAT_DIR
-                                                            : ATTO_STAT_FILE;
+  {
+    uint16_t fmt = inode.i_mode & 0xF000U;
+
+    if (fmt == EXT2_S_IFDIR)
+      result->type = ATTO_STAT_DIR;
+    else if (fmt == EXT2_S_IFLNK)
+      result->type = ATTO_STAT_SYMLINK;
+    else
+      result->type = ATTO_STAT_FILE;
+  }
   result->pad = 0;
   result->ino = en->ino;
   result->dev = (uint64_t)(uintptr_t)en->fs;
@@ -2502,6 +2752,9 @@ static const struct vfs_ops ext2_ops = {
     .stat = ext2_stat_op,
     .sync = ext2_sync_op,
     .destroy = ext2_destroy_op,
+    .readdir = ext2_readdir_op,
+    .symlink = ext2_symlink_op,
+    .readlink = ext2_readlink_op,
 };
 
 static int ext2_load_super(struct ext2_fs *fs) {
