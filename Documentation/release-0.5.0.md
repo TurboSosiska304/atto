@@ -50,7 +50,7 @@ tagged.
 | POSIX gaps | partial: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino, symlink/readlink/lstat (ramfs + ext2; FAT32 returns EOPNOTSUPP), getdents d_type/cookie round-trip for partial reads; mutation-stable dir cookies and fsync metadata/writeback semantics still open | `0.5/posix-fs`, `0.5/symlink` |
 | SMP per-CPU work | partial | per-CPU runqueues/locks, wake-time balancing, per-CPU counters, task deferred reap, lock-order doc; cross-CPU stealing and broader lock assertions remain |
 | Wayland window manager | blocked: protocol/focus/key routing work, but frames after the first PAGE_FLIP are not visible; branches not merged | `0.5/wayland-wm` |
-| Toybox test mode | done, merged: applet subset green; dash loses an mmap heap page under repeated command substitution (open POSIX defect) | `0.5/toybox` |
+| Toybox test mode | done, merged: applet subset green; command-substitution mmap defect fixed (fork now preserves brk/mmap_next) | `0.5/toybox` |
 | Soak workflow | workflow and in-guest workload added; full 3-hour gate run pending | `0.5/soak`: `user/soak.c`, `tools/soak.sh`, `.github/workflows/soak.yml`, `Documentation/soak.md` |
 
 ## Deliverables

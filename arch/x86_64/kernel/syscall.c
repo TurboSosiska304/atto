@@ -2556,11 +2556,12 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
   }
 
   pages = (length + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE;
-  if (addr != 0 && (addr & (ATTO_PAGE_SIZE - 1)) == 0) {
-    map_addr = addr;
-  } else {
-    map_addr = task_current_mmap_next();
-  }
+  /*
+   * Non-fixed mappings ignore user-supplied hints and use the monotonic
+   * per-process cursor. MAP_FIXED is rejected above.
+   */
+  (void)addr;
+  map_addr = task_current_mmap_next();
   if (map_addr + pages * ATTO_PAGE_SIZE < map_addr ||
       map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT) {
     return -ENOMEM;
@@ -2620,8 +2621,7 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
         return -ENOMEM;
       }
     }
-    if (addr == 0)
-      task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
+    task_set_current_mmap_next(map_addr + pages * ATTO_PAGE_SIZE);
     return (int64_t)map_addr;
   }
 

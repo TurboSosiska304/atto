@@ -80,20 +80,31 @@ that arbitrary Toybox applets work on atto.
 Upstream Toybox sources are kept unchanged except for the narrow test-mode shim
 listed in `userland/toybox/README.atto`. No GPL code is imported.
 
-## Known defect found during bring-up
+## Resolved defect: fork lost mmap allocator state
 
 The first version of the test captured every applet output with shell command
 substitution (`x=$(toybox head ...)`). After several such commands, dash (the
 static musl shell) faulted in `listvars` while reading a variable whose page
 lived at `0x10000000a8`, an mmap-backed heap page. The page was gone even
-though the applet had succeeded, so this is not a Toybox crash.
+though the applet had succeeded, so this was not a Toybox crash.
 
-The check now writes applet output to files and uses pipelines for comparison,
-which exercises the same applets without the fragile shell-variable path and
-passes. A small standalone `mmap + fork + child munmap/exec` experiment did not
-reproduce the page loss, so the root cause is still open: dash/musl allocator
-lifetime, or a kernel fork/exec/mmap interaction. It is tracked as a POSIX
-defect for 0.6.0/0.7.0, not hidden as a Toybox gap.
+Root cause (kernel): `task_fork_current()` cloned the parent's VMAs and COW
+page tables but allocated a fresh `struct task_proc` with
+`mmap_next = 0x1000000000` and `brk = 0`. A forked child that allocated memory
+before `exec` (musl allocator setup in the command-substitution window) used the
+reset `mmap_next`, mapped fresh anonymous pages over inherited mmap-backed heap
+VMAs in the child's address space, and corrupted the child's view of dash heap
+state. The child then crashed (null/GPF) and the parent observed a failed
+command substitution; the originally reported case manifested as a missing
+mmap-backed variable page.
+
+Fix: fork copies `brk_base`, `brk`, `mmap_next`, and rlimits from the parent
+proc. `exec` still resets these fields for the new image. `dash-check.sh`
+includes a regression (`/bin/dash /bin/dashmmaptest.sh`) that runs repeated
+external command substitutions and then traverses dash variables.
+
+The toybox check still writes applet output to files/pipelines for robustness,
+but the underlying command-substitution defect is fixed.
 
 ## Deviations / gaps
 

@@ -3235,6 +3235,11 @@ struct task *task_fork_current(uint64_t cr3,
     child->proc->cap_effective = current->proc->cap_effective;
     child->proc->cap_permitted = current->proc->cap_permitted;
     child->proc->cap_inheritable = current->proc->cap_inheritable;
+    child->proc->brk_base = current->proc->brk_base;
+    child->proc->brk = current->proc->brk;
+    child->proc->mmap_next = current->proc->mmap_next;
+    memcpy(child->proc->rlimits, current->proc->rlimits,
+           sizeof(child->proc->rlimits));
   } else {
     child->proc->pgid = child->pid;
     child->proc->sid = child->pid;
