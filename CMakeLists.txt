@@ -497,6 +497,11 @@ set(ATTO_MUSL_SYSROOT "${CMAKE_BINARY_DIR}/musl-sysroot")
 set(ATTO_MUSL_LIBC "${ATTO_MUSL_SYSROOT}/lib/libc.a")
 set(ATTO_DASH_SRC "${CMAKE_SOURCE_DIR}/userland/dash")
 
+set(ATTO_BEARSSL_SRC "${CMAKE_SOURCE_DIR}/userland/bearssl")
+set(ATTO_BEARSSL_BUILD "${CMAKE_BINARY_DIR}/bearssl-build")
+set(ATTO_BEARSSL_LIB "${ATTO_BEARSSL_BUILD}/libbearssl.a")
+set(ATTO_HTTPSFETCH_ELF "${CMAKE_BINARY_DIR}/httpsfetch.elf")
+
 add_custom_command(
   OUTPUT "${ATTO_MUSL_LIBC}"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/build-musl.sh"
@@ -511,6 +516,49 @@ add_custom_command(
 )
 
 add_custom_target(musl-sysroot DEPENDS "${ATTO_MUSL_LIBC}")
+
+add_custom_command(
+  OUTPUT "${ATTO_BEARSSL_LIB}"
+  COMMAND ${CMAKE_COMMAND} -E env
+          "CC=${CMAKE_C_COMPILER} --target=x86_64-unknown-linux-gnu"
+          "CFLAGS=-O2 -march=x86-64 -mno-avx -mno-avx2 -mno-avx512f -ffreestanding -nostdlib -isystem ${ATTO_MUSL_SYSROOT}/include"
+          "${CMAKE_SOURCE_DIR}/tools/build-bearssl.sh"
+          "${ATTO_BEARSSL_SRC}"
+          "${ATTO_BEARSSL_BUILD}"
+          "${ATTO_MUSL_SYSROOT}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/tools/build-bearssl.sh"
+          "${ATTO_BEARSSL_SRC}/Makefile"
+  COMMENT "Building BearSSL"
+  VERBATIM
+)
+
+add_custom_target(bearssl-lib DEPENDS "${ATTO_BEARSSL_LIB}")
+
+add_custom_command(
+  OUTPUT "${ATTO_HTTPSFETCH_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -static -no-pie -O2 -g -nostdlib
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -I "${CMAKE_SOURCE_DIR}/userland/tls"
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/userland/tls/httpsfetch.c"
+          "${CMAKE_SOURCE_DIR}/userland/tls/atto_tls.c"
+          "${ATTO_BEARSSL_LIB}"
+          "${ATTO_MUSL_SYSROOT}/lib/libc.a"
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -o "${ATTO_HTTPSFETCH_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${ATTO_BEARSSL_LIB}"
+          "${CMAKE_SOURCE_DIR}/userland/tls/httpsfetch.c"
+          "${CMAKE_SOURCE_DIR}/userland/tls/atto_tls.c"
+          "${CMAKE_SOURCE_DIR}/userland/tls/atto_tls.h"
+  COMMENT "Building httpsfetch"
+  VERBATIM
+)
 
 add_custom_command(
   OUTPUT "${ATTO_MUSLHELLO_ELF}"
@@ -1814,6 +1862,9 @@ add_custom_command(
           "${ATTO_MUSLHELLO_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/muslhello"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_HTTPSFETCH_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/httpsfetch"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_WL_COMPOSITOR_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/wl_compositor"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1943,6 +1994,7 @@ add_custom_command(
           "${ATTO_SSETEST_ELF}"
           "${ATTO_TIMERTEST_ELF}"
           "${ATTO_MUSLHELLO_ELF}"
+          "${ATTO_HTTPSFETCH_ELF}"
           "${ATTO_WL_COMPOSITOR_ELF}"
           "${ATTO_WL_TERM_ELF}"
           "${ATTO_WL_VIEW_ELF}"

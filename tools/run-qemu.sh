@@ -38,10 +38,12 @@ cleanup() {
 
 trap cleanup EXIT HUP INT TERM
 
+cpu_model=${ATTO_QEMU_CPU:-max}
+
 set -- timeout "$timeout_seconds" qemu-system-x86_64 \
   -M q35 \
   -accel tcg \
-  -cpu max \
+  -cpu "$cpu_model" \
   -smp "$smp" \
   -m 2G
 
@@ -122,6 +124,19 @@ stdio)
   ;;
 *)
   set -- "$@" -monitor "$monitor"
+  ;;
+esac
+
+net=${ATTO_QEMU_NET:-none}
+case "$net" in
+none)
+  ;;
+user)
+  set -- "$@" -netdev user,id=net0 -device virtio-net-pci,netdev=net0
+  ;;
+*)
+  echo "run-qemu: unknown net: $net" >&2
+  exit 2
   ;;
 esac
 

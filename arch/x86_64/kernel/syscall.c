@@ -2850,24 +2850,22 @@ static int64_t syscall_clock_getres(uint64_t clock_id, void *user_ts) {
 }
 
 static int64_t syscall_getrandom(void *buf, uint64_t len, uint64_t flags) {
-  uint8_t *out = (uint8_t *)buf;
-  uint64_t i;
-  uint64_t seed = sched_ticks() ^ 0x9e3779b97f4a7c15ULL;
+  uint8_t scratch[256];
+  uint64_t count = len;
 
   (void)flags;
+  if (len == 0)
+    return 0;
   if (!valid_user_pointer(buf, len))
     return -EFAULT;
-  if (len > 256)
-    len = 256;
-  for (i = 0; i < len; i++) {
-    seed ^= seed << 13;
-    seed ^= seed >> 7;
-    seed ^= seed << 17;
-    cpu_stac();
-    out[i] = (uint8_t)seed;
-    cpu_clac();
-  }
-  return (int64_t)len;
+  if (count > sizeof(scratch))
+    count = sizeof(scratch);
+  if (!cpu_fill_random(scratch, (size_t)count))
+    return -EIO;
+  cpu_stac();
+  memcpy(buf, scratch, (size_t)count);
+  cpu_clac();
+  return (int64_t)count;
 }
 
 static int64_t syscall_wait4(uint64_t pid, int *status, uint64_t options,

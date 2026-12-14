@@ -138,6 +138,9 @@ jobs:
       - name: Network loopback check
         run: ./tools/net-check.sh build/x86_64-debug/atto.iso
 
+      - name: TLS check
+        run: ./tools/tls-check.sh build/x86_64-debug/atto.iso
+
       - name: virtio-net check
         run: ./tools/net-virtio-check.sh build/x86_64-debug/atto.iso
 

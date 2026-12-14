@@ -1,0 +1,26 @@
+BearSSL (vendored for atto)
+
+Upstream project: BearSSL
+Upstream source: https://www.bearssl.org/git/BearSSL
+Website: https://www.bearssl.org/
+Release/commit reference: vendored source snapshot imported for atto 0.6.0;
+  no upstream version tag or git commit metadata is present in this tree.
+
+License: MIT (see LICENSE.txt in this directory and LICENSES/MIT-BearSSL.txt
+at repo root)
+SPDX-License-Identifier: MIT
+
+Files included:
+  BearSSL source tree as vendored in this directory (inc/, src/, tools/, conf/,
+  mk/, T0/, test/, build/, samples/, Makefile, README.txt, LICENSE.txt,
+  Doxyfile).
+
+Local modifications:
+  None. atto builds BearSSL as an unmodified static library for the x86_64
+  Linux ABI against the atto musl sysroot. atto-specific build wiring and the
+  TLS client live outside this directory (tools/build-bearssl.sh,
+  userland/tls/, CMakeLists.txt).
+
+Notes:
+  BearSSL is used as a userland TLS library for HTTPS package fetches. It is
+  not linked into the kernel. No GPL or LGPL code is included.

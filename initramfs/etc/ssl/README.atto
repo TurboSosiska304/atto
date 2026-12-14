@@ -1,0 +1,17 @@
+atto CA bundle
+
+ca-bundle.pem
+  Default trust store for the atto userland HTTPS client.
+  This copy was taken from the host system /etc/ssl/certs/ca-certificates.crt
+  (ca-certificates package, Mozilla trust store) on 2026-12-14 for use in the
+  atto initramfs. Replace it with an appropriate CA bundle for your deployment.
+
+atto-test-ca.pem
+  Test certificate authority used by tools/tls-check.sh. It is not a public
+  trust anchor.
+
+Install location:
+  /etc/ssl/ca-bundle.pem (default used by httpsfetch)
+
+To use a different bundle:
+  httpsfetch -c /path/to/ca-bundle.pem https://example.test/

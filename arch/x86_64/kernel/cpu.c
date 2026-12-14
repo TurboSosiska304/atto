@@ -7,6 +7,8 @@
 #include <atto/syscall.h>
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 void cpu_disable_interrupts(void) {
   __asm__ volatile("cli" : : : "memory");
@@ -41,12 +43,45 @@ void cpu_set_kernel_stack(uint64_t stack_top) {
 
 static bool smep_enabled;
 static bool smap_enabled;
+static bool rdrand_supported;
+static bool rdseed_supported;
 
 static void cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx,
                   uint32_t *ecx, uint32_t *edx) {
   __asm__ volatile("cpuid"
                    : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx)
                    : "a"(leaf), "c"(subleaf));
+}
+
+static bool rdrand64(uint64_t *value) {
+  unsigned char ok;
+  uint64_t v;
+
+  for (int i = 0; i < 10; i++) {
+    __asm__ volatile(".byte 0x48, 0x0f, 0xc7, 0xf0; setc %1"
+                     : "=a"(v), "=qm"(ok));
+    if (ok != 0) {
+      *value = v;
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool rdseed64(uint64_t *value) {
+  unsigned char ok;
+  uint64_t v;
+
+  for (int i = 0; i < 10; i++) {
+    __asm__ volatile(".byte 0x48, 0x0f, 0xc7, 0xf8; setc %1"
+                     : "=a"(v), "=qm"(ok));
+    if (ok != 0) {
+      *value = v;
+      return true;
+    }
+    __asm__ volatile("pause");
+  }
+  return false;
 }
 
 void cpu_enable_hardening(void) {
@@ -67,6 +102,16 @@ void cpu_enable_hardening(void) {
   cr4 |= (1ULL << 10); /* OSXMMEXCPT */
 
   cpuid(0, 0, &eax, &ebx, &ecx, &edx);
+  if (eax >= 1) {
+    uint32_t leaf1_eax;
+    uint32_t leaf1_ebx;
+    uint32_t leaf1_ecx;
+    uint32_t leaf1_edx;
+
+    cpuid(1, 0, &leaf1_eax, &leaf1_ebx, &leaf1_ecx, &leaf1_edx);
+    rdrand_supported = (leaf1_ecx & (1U << 30)) != 0;
+  }
+
   if (eax >= 7) {
     cpuid(7, 0, &eax, &ebx, &ecx, &edx);
 
@@ -74,6 +119,9 @@ void cpu_enable_hardening(void) {
       cr4 |= 1ULL << 20;
       smep_enabled = true;
     }
+
+    if ((ebx & (1U << 18)) != 0)
+      rdseed_supported = true;
 
     if ((ebx & (1U << 20)) != 0) {
       cr4 |= 1ULL << 21;
@@ -90,6 +138,40 @@ bool cpu_smep_enabled(void) {
 
 bool cpu_smap_enabled(void) {
   return smap_enabled;
+}
+
+bool cpu_has_rdrand(void) {
+  return rdrand_supported;
+}
+
+bool cpu_has_rdseed(void) {
+  return rdseed_supported;
+}
+
+bool cpu_fill_random(void *buf, size_t len) {
+  uint8_t *out = (uint8_t *)buf;
+  size_t offset = 0;
+
+  if (!rdrand_supported && !rdseed_supported)
+    return false;
+
+  while (offset < len) {
+    uint64_t value = 0;
+    bool ok = false;
+
+    if (rdseed_supported)
+      ok = rdseed64(&value);
+    if (!ok && rdrand_supported)
+      ok = rdrand64(&value);
+    if (!ok)
+      return false;
+
+    for (size_t i = 0; i < sizeof(value) && offset < len; i++) {
+      out[offset++] = (uint8_t)(value >> (i * 8));
+    }
+  }
+
+  return true;
 }
 
 void cpu_stac(void) {
