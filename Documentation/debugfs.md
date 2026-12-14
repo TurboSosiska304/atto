@@ -22,6 +22,12 @@ The content reflects the current kernel state.
     list
   page-cache/
     stats
+  locks/
+    state
+  trace/
+    events
+  fault/
+    inject
 ```
 
 ## Files
@@ -35,6 +41,9 @@ The content reflects the current kernel state.
 | `network/devices` | Registered net devices: name, link state, MAC, IPv4, IPv6 link-local/global |
 | `modules/list` | Loaded `.ao` modules: name, version, refcount |
 | `page-cache/stats` | Page cache status, cached pages, hit/miss/insertion/eviction/flush counters and workqueue depth |
+| `locks/state` | Spinlock acquisition/contention counters |
+| `trace/events` | Tracepoint counters and recent ring-buffer events (when `ATTO_TRACE=ON`) |
+| `fault/inject` | Fault-injection state (when `ATTO_FAULT_INJECT=ON`) |
 
 ## Ownership model
 

@@ -20,6 +20,7 @@
 #include <atto/spinlock.h>
 #include <atto/string.h>
 #include <atto/syscall_abi.h>
+#include <atto/trace.h>
 #include <atto/user.h>
 #include <atto/user_arch.h>
 #include <atto/vma.h>
@@ -2893,7 +2894,10 @@ static void schedule_locked(uint64_t flags, struct run_queue *rq) {
 
 void schedule(void) {
   struct run_queue *rq = rq_local();
-  uint64_t flags = spin_lock_irqsave(&rq->lock);
+  uint64_t flags;
+  trace_point(TRACE_SCHED, 2,
+              cpu_local() != NULL ? (uint64_t)cpu_local()->cpu_index : 0, 0);
+  flags = spin_lock_irqsave(&rq->lock);
   schedule_locked(flags, rq);
 }
 

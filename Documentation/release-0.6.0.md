@@ -81,12 +81,28 @@ The full shape, including the CPU/RAM scale matrix, is in
 
 ### Debugging and reliability
 
-1. KASAN for the kernel, lockdep-like lock-order checks in debug builds, and
-   tracepoints for syscalls, page cache, scheduler and block I/O.
-2. A separate debug image and CI job; release images stay small.
-3. Fault-injection hooks for allocation failures in the page cache and VFS.
-4. Soak: eight hours under load on four CPUs, then idle with counters, no
-   panic, no leak growth and no lost wakeups.
+1. KASAN-like debug checks for the kernel (`ATTO_KASAN`): slab redzones,
+   poison/quarantine for use-after-free, and lightweight page-allocator
+   poison/double-free checks. A boot selftest performs a deliberate slab
+   overflow/UAF and a page double-free and reports clear `atto: kasan ...`
+   markers. Not compiler-instrumented shadow memory.
+2. Lockdep-like checks in debug builds (`ATTO_LOCKDEP`): per-CPU held-lock
+   tracking and lock-order inversion/misuse detection for spinlocks. A boot
+   selftest triggers a deliberate wrong-order and reports it.
+3. Lightweight tracepoints (`ATTO_TRACE`) for syscalls, page cache,
+   scheduler and block I/O, exposed via debugfs (`/sys/kernel/debug/trace/events`)
+   as counters plus a recent ring buffer. A selftest proves events appear.
+4. Fault-injection hooks (`ATTO_FAULT_INJECT`) for allocation failures in
+   kmalloc, physical allocator, page cache and VFS, controlled by a
+   boot/test knob/API with read-only debugfs status (`/sys/kernel/debug/fault/inject`).
+   A selftest proves an injected page-cache allocation failure returns clean
+   `-ENOMEM` and no panic/leak.
+5. Separate debug image option/CI job (`ATTO_DEBUG_IMAGE`, `tools/debug-check.sh`);
+   release images keep debug options off by default.
+6. Details and limitations: [debugging.md](debugging.md).
+
+Still pending for the full 0.6.0 gate: an eight-hour loaded 4-CPU soak with
+the full debug matrix and long-run leak/wakeup accounting.
 
 ## 0.6.0 gate
 
@@ -100,10 +116,12 @@ The full shape, including the CPU/RAM scale matrix, is in
       metadata; Toybox and BSD compatibility suite green.
 - [ ] Isolation: PID, mount, UTS and IPC namespaces; CPU, memory and process
       limits enforced with clean failures.
-- [ ] Debug: KASAN and lockdep clean on the debug image; tracepoints present;
-      fault injection covers allocation failures.
+- [~] Debug: KASAN-like checks, lockdep-like checks, tracepoints and fault
+      injection implemented with boot selftests, debugfs exposure and
+      `tools/debug-check.sh`/CI debug-image job. Not full Linux KASAN/lockdep;
+      see [debugging.md](debugging.md).
 - [ ] Soak: eight hours loaded plus idle on four CPUs, with no panic, leak or
-      lost wakeup.
+      lost wakeup (not run in this preparatory change).
 - [ ] All existing checks and the nightly matrix stay green.
 - [ ] `Documentation/release-0.6.0.md` updated, limitations recorded, tag
       `v0.6.0`.

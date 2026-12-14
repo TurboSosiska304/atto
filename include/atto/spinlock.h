@@ -9,6 +9,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct spinlock;
+void lockdep_lock(struct spinlock *lock);
+void lockdep_unlock(struct spinlock *lock);
+
 struct spinlock {
   volatile uint32_t value;
   const char *name;
@@ -29,6 +33,9 @@ static inline void spin_lock(struct spinlock *lock) {
   for (;;) {
     if (__atomic_test_and_set(&lock->value, __ATOMIC_ACQUIRE) == false) {
       __atomic_fetch_add(&lock->acquisitions, 1, __ATOMIC_RELAXED);
+#ifdef CONFIG_ATTO_LOCKDEP
+      lockdep_lock(lock);
+#endif
       return;
     }
     __atomic_fetch_add(&lock->contentions, 1, __ATOMIC_RELAXED);
@@ -38,6 +45,9 @@ static inline void spin_lock(struct spinlock *lock) {
 }
 
 static inline void spin_unlock(struct spinlock *lock) {
+#ifdef CONFIG_ATTO_LOCKDEP
+  lockdep_unlock(lock);
+#endif
   __atomic_clear(&lock->value, __ATOMIC_RELEASE);
 }
 

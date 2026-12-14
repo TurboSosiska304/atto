@@ -19,6 +19,7 @@
 #endif
 #include <atto/debugfs.h>
 #include <atto/ext2.h>
+#include <atto/fault_inject.h>
 #include <atto/fs.h>
 #include <atto/gdt.h>
 #include <atto/i2c_hid.h>
@@ -26,7 +27,9 @@
 #include <atto/initramfs.h>
 #include <atto/interrupts.h>
 #include <atto/ioapic.h>
+#include <atto/kasan.h>
 #include <atto/lapic.h>
+#include <atto/lockdep.h>
 #include <atto/net.h>
 #include <atto/nvme.h>
 #include <atto/page_cache.h>
@@ -45,6 +48,7 @@
 #include <atto/spinlock.h>
 #include <atto/string.h>
 #include <atto/syscall.h>
+#include <atto/trace.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
@@ -227,6 +231,20 @@ void kernel_main(const struct boot_info *info) {
   }
 
   slab_init();
+  kasan_init();
+  lockdep_init();
+  trace_init();
+  fault_inject_init();
+#ifdef CONFIG_ATTO_DEBUG_SELFTEST
+  if (!kasan_selftest())
+    printk("atto: kasan selftest failed\n");
+  if (!lockdep_selftest())
+    printk("atto: lockdep selftest failed\n");
+  if (!trace_selftest())
+    printk("atto: trace selftest failed\n");
+  if (!fault_inject_selftest())
+    printk("atto: fault inject selftest failed\n");
+#endif
   if (!page_cache_kernel_init())
     printk("atto: page cache disabled (no memory)\n");
   {

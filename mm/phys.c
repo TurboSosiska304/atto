@@ -3,6 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/boot.h>
+#include <atto/fault_inject.h>
+#include <atto/kasan.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
 #include <atto/spinlock.h>
@@ -312,6 +314,51 @@ bool phys_alloc_init(const struct boot_info *info) {
   return true;
 }
 
+#ifdef CONFIG_ATTO_KASAN
+#define KASAN_PAGE_POISON 0xfe
+#define KASAN_PAGE_MAGIC 0x5041474546524545ULL /* PAGEFREE */
+
+static void kasan_page_poison(uint64_t page, unsigned int order) {
+  uint8_t *p = (uint8_t *)phys_to_virt(page);
+  size_t size = (size_t)order_size(order);
+  size_t i;
+  uint64_t *magic = (uint64_t *)(p + sizeof(uint64_t));
+
+  /* Keep first 8 bytes for free-list linkage; store magic after it. */
+  for (i = sizeof(uint64_t) * 2; i < size && i < 256; i++)
+    p[i] = KASAN_PAGE_POISON;
+  *magic = KASAN_PAGE_MAGIC;
+}
+
+static void kasan_page_check_alloc(uint64_t page, unsigned int order) {
+  uint8_t *p = (uint8_t *)phys_to_virt(page);
+  uint64_t *magic = (uint64_t *)(p + sizeof(uint64_t));
+  size_t size = (size_t)order_size(order);
+  size_t i;
+
+  (void)order;
+  if (*magic != KASAN_PAGE_MAGIC)
+    return; /* never freed / not poisoned (e.g. early) */
+  for (i = sizeof(uint64_t) * 2; i < size && i < 256; i++) {
+    if (p[i] != KASAN_PAGE_POISON) {
+      kasan_report("page-use-after-free", (void *)p, (size_t)order_size(order));
+      break;
+    }
+  }
+  *magic = 0;
+}
+
+static bool kasan_page_check_double_free(uint64_t page) {
+  const uint64_t *magic =
+      (const uint64_t *)((uint8_t *)phys_to_virt(page) + sizeof(uint64_t));
+  if (*magic == KASAN_PAGE_MAGIC) {
+    kasan_report("page-double-free", phys_to_virt(page), ATTO_PAGE_SIZE);
+    return true;
+  }
+  return false;
+}
+#endif
+
 static uint64_t phys_alloc_order_locked(unsigned int order) {
   struct free_block *block;
   uint64_t page;
@@ -333,6 +380,9 @@ static uint64_t phys_alloc_order_locked(unsigned int order) {
   }
 
   page = virt_to_phys(block);
+#ifdef CONFIG_ATTO_KASAN
+  kasan_page_check_alloc(page, order);
+#endif
   return page;
 }
 
@@ -341,6 +391,8 @@ uint64_t phys_alloc_order(unsigned int order) {
   uint64_t flags;
 
   if (!is_initialized || order >= ATTO_MAX_ORDER)
+    return 0;
+  if (fault_inject_should_fail(FAULT_INJECT_PHYS))
     return 0;
 
   flags = spin_lock_irqsave(&phys_lock);
@@ -364,6 +416,13 @@ void phys_free_order(uint64_t page, unsigned int order) {
     return;
 
   flags = spin_lock_irqsave(&phys_lock);
+#ifdef CONFIG_ATTO_KASAN
+  if (kasan_page_check_double_free(page)) {
+    spin_unlock_irqrestore(&phys_lock, flags);
+    return;
+  }
+  kasan_page_poison(page, order);
+#endif
   while (order + 1 < ATTO_MAX_ORDER) {
     uint64_t buddy = page ^ block_size;
     uint64_t buddy_size = order_size(order);

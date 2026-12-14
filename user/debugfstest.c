@@ -146,6 +146,8 @@ int main(int argc, char **argv, char **envp) {
   check_dir_has("/sys/kernel/debug", "network");
   check_dir_has("/sys/kernel/debug", "modules");
   check_dir_has("/sys/kernel/debug", "page-cache");
+  check_dir_has("/sys/kernel/debug", "trace");
+  check_dir_has("/sys/kernel/debug", "fault");
 
   check_file("/sys/kernel/debug/memory/free", "MemFree:", NULL);
   print("debugfs memory free ok\n");
@@ -166,6 +168,11 @@ int main(int argc, char **argv, char **envp) {
 
   check_file("/sys/kernel/debug/page-cache/stats", "status:", "hits");
   print("debugfs page-cache stats ok\n");
+
+  check_file("/sys/kernel/debug/trace/events", "trace", NULL);
+  print("debugfs trace events ok\n");
+  check_file("/sys/kernel/debug/fault/inject", "point", "kmalloc");
+  print("debugfs fault inject ok\n");
 
   print("debugfstest: all ok\n");
   return 0;

@@ -27,6 +27,20 @@ option(ATTO_DEBUG_PAGING "Print page-table entries for user code" OFF)
 option(ATTO_TEST_USB_HID "Run USB HID parser self-test at boot" OFF)
 option(ATTO_TEST_SMP "Run SMP stress self-test during boot" OFF)
 option(ATTO_TEST_SMP_LONG "Run the one-hour SMP stress at boot" OFF)
+option(ATTO_DEBUG_IMAGE "Enable debug-only checks (KASAN/lockdep/trace/fault)" OFF)
+option(ATTO_KASAN "Enable kernel KASAN-like memory debugging" OFF)
+option(ATTO_LOCKDEP "Enable lockdep-like lock checks in debug builds" OFF)
+option(ATTO_TRACE "Enable lightweight tracepoints/debugfs trace buffers" OFF)
+option(ATTO_FAULT_INJECT "Enable allocation fault injection hooks" OFF)
+option(ATTO_DEBUG_SELFTEST "Run debug selftests (KASAN/lockdep/trace/fault) at boot" OFF)
+
+if(ATTO_DEBUG_IMAGE)
+  set(ATTO_KASAN ON CACHE BOOL "" FORCE)
+  set(ATTO_LOCKDEP ON CACHE BOOL "" FORCE)
+  set(ATTO_TRACE ON CACHE BOOL "" FORCE)
+  set(ATTO_FAULT_INJECT ON CACHE BOOL "" FORCE)
+  set(ATTO_DEBUG_SELFTEST ON CACHE BOOL "" FORCE)
+endif()
 
 option(ATTO_TEST_AUDIO "Play a short HDA test tone during boot" OFF)
 option(ATTO_WIFI_SIM "Enable in-kernel Wi-Fi simulator (QEMU gate)" ON)
@@ -199,6 +213,10 @@ add_executable(atto.elf
   kernel/sched.c
   kernel/printk.c
   kernel/workqueue.c
+  kernel/kasan.c
+  kernel/lockdep.c
+  kernel/trace.c
+  kernel/fault_inject.c
   lib/string.c
   lib/aslr.c
   lib/ao_modinfo.c
@@ -364,6 +382,26 @@ endif()
 
 if(ATTO_TEST_USB_HID)
   target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TEST_USB_HID=1)
+endif()
+
+if(ATTO_KASAN)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_KASAN=1)
+endif()
+
+if(ATTO_LOCKDEP)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_LOCKDEP=1)
+endif()
+
+if(ATTO_TRACE)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_TRACE=1)
+endif()
+
+if(ATTO_FAULT_INJECT)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_FAULT_INJECT=1)
+endif()
+
+if(ATTO_DEBUG_SELFTEST)
+  target_compile_definitions(atto.elf PRIVATE CONFIG_ATTO_DEBUG_SELFTEST=1)
 endif()
 
 if(ATTO_TEST_SMP_LONG)

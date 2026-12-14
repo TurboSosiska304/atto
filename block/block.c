@@ -6,6 +6,7 @@
 #include <atto/errno.h>
 #include <atto/printk.h>
 #include <atto/string.h>
+#include <atto/trace.h>
 #include <atto/vfs.h>
 
 #include <limits.h>
@@ -107,6 +108,7 @@ uint32_t block_count(void) {
 
 int block_read(struct block_device *device, uint64_t lba, void *buffer,
                size_t count) {
+  int r;
   if (device == NULL || buffer == NULL || device->ops == NULL ||
       device->ops->read == NULL)
     return -EINVAL;
@@ -115,11 +117,14 @@ int block_read(struct block_device *device, uint64_t lba, void *buffer,
   if (lba > device->sectors || (uint64_t)count > device->sectors - lba)
     return -EIO;
 
-  return device->ops->read(device, lba, buffer, count);
+  r = device->ops->read(device, lba, buffer, count);
+  trace_point(TRACE_BLOCK_IO, 1, lba, (uint64_t)count);
+  return r;
 }
 
 int block_write(struct block_device *device, uint64_t lba, const void *buffer,
                 size_t count) {
+  int r;
   if (device == NULL || buffer == NULL || device->ops == NULL ||
       device->ops->write == NULL)
     return -EINVAL;
@@ -130,7 +135,9 @@ int block_write(struct block_device *device, uint64_t lba, const void *buffer,
   if (lba > device->sectors || (uint64_t)count > device->sectors - lba)
     return -EIO;
 
-  return device->ops->write(device, lba, buffer, count);
+  r = device->ops->write(device, lba, buffer, count);
+  trace_point(TRACE_BLOCK_IO, 2, lba, (uint64_t)count);
+  return r;
 }
 
 int block_read_bytes(struct block_device *device, uint64_t offset, void *buffer,
