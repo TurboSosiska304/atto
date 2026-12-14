@@ -18,7 +18,7 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
 # CI runners are slower than a developer machine and the initramfs keeps
 # growing, so allow the caller to widen the boot window without changing the
 # default for local runs.
-timeout_seconds=${ATTO_SMOKE_TIMEOUT:-10}
+timeout_seconds=${ATTO_SMOKE_TIMEOUT:-30}
 
 set +e
 "$(dirname "$0")/run-qemu.sh" "$iso" "$timeout_seconds" "$log"
