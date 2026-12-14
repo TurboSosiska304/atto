@@ -32,17 +32,25 @@ if [ ! -f "$fixture" ]; then
   exit 1
 fi
 
-{
-  sleep 3
+wait_for_marker() {
+  marker=$1
+  timeout_secs=$2
   i=0
-  while [ "$i" -lt 40 ]; do
-    if grep -q "atto# " "$serial" 2>/dev/null; then
-      break
+  while [ "$i" -lt "$timeout_secs" ]; do
+    if grep -q "$marker" "$serial" 2>/dev/null; then
+      return 0
     fi
     sleep 1
     i=$((i + 1))
   done
-  # start compositor
+  return 1
+}
+
+{
+  sleep 3
+  wait_for_marker "atto# " 40 || true
+
+  # start compositor in demo mode (foreground; spawns wl_view and wl_term)
   printf 'sendkey w\n'; sleep 0.1
   printf 'sendkey l\n'; sleep 0.1
   printf 'sendkey shift-minus\n'; sleep 0.1
@@ -57,86 +65,37 @@ fi
   printf 'sendkey o\n'; sleep 0.1
   printf 'sendkey r\n'; sleep 0.1
   printf 'sendkey spc\n'; sleep 0.1
-  printf 'sendkey shift-7\n'; sleep 0.1
-  printf 'sendkey ret\n'
-  i=0
-  while [ "$i" -lt 20 ]; do
-    if grep -q "wl: compositor ready" "$serial" 2>/dev/null; then
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-  # start image viewer
-  printf 'sendkey w\n'; sleep 0.1
-  printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey shift-minus\n'; sleep 0.1
-  printf 'sendkey v\n'; sleep 0.1
-  printf 'sendkey i\n'; sleep 0.1
+  printf 'sendkey d\n'; sleep 0.1
   printf 'sendkey e\n'; sleep 0.1
-  printf 'sendkey w\n'; sleep 0.1
-  printf 'sendkey spc\n'; sleep 0.1
-  printf 'sendkey slash\n'; sleep 0.1
-  printf 'sendkey s\n'; sleep 0.1
-  printf 'sendkey h\n'; sleep 0.1
-  printf 'sendkey a\n'; sleep 0.1
-  printf 'sendkey r\n'; sleep 0.1
-  printf 'sendkey e\n'; sleep 0.1
-  printf 'sendkey slash\n'; sleep 0.1
-  printf 'sendkey s\n'; sleep 0.1
-  printf 'sendkey a\n'; sleep 0.1
   printf 'sendkey m\n'; sleep 0.1
-  printf 'sendkey p\n'; sleep 0.1
-  printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey e\n'; sleep 0.1
-  printf 'sendkey dot\n'; sleep 0.1
-  printf 'sendkey p\n'; sleep 0.1
-  printf 'sendkey p\n'; sleep 0.1
-  printf 'sendkey m\n'; sleep 0.1
-  printf 'sendkey spc\n'; sleep 0.1
-  printf 'sendkey shift-7\n'; sleep 0.1
+  printf 'sendkey o\n'; sleep 0.1
   printf 'sendkey ret\n'
-  i=0
-  while [ "$i" -lt 20 ]; do
-    if grep -q "wl_view: ready" "$serial" 2>/dev/null; then
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
-  # start terminal (foreground)
-  printf 'sendkey w\n'; sleep 0.1
-  printf 'sendkey l\n'; sleep 0.1
-  printf 'sendkey shift-minus\n'; sleep 0.1
-  printf 'sendkey t\n'; sleep 0.1
-  printf 'sendkey e\n'; sleep 0.1
-  printf 'sendkey r\n'; sleep 0.1
-  printf 'sendkey m\n'; sleep 0.1
-  printf 'sendkey ret\n'
-  i=0
-  while [ "$i" -lt 20 ]; do
-    if grep -q "wl_term: ready" "$serial" 2>/dev/null; then
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
+
+  wait_for_marker "wl: compositor ready" 30 || true
+  wait_for_marker "wl_view: ready" 30 || true
+  wait_for_marker "wl_term: ready" 30 || true
+  wait_for_marker "wl: focus wl_term" 20 || true
   sleep 1
-  # inject key through PS/2 path
+
+  # focus switch: Tab moves focus to wl_view
+  printf 'sendkey tab\n'
+  wait_for_marker "wl: focus wl_view" 10 || true
+  sleep 1
+
+  # focus switch back: Tab moves focus to wl_term
+  printf 'sendkey tab\n'
+  wait_for_marker "wl: focus wl_term" 10 || true
+  sleep 1
+
+  # deliver key to focused client (wl_term)
   printf 'sendkey a\n'
-  i=0
-  while [ "$i" -lt 10 ]; do
-    if grep -q "wl_term: key a" "$serial" 2>/dev/null; then
-      break
-    fi
-    sleep 1
-    i=$((i + 1))
-  done
+  wait_for_marker "wl_term: key a" 10 || true
   sleep 1
+
   printf 'screendump %s\n' "$screenshot"
   sleep 2
   printf 'quit\n'
-} | timeout 120 qemu-system-x86_64 \
+} | timeout 150 qemu-system-x86_64 \
   -M q35 \
   -accel tcg \
   -cpu max \
@@ -155,6 +114,8 @@ for marker in \
   "wl: compositor ready" \
   "wl_view: ready" \
   "wl_term: ready" \
+  "wl: focus wl_view" \
+  "wl: focus wl_term" \
   "wl_term: key a"; do
   if ! grep -q "$marker" "$serial"; then
     echo "wayland-check: missing serial marker: $marker" >&2
@@ -182,17 +143,15 @@ def load(path):
     maxv = int(parts[2])
     if maxv != 255:
         raise SystemExit('unexpected maxval: %s' % path)
-    pix = parts[3]
-    return w, h, pix
+    return w, h, parts[3]
 
 sw, sh, sp = load(sys.argv[1])
 fw, fh, fp = load(sys.argv[2])
 if (sw, sh) != (fw, fh):
     raise SystemExit('size mismatch: shot=%dx%d fixture=%dx%d' % (sw, sh, fw, fh))
 
-# Compare deterministic region: top bar and terminal area.
-# Region covers compositor banner (0,0)-(400,24) and terminal window (40,40)-(360,120)
-regions = [((0, 0), (400, 24)), ((40, 40), (360, 120))]
+# Deterministic regions: banner + both window slots.
+regions = [((0, 0), (700, 32)), ((38, 26), (342, 242)), ((358, 26), (662, 242))]
 bad = 0
 total = 0
 for (x0, y0), (x1, y1) in regions:

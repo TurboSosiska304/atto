@@ -3,10 +3,13 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/console.h>
+#include <atto/errno.h>
 #include <atto/io.h>
 #include <atto/printk.h>
 #include <atto/ps2.h>
 #include <atto/ps2_mouse.h>
+#include <atto/string.h>
+#include <atto/vfs.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -194,6 +197,46 @@ bool ps2_mouse_poll_event(struct ps2_mouse_event *event) {
   *event = ps2_mouse_events[ps2_mouse_tail % PS2_MOUSE_EVENT_RING];
   ps2_mouse_tail++;
   return true;
+}
+
+static int mouse_dev_read(struct vfs_node *node, void *buffer, size_t size,
+                          size_t offset) {
+  struct ps2_mouse_event ev;
+
+  (void)node;
+  (void)offset;
+  ps2_mouse_poll();
+  if (size < sizeof(ev))
+    return -EINVAL;
+  if (!ps2_mouse_poll_event(&ev))
+    return 0;
+  memcpy(buffer, &ev, sizeof(ev));
+  return (int)sizeof(ev);
+}
+
+void ps2_mouse_register_dev(void) {
+  static const struct vfs_ops mouse_ops = {.read = mouse_dev_read};
+  struct vfs_node *dev;
+  struct vfs_node *input;
+  struct vfs_node *node;
+
+  dev = vfs_lookup("/dev");
+  if (dev == NULL)
+    dev = vfs_create("/dev", VFS_DIR);
+  input = vfs_lookup("/dev/input");
+  if (input == NULL)
+    input = vfs_create("/dev/input", VFS_DIR);
+  (void)dev;
+  (void)input;
+  node = vfs_lookup("/dev/input/mouse0");
+  if (node == NULL)
+    node = vfs_create("/dev/input/mouse0", VFS_FILE);
+  if (node == NULL)
+    return;
+  node->ops = &mouse_ops;
+  node->private_data = NULL;
+  node->mode = 0444;
+  node->size = 0;
 }
 
 void ps2_mouse_poll(void) {

@@ -250,6 +250,7 @@ void kernel_main(const struct boot_info *info) {
 
   if (!vfs_init())
     panic("vfs initialization failed");
+  ps2_mouse_register_dev();
 
   {
     struct vfs_node *file = vfs_create("/vfs-test.txt", VFS_FILE);
