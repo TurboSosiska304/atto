@@ -82,11 +82,30 @@ struct task_info {
 
 /** Copy up to \p max live tasks, newest first. \returns the count. */
 size_t task_collect_info(struct task_info *out, size_t max);
+
+struct sched_cpu_stats {
+  uint32_t cpu;
+  uint32_t depth;
+  uint64_t switches;
+  uint64_t wakeups;
+  uint64_t migrations;
+};
+
+size_t sched_cpu_stats(struct sched_cpu_stats *out, size_t max);
+
+struct sched_lock_stat {
+  const char *name;
+  uint64_t acquisitions;
+  uint64_t contentions;
+};
+
+size_t sched_lock_stats(struct sched_lock_stat *out, size_t max);
 /** Look up one task by pid. \returns false when it does not exist. */
 bool task_info_by_pid(uint32_t pid, struct task_info *out);
 /** Human-readable state name for \p state ("running", "blocked", ...). */
 const char *task_state_name(int state);
 const char *task_current_cwd(void);
+const char *task_current_name(void);
 void task_set_cwd(const char *path);
 int task_current_setuid(uint32_t uid);
 uint64_t task_current_fs_base(void);

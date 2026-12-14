@@ -153,12 +153,14 @@ struct task {
   uint64_t wake_tick;
   bool wait_timed_out;
   bool wait_interrupted;
+  int on_cpu;
+  int run_cpu;
+  bool detached;
+  bool needs_free;
   uint8_t fpu_state[512] __attribute__((aligned(16)));
 };
 
 static struct task boot_task;
-static struct task *ready_head;
-static struct task *ready_tail;
 static struct task *all_tasks;
 static struct task *init_task;
 static uint32_t next_pid = 1;
@@ -171,7 +173,23 @@ static struct spinlock tty_lock = SPINLOCK_INIT("tty");
 static uint32_t tty_sid;
 static uint32_t tty_fg_pgid;
 
+static struct spinlock reap_lock = SPINLOCK_INIT("reap");
+
+struct run_queue {
+  struct spinlock lock;
+  struct task *head;
+  struct task *tail;
+  uint32_t depth;
+  uint64_t switches;
+  uint64_t wakeups;
+  uint64_t migrations;
+};
+
+static struct run_queue run_queues[MAX_CPUS];
+static uint32_t sched_rr_cpu;
+
 static void wake_task_locked(struct task *task);
+static void schedule_locked(uint64_t flags, struct run_queue *rq);
 
 extern void context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 void task_start(void);
@@ -554,26 +572,65 @@ static struct task_proc *task_proc_alloc(uint32_t tgid) {
   return proc;
 }
 
-static void enqueue_locked(struct task *task) {
-  task->next = NULL;
-  if (ready_tail != NULL)
-    ready_tail->next = task;
-  else
-    ready_head = task;
-  ready_tail = task;
+static struct run_queue *rq_for_cpu(uint32_t cpu_index) {
+  if (cpu_index >= MAX_CPUS)
+    cpu_index = 0;
+  return &run_queues[cpu_index];
 }
 
-static struct task *dequeue_locked(void) {
-  struct task *task = ready_head;
+static struct run_queue *rq_local(void) {
+  return rq_for_cpu(cpu_current_index());
+}
+
+static void rq_enqueue_locked(struct run_queue *rq, struct task *task) {
+  task->next = NULL;
+  if (rq->tail != NULL)
+    rq->tail->next = task;
+  else
+    rq->head = task;
+  rq->tail = task;
+  rq->depth++;
+}
+
+static struct task *rq_dequeue_locked(struct run_queue *rq) {
+  struct task *task = rq->head;
 
   if (task != NULL) {
-    ready_head = task->next;
-    if (ready_head == NULL)
-      ready_tail = NULL;
+    rq->head = task->next;
+    if (rq->head == NULL)
+      rq->tail = NULL;
     task->next = NULL;
+    if (rq->depth > 0)
+      rq->depth--;
   }
 
   return task;
+}
+
+static uint32_t rq_pick_cpu(void) {
+  uint32_t count = cpu_online_count();
+  uint32_t best_cpu = cpu_current_index();
+  uint32_t best_depth = UINT32_MAX;
+  uint32_t start;
+  uint32_t i;
+
+  if (count == 0)
+    count = 1;
+
+  start = __atomic_fetch_add(&sched_rr_cpu, 1, __ATOMIC_RELAXED);
+  for (i = 0; i < count; i++) {
+    uint32_t cpu = (start + i) % count;
+    struct run_queue *rq = rq_for_cpu(cpu);
+    uint32_t depth = __atomic_load_n(&rq->depth, __ATOMIC_RELAXED);
+
+    if (depth < best_depth) {
+      best_depth = depth;
+      best_cpu = cpu;
+      if (depth == 0)
+        break;
+    }
+  }
+  return best_cpu;
 }
 
 void sched_init(void) {
@@ -592,6 +649,9 @@ void sched_init(void) {
   boot_task.wake_tick = 0;
   boot_task.wait_timed_out = false;
   boot_task.wait_interrupted = false;
+  boot_task.on_cpu = -1;
+  boot_task.detached = false;
+  boot_task.needs_free = false;
   boot_task.shared_files = task_files_alloc_console();
   boot_task.shared_signals = task_signals_alloc();
   fpu_init_default_state();
@@ -599,24 +659,47 @@ void sched_init(void) {
   boot_task.proc = task_proc_alloc(0);
   boot_task.mm = task_mm_alloc(boot_task.cr3);
 
-  ready_head = NULL;
-  ready_tail = NULL;
+  for (uint32_t i = 0; i < MAX_CPUS; i++) {
+    spinlock_init(&run_queues[i].lock, "runq");
+    run_queues[i].head = NULL;
+    run_queues[i].tail = NULL;
+    run_queues[i].depth = 0;
+    run_queues[i].switches = 0;
+    run_queues[i].wakeups = 0;
+    run_queues[i].migrations = 0;
+  }
   all_tasks = NULL;
   init_task = NULL;
   next_pid = 1;
   wait_queue_init(&child_wait_queue, "child");
   futex_waiters = NULL;
   set_current_task_local(&boot_task);
+  boot_task.on_cpu = (int)cpu_current_index();
+  boot_task.run_cpu = (int)cpu_current_index();
 }
 
 void sched_enqueue(struct task *task) {
-  uint64_t flags = spin_lock_irqsave(&sched_lock);
+  struct run_queue *rq;
+  uint64_t flags;
+  uint32_t cpu;
 
-  if (task != NULL && task->state != TASK_ZOMBIE) {
+  if (task == NULL || task->state == TASK_ZOMBIE)
+    return;
+  cpu = rq_pick_cpu();
+  task->run_cpu = (int)cpu;
+  rq = rq_for_cpu(cpu);
+  flags = spin_lock_irqsave(&rq->lock);
+  if (task->state != TASK_ZOMBIE) {
     task->state = TASK_READY;
-    enqueue_locked(task);
+    rq_enqueue_locked(rq, task);
+    rq->wakeups++;
   }
-  spin_unlock_irqrestore(&sched_lock, flags);
+  spin_unlock_irqrestore(&rq->lock, flags);
+  if (cpu_online_count() > 1 && cpu != cpu_current_index()) {
+    struct cpu_local *target = cpu_by_index(cpu);
+    if (target != NULL)
+      ipi_send(target->lapic_id, IPI_RESCHEDULE_VECTOR);
+  }
 }
 
 void task_set_current_cr3(uint64_t cr3) {
@@ -931,19 +1014,31 @@ bool task_current_is_stopped(void) {
 void task_park_if_stopped(void) {
   for (;;) {
     struct task *current = current_task_local();
+    struct run_queue *rq;
     uint64_t flags;
+    uint64_t sched_flags;
     bool stopped;
 
     if (current == NULL || current->proc == NULL)
       return;
-    flags = spin_lock_irqsave(&sched_lock);
+    sched_flags = spin_lock_irqsave(&sched_lock);
     stopped = current->proc->stopped;
-    if (stopped && current->state == TASK_RUNNING)
-      current->state = TASK_STOPPED;
-    spin_unlock_irqrestore(&sched_lock, flags);
+    spin_unlock_irqrestore(&sched_lock, sched_flags);
     if (!stopped)
       return;
-    schedule();
+
+    rq = rq_local();
+    flags = spin_lock_irqsave(&rq->lock);
+    sched_flags = spin_lock_irqsave(&sched_lock);
+    stopped = current->proc->stopped;
+    spin_unlock_irqrestore(&sched_lock, sched_flags);
+    if (!stopped) {
+      spin_unlock_irqrestore(&rq->lock, flags);
+      return;
+    }
+    if (current->state == TASK_RUNNING)
+      current->state = TASK_STOPPED;
+    schedule_locked(flags, rq);
   }
 }
 
@@ -990,8 +1085,21 @@ static void task_continue_pgrp_locked(uint32_t pgid) {
         task->proc->continue_report_pending = true;
       task->proc->stop_report_pending = false;
       if (task->state == TASK_STOPPED) {
-        task->state = TASK_READY;
-        enqueue_locked(task);
+        uint32_t cpu =
+            task->run_cpu >= 0 ? (uint32_t)task->run_cpu : rq_pick_cpu();
+        struct run_queue *trq;
+        uint64_t rqf;
+        if (cpu >= MAX_CPUS)
+          cpu = rq_pick_cpu();
+        trq = rq_for_cpu(cpu);
+        rqf = spin_lock_irqsave(&trq->lock);
+        if (task->state == TASK_STOPPED) {
+          task->state = TASK_READY;
+          task->run_cpu = (int)cpu;
+          rq_enqueue_locked(trq, task);
+          trq->wakeups++;
+        }
+        spin_unlock_irqrestore(&trq->lock, rqf);
       }
       /* SIGCONT also clears pending stop signals. */
       task->sig_pending_mask &= ~(sig_bit(SIGSTOP) | sig_bit(SIGTSTP) |
@@ -1250,6 +1358,66 @@ static void fill_task_info(const struct task *task, struct task_info *out) {
   out->name[index] = '\0';
 }
 
+size_t sched_lock_stats(struct sched_lock_stat *out, size_t max) {
+  size_t n = 0;
+  uint32_t count = cpu_online_count();
+  uint32_t i;
+
+  if (out == NULL || max == 0)
+    return 0;
+  if (n < max) {
+    out[n].name = sched_lock.name;
+    out[n].acquisitions =
+        __atomic_load_n(&sched_lock.acquisitions, __ATOMIC_RELAXED);
+    out[n].contentions =
+        __atomic_load_n(&sched_lock.contentions, __ATOMIC_RELAXED);
+    n++;
+  }
+  if (n < max) {
+    out[n].name = reap_lock.name;
+    out[n].acquisitions =
+        __atomic_load_n(&reap_lock.acquisitions, __ATOMIC_RELAXED);
+    out[n].contentions =
+        __atomic_load_n(&reap_lock.contentions, __ATOMIC_RELAXED);
+    n++;
+  }
+  if (count > MAX_CPUS)
+    count = MAX_CPUS;
+  for (i = 0; i < count && n < max; i++) {
+    struct run_queue *rq = rq_for_cpu(i);
+    out[n].name = rq->lock.name;
+    out[n].acquisitions =
+        __atomic_load_n(&rq->lock.acquisitions, __ATOMIC_RELAXED);
+    out[n].contentions =
+        __atomic_load_n(&rq->lock.contentions, __ATOMIC_RELAXED);
+    n++;
+  }
+  return n;
+}
+
+size_t sched_cpu_stats(struct sched_cpu_stats *out, size_t max) {
+  uint32_t count = cpu_online_count();
+  uint32_t i;
+  size_t n = 0;
+
+  if (out == NULL || max == 0)
+    return 0;
+  if (count > MAX_CPUS)
+    count = MAX_CPUS;
+  for (i = 0; i < count && n < max; i++) {
+    struct run_queue *rq = rq_for_cpu(i);
+    uint64_t flags = spin_lock_irqsave(&rq->lock);
+    out[n].cpu = i;
+    out[n].depth = rq->depth;
+    out[n].switches = rq->switches;
+    out[n].wakeups = rq->wakeups;
+    out[n].migrations = rq->migrations;
+    spin_unlock_irqrestore(&rq->lock, flags);
+    n++;
+  }
+  return n;
+}
+
 size_t task_collect_info(struct task_info *out, size_t max) {
   struct task *task;
   uint64_t flags;
@@ -1326,6 +1494,10 @@ const char *task_current_cwd(void) {
   if (current->proc != NULL)
     return current->proc->cwd;
   return current->cwd;
+}
+
+const char *task_current_name(void) {
+  return current_task_local()->name;
 }
 
 void task_set_cwd(const char *path) {
@@ -1744,8 +1916,21 @@ static void task_queue_signal_locked(struct task *task, int sig, int code,
       task->proc->stopped = false;
       task->proc->stop_signal = 0;
     }
-    task->state = TASK_READY;
-    enqueue_locked(task);
+    {
+      uint32_t cpu =
+          task->run_cpu >= 0 ? (uint32_t)task->run_cpu : rq_pick_cpu();
+      struct run_queue *trq;
+      uint64_t rqf;
+      if (cpu >= MAX_CPUS)
+        cpu = rq_pick_cpu();
+      trq = rq_for_cpu(cpu);
+      rqf = spin_lock_irqsave(&trq->lock);
+      task->state = TASK_READY;
+      task->run_cpu = (int)cpu;
+      rq_enqueue_locked(trq, task);
+      trq->wakeups++;
+      spin_unlock_irqrestore(&trq->lock, rqf);
+    }
   }
 }
 
@@ -2344,16 +2529,52 @@ static void task_release_resources(struct task *task) {
   task->proc = NULL;
 }
 
+static void sched_free_task_memory(struct task *task) {
+  if (task == NULL || task->is_idle || task == &boot_task)
+    return;
+  task_free_kernel_stack(task);
+  kfree(task);
+}
+
+static void sched_try_free_reaped(struct task *task) {
+  uint64_t flags;
+
+  if (task == NULL || task->is_idle || task == &boot_task)
+    return;
+
+  flags = spin_lock_irqsave(&reap_lock);
+  if (task->detached && !task->needs_free &&
+      __atomic_load_n(&task->on_cpu, __ATOMIC_ACQUIRE) < 0) {
+    task->needs_free = true;
+    spin_unlock_irqrestore(&reap_lock, flags);
+    sched_free_task_memory(task);
+    return;
+  }
+  spin_unlock_irqrestore(&reap_lock, flags);
+}
+
 static void task_reap(struct task *task) {
+  bool free_now = false;
+
   if (task == NULL)
     return;
 
   task_detach_locked(task);
   task_release_resources(task);
 
-  task_free_kernel_stack(task);
+  {
+    uint64_t flags = spin_lock_irqsave(&reap_lock);
+    task->detached = true;
+    if (__atomic_load_n(&task->on_cpu, __ATOMIC_ACQUIRE) < 0 &&
+        !task->needs_free) {
+      task->needs_free = true;
+      free_now = true;
+    }
+    spin_unlock_irqrestore(&reap_lock, flags);
+  }
 
-  kfree(task);
+  if (free_now)
+    sched_free_task_memory(task);
 }
 
 int task_wait4(int pid, int *status, int options) {
@@ -2503,17 +2724,9 @@ static void wake_one_queue(struct wait_queue *queue) {
     if (task == NULL)
       return;
 
-    {
-      uint64_t sflags = spin_lock_irqsave(&sched_lock);
-      if (task->state == TASK_BLOCKED) {
-        task->state = TASK_READY;
-        enqueue_locked(task);
-        spin_unlock_irqrestore(&sched_lock, sflags);
-        return;
-      }
-      spin_unlock_irqrestore(&sched_lock, sflags);
-    }
-    /* Task was already woken by timeout/signal; try next. */
+    wake_task_locked(task);
+    if (task->state != TASK_BLOCKED)
+      return;
   }
 }
 
@@ -2533,28 +2746,23 @@ void wait_queue_wake_all(struct wait_queue *queue) {
   list = queue->head;
   queue->head = NULL;
   queue->tail = NULL;
+  spin_unlock_irqrestore(&queue->lock, flags);
   while (list != NULL) {
     struct task *next = list->wait_next;
 
     list->wait_next = NULL;
     list->waiting_on = NULL;
-    {
-      uint64_t sflags = spin_lock_irqsave(&sched_lock);
-      if (list->state == TASK_BLOCKED) {
-        list->state = TASK_READY;
-        enqueue_locked(list);
-      }
-      spin_unlock_irqrestore(&sched_lock, sflags);
-    }
+    wake_task_locked(list);
     list = next;
   }
-  spin_unlock_irqrestore(&queue->lock, flags);
 }
 
 int wait_queue_wait(struct wait_queue *queue, bool interruptible,
                     uint64_t deadline_ticks) {
   struct task *current = current_task_local();
   uint64_t flags;
+  uint64_t sflags;
+  struct run_queue *rq;
 
   if (queue == NULL || current == NULL)
     return -EINVAL;
@@ -2563,19 +2771,18 @@ int wait_queue_wait(struct wait_queue *queue, bool interruptible,
     return -EINTR;
 
   flags = spin_lock_irqsave(&queue->lock);
-  {
-    uint64_t sflags = spin_lock_irqsave(&sched_lock);
+  rq = rq_local();
+  sflags = spin_lock_irqsave(&rq->lock);
 
-    current->wait_timed_out = false;
-    current->wait_interrupted = false;
-    current->wake_tick = deadline_ticks;
-    wait_queue_enqueue_locked(queue, current);
-    current->state = TASK_BLOCKED;
-    spin_unlock_irqrestore(&sched_lock, sflags);
-  }
+  current->wait_timed_out = false;
+  current->wait_interrupted = false;
+  current->wake_tick = deadline_ticks;
+  wait_queue_enqueue_locked(queue, current);
+  current->state = TASK_BLOCKED;
   spin_unlock_irqrestore(&queue->lock, flags);
-
-  schedule();
+  /* Hold the local runqueue lock until we switch away so a wake cannot
+   * enqueue us while we are still running on this CPU. */
+  schedule_locked(sflags, rq);
 
   flags = spin_lock_irqsave(&queue->lock);
   if (current->waiting_on == queue)
@@ -2592,8 +2799,12 @@ int wait_queue_wait(struct wait_queue *queue, bool interruptible,
 }
 
 static void sched_switch(struct task *previous, struct task *next,
-                         uint64_t flags) {
+                         uint64_t flags, struct run_queue *rq) {
+  struct cpu_local *cpu = cpu_local();
+  int cpu_index = cpu != NULL ? (int)cpu->cpu_index : 0;
+
   next->state = TASK_RUNNING;
+  __atomic_store_n(&next->on_cpu, cpu_index, __ATOMIC_RELEASE);
   set_current_task_local(next);
   if (next->stack_top != 0)
     cpu_set_kernel_stack(next->stack_top);
@@ -2612,18 +2823,29 @@ static void sched_switch(struct task *previous, struct task *next,
   }
   fpu_save(previous);
   fpu_restore(next);
+  if (cpu != NULL)
+    cpu->switch_prev = previous;
   context_switch(&previous->rsp, next->rsp);
-  spin_unlock(&sched_lock);
-  cpu_restore_flags(flags);
+  {
+    struct cpu_local *cur_cpu = cpu_local();
+    struct task *dead = cur_cpu != NULL ? cur_cpu->switch_prev : NULL;
+
+    spin_unlock(&rq->lock);
+    cpu_restore_flags(flags);
+    if (dead != NULL && dead != current_task_local()) {
+      __atomic_store_n(&dead->on_cpu, -1, __ATOMIC_RELEASE);
+      sched_try_free_reaped(dead);
+    }
+  }
 }
 
-void schedule(void) {
-  uint64_t flags = spin_lock_irqsave(&sched_lock);
+static void schedule_locked(uint64_t flags, struct run_queue *rq) {
   struct task *previous = current_task_local();
   struct task *next = NULL;
+  uint32_t me = cpu_current_index();
 
   for (;;) {
-    next = dequeue_locked();
+    next = rq_dequeue_locked(rq);
     if (next == NULL)
       break;
     if (next->state == TASK_STOPPED || next->state == TASK_ZOMBIE)
@@ -2632,32 +2854,47 @@ void schedule(void) {
   }
 
   if (next == NULL) {
+    /*
+     * No local runnable task. Load is balanced at wake/enqueue time.
+     * Cross-CPU stealing would need lock ordering; keep this simple.
+     */
+  }
+
+  if (next == NULL) {
     struct cpu_local *cpu = cpu_local();
 
     if (previous->state == TASK_RUNNING && !previous->is_idle) {
-      spin_unlock_irqrestore(&sched_lock, flags);
+      spin_unlock_irqrestore(&rq->lock, flags);
       return;
     }
     if (cpu != NULL && cpu->idle_task != NULL && previous != cpu->idle_task)
       next = cpu->idle_task;
     else {
-      spin_unlock_irqrestore(&sched_lock, flags);
+      spin_unlock_irqrestore(&rq->lock, flags);
       return;
     }
   }
 
   if (next == previous) {
     next->state = TASK_RUNNING;
-    spin_unlock_irqrestore(&sched_lock, flags);
+    spin_unlock_irqrestore(&rq->lock, flags);
     return;
   }
 
   if (previous->state == TASK_RUNNING && !previous->is_idle) {
     previous->state = TASK_READY;
-    enqueue_locked(previous);
+    previous->run_cpu = (int)me;
+    rq_enqueue_locked(rq, previous);
   }
 
-  sched_switch(previous, next, flags);
+  rq->switches++;
+  sched_switch(previous, next, flags, rq);
+}
+
+void schedule(void) {
+  struct run_queue *rq = rq_local();
+  uint64_t flags = spin_lock_irqsave(&rq->lock);
+  schedule_locked(flags, rq);
 }
 
 uint64_t sched_ticks(void) {
@@ -2676,10 +2913,32 @@ int sched_sleep_until(uint64_t deadline_ticks) {
 }
 
 static void wake_task_locked(struct task *task) {
-  if (task == NULL || task->state != TASK_BLOCKED)
+  struct run_queue *rq;
+  uint64_t flags;
+  uint32_t cpu;
+
+  if (task == NULL)
     return;
+
+  cpu = task->run_cpu >= 0 ? (uint32_t)task->run_cpu : rq_pick_cpu();
+  if (cpu >= MAX_CPUS)
+    cpu = rq_pick_cpu();
+  rq = rq_for_cpu(cpu);
+  flags = spin_lock_irqsave(&rq->lock);
+  if (task->state != TASK_BLOCKED) {
+    spin_unlock_irqrestore(&rq->lock, flags);
+    return;
+  }
   task->state = TASK_READY;
-  enqueue_locked(task);
+  task->run_cpu = (int)cpu;
+  rq_enqueue_locked(rq, task);
+  rq->wakeups++;
+  spin_unlock_irqrestore(&rq->lock, flags);
+  if (cpu_online_count() > 1 && cpu != cpu_current_index()) {
+    struct cpu_local *target = cpu_by_index(cpu);
+    if (target != NULL)
+      ipi_send(target->lapic_id, IPI_RESCHEDULE_VECTOR);
+  }
 }
 
 static void wake_timeouts_locked(uint64_t now) {
@@ -2806,6 +3065,10 @@ static struct task *task_alloc_common(const char *name, unsigned int quantum) {
 
   task->state = TASK_READY;
   task->quantum = quantum != 0 ? quantum : TASK_DEFAULT_QUANTUM;
+  task->on_cpu = -1;
+  task->run_cpu = -1;
+  task->detached = false;
+  task->needs_free = false;
   task->cr3 = paging_kernel_cr3();
   copy_name(task->name, name, sizeof(task->name));
   task->wait_next = NULL;
@@ -3096,9 +3359,16 @@ struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
 
 void task_start(void) {
   struct task *task = current_task_local();
+  struct cpu_local *cpu = cpu_local();
+  struct task *dead = cpu != NULL ? cpu->switch_prev : NULL;
+  struct run_queue *rq = rq_local();
 
-  spin_unlock(&sched_lock);
+  spin_unlock(&rq->lock);
   cpu_enable_interrupts();
+  if (dead != NULL && dead != task) {
+    __atomic_store_n(&dead->on_cpu, -1, __ATOMIC_RELEASE);
+    sched_try_free_reaped(dead);
+  }
   task->entry(task->arg);
   task_exit(0);
 }
@@ -3217,12 +3487,24 @@ static void wake_futex_locked(struct task_mm *mm, uint32_t *uaddr,
     struct task *task = *link;
 
     if (task->futex_uaddr == uaddr && task->futex_mm == mm) {
+      uint32_t cpu;
+      struct run_queue *trq;
+      uint64_t rqf;
+
       *link = task->futex_next;
       task->futex_next = NULL;
       task->futex_uaddr = NULL;
       task->futex_mm = NULL;
+      cpu = task->run_cpu >= 0 ? (uint32_t)task->run_cpu : rq_pick_cpu();
+      if (cpu >= MAX_CPUS)
+        cpu = rq_pick_cpu();
+      trq = rq_for_cpu(cpu);
+      rqf = spin_lock_irqsave(&trq->lock);
       task->state = TASK_READY;
-      enqueue_locked(task);
+      task->run_cpu = (int)cpu;
+      rq_enqueue_locked(trq, task);
+      trq->wakeups++;
+      spin_unlock_irqrestore(&trq->lock, rqf);
       woke++;
       continue;
     }
@@ -3237,6 +3519,8 @@ int64_t task_futex_wait(uint32_t *uaddr, uint32_t expected) {
   struct task *current = current_task_local();
   uint32_t value;
   uint64_t flags;
+  uint64_t rq_flags;
+  struct run_queue *rq;
 
   if (uaddr == NULL || ((uintptr_t)uaddr & 3U) != 0)
     return -EINVAL;
@@ -3264,10 +3548,12 @@ int64_t task_futex_wait(uint32_t *uaddr, uint32_t expected) {
   current->futex_mm = current->mm;
   current->futex_next = futex_waiters;
   futex_waiters = current;
+  rq = rq_local();
+  rq_flags = spin_lock_irqsave(&rq->lock);
   current->state = TASK_BLOCKED;
-  spin_unlock_irqrestore(&sched_lock, flags);
-
-  schedule();
+  spin_unlock(&sched_lock);
+  /* Hold the local runqueue lock until we switch away. */
+  schedule_locked(rq_flags, rq);
 
   flags = spin_lock_irqsave(&sched_lock);
   if (current->futex_uaddr != NULL) {

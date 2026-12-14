@@ -48,7 +48,7 @@ tagged.
 | Hardening | partial (this branch) | stack canary; kernel task stacks mapped with an unmapped guard page in a dedicated VA range; kernel image W^X enforced/checked (`paging_enforce_kernel_wx`); ao loader section protections kept; user-copy audit script + dhcp/copy_user_string fixes; Limine HHDM still not fully rewritten |
 | Demand paging / file mmap | done for private file mappings, merged into dev; shared writes still rejected | `0.5/page-cache` |
 | POSIX gaps | partial: rename/renameat (ramfs, ext2, FAT32), truncate/ftruncate, real stat dev/ino, symlink/readlink/lstat (ramfs + ext2; FAT32 returns EOPNOTSUPP), getdents d_type/cookie round-trip for partial reads; mutation-stable dir cookies and fsync metadata/writeback semantics still open | `0.5/posix-fs`, `0.5/symlink` |
-| SMP per-CPU work | not started | runqueues, migration, lock audit |
+| SMP per-CPU work | partial | per-CPU runqueues/locks, wake-time balancing, per-CPU counters, task deferred reap, lock-order doc; cross-CPU stealing and broader lock assertions remain |
 | Wayland window manager | blocked: protocol/focus/key routing work, but frames after the first PAGE_FLIP are not visible; branches not merged | `0.5/wayland-wm` |
 | Toybox test mode | done, merged: applet subset green; dash loses an mmap heap page under repeated command substitution (open POSIX defect) | `0.5/toybox` |
 | Soak workflow | workflow and in-guest workload added; full 3-hour gate run pending | `0.5/soak`: `user/soak.c`, `tools/soak.sh`, `.github/workflows/soak.yml`, `Documentation/soak.md` |
@@ -138,11 +138,15 @@ Mounted at `/sys/kernel/debug`, read-only:
 - [ ] Demand paging and file-backed `mmap` work under pressure; `msync`
       flushes; allocation failure returns `-ENOMEM` without a panic.
 - [ ] SMP: per-CPU runqueues, workqueue, deferred free, lock audit; four-CPU
-      stress run shows no lockups and no lost wakeups.
+      stress run shows no lockups and no lost wakeups. Per-CPU runqueues,
+      wake-time balancing, per-CPU scheduler counters and task-stack deferred
+      reap are in progress; cross-CPU work stealing and broader lock
+      assertions remain.
 - [ ] POSIX: `rename`, `truncate`, `symlink`/`readlink`, stable directory
       offsets, `fsync` and metadata after writeback.
 - [ ] Debugfs exposes memory, scheduler, block, network, module and
-      page-cache state; lock state remains to be added. Merged into `dev`.
+      page-cache state; core scheduler lock counters are exposed, but full
+      held-lock/owner tracking remains to be added. Merged into `dev`.
 - [ ] Security: process capabilities, file-cap side table, rlimits and
       stack protector are merged. This branch adds real unmapped kernel-stack
       guard pages (dedicated VA mapping), kernel-image W^X enforcement/check,

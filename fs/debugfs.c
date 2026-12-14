@@ -21,6 +21,7 @@
 #include <atto/printk.h>
 #include <atto/sched.h>
 #include <atto/slab.h>
+#include <atto/smp.h>
 #include <atto/string.h>
 #include <atto/vfs.h>
 #include <atto/workqueue.h>
@@ -143,6 +144,24 @@ static void text_format_mac(struct text *text,
   }
 }
 
+static void render_locks(struct text *text) {
+  struct sched_lock_stat stats[32];
+  size_t count;
+  size_t index;
+
+  count = sched_lock_stats(stats, 32);
+  text_put(text, "name acquisitions contentions\n");
+  for (index = 0; index < count; index++) {
+    text_put(text, "name=");
+    text_put(text, stats[index].name != NULL ? stats[index].name : "?");
+    text_put(text, " acquisitions=");
+    text_u64(text, stats[index].acquisitions);
+    text_put(text, " contentions=");
+    text_u64(text, stats[index].contentions);
+    text_put(text, "\n");
+  }
+}
+
 static void render_memory(struct text *text, bool free_only) {
   struct phys_stats stats;
 
@@ -156,8 +175,26 @@ static void render_memory(struct text *text, bool free_only) {
 
 static void render_scheduler(struct text *text) {
   struct task_info *tasks;
+  struct sched_cpu_stats cpu_stats[MAX_CPUS];
+  size_t cpu_count;
   size_t count;
   size_t index;
+
+  cpu_count = sched_cpu_stats(cpu_stats, MAX_CPUS);
+  text_put(text, "cpu depth switches wakeups migrations\n");
+  for (index = 0; index < cpu_count; index++) {
+    text_put(text, "cpu=");
+    text_u32(text, cpu_stats[index].cpu);
+    text_put(text, " depth=");
+    text_u32(text, cpu_stats[index].depth);
+    text_put(text, " switches=");
+    text_u64(text, cpu_stats[index].switches);
+    text_put(text, " wakeups=");
+    text_u64(text, cpu_stats[index].wakeups);
+    text_put(text, " migrations=");
+    text_u64(text, cpu_stats[index].migrations);
+    text_put(text, "\n");
+  }
 
   tasks = kmalloc(sizeof(*tasks) * DEBUG_MAX_TASKS);
   if (tasks == NULL) {
@@ -305,6 +342,9 @@ static int debug_render(struct debug_node *info, char *buffer,
   case DEBUGFS_PAGE_CACHE_STATS:
     render_page_cache(&text);
     break;
+  case DEBUGFS_LOCKS_STATE:
+    render_locks(&text);
+    break;
   default:
     return -EISDIR;
   }
@@ -326,7 +366,7 @@ static struct vfs_node *debug_node_create(enum debugfs_kind kind,
   type = (kind == DEBUGFS_ROOT || kind == DEBUGFS_MEMORY_DIR ||
           kind == DEBUGFS_SCHEDULER_DIR || kind == DEBUGFS_BLOCK_DIR ||
           kind == DEBUGFS_NETWORK_DIR || kind == DEBUGFS_MODULES_DIR ||
-          kind == DEBUGFS_PAGE_CACHE_DIR)
+          kind == DEBUGFS_PAGE_CACHE_DIR || kind == DEBUGFS_LOCKS_DIR)
              ? VFS_DIR
              : VFS_FILE;
 
@@ -458,6 +498,9 @@ static int debug_readdir(struct vfs_node *dir, size_t index, char *name,
     case 5:
       entry = "page-cache";
       break;
+    case 6:
+      entry = "locks";
+      break;
     default:
       return -ENOENT;
     }
@@ -509,6 +552,14 @@ static int debug_readdir(struct vfs_node *dir, size_t index, char *name,
   case DEBUGFS_PAGE_CACHE_DIR:
     if (index == 0) {
       entry = "stats";
+      entry_type = VFS_FILE;
+    } else {
+      return -ENOENT;
+    }
+    break;
+  case DEBUGFS_LOCKS_DIR:
+    if (index == 0) {
+      entry = "state";
       entry_type = VFS_FILE;
     } else {
       return -ENOENT;
