@@ -173,6 +173,9 @@ static int proc_render(struct proc_node *info, char *buffer, size_t capacity) {
     text_kv(&text, "Evictions", stats.evictions);
     text_kv(&text, "Flushes", stats.flushes);
     text_kv(&text, "Readahead", stats.readahead);
+    text_kv(&text, "Dirty", stats.dirty);
+    text_kv(&text, "Writebacks", stats.writebacks);
+    text_kv(&text, "WritebackErrors", stats.writeback_errors);
     break;
   }
   default:

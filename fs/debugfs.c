@@ -275,6 +275,9 @@ static void render_page_cache(struct text *text) {
   text_kv_u64(text, "evictions", stats.evictions);
   text_kv_u64(text, "flushes", stats.flushes);
   text_kv_u64(text, "readahead", stats.readahead);
+  text_kv_u64(text, "dirty", stats.dirty);
+  text_kv_u64(text, "writebacks", stats.writebacks);
+  text_kv_u64(text, "writeback_errors", stats.writeback_errors);
   text_kv_u64(text, "work_pending", workqueue_pending());
   text_kv_u64(text, "work_processed", workqueue_processed());
 }

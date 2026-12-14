@@ -425,6 +425,8 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: workqueue disabled\n");
   else if (!workqueue_selftest())
     printk("atto: workqueue self-test FAILED\n");
+  else
+    page_cache_kernel_start_writeback();
   printk("atto: smp init\n");
   if (lapic_available)
     smp_init(info);
@@ -439,6 +441,7 @@ void kernel_main(const struct boot_info *info) {
     smp_self_test();
     cpu_disable_interrupts();
     lapic_timer_stop();
+    (void)vfs_sync();
     printk("atto: halting\n");
     cpu_halt_forever();
   }
@@ -480,6 +483,7 @@ void kernel_main(const struct boot_info *info) {
     printk("atto: lapic unavailable\n");
   }
 
+  (void)vfs_sync();
   printk("atto: halting\n");
   cpu_halt_forever();
 }

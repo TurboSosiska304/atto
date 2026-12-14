@@ -5,6 +5,7 @@
 #include <atto/block.h>
 #include <atto/capability.h>
 #include <atto/errno.h>
+#include <atto/page_cache.h>
 #include <atto/slab.h>
 #include <atto/spinlock.h>
 #include <atto/string.h>
@@ -954,6 +955,9 @@ int vfs_readlink(const char *path, char *buffer, size_t size) {
 int vfs_sync(void) {
   struct vfs_mount *mount;
   int result = 0;
+
+  if (!page_cache_kernel_sync())
+    result = -EIO;
 
   for (mount = mounts; mount != NULL; mount = mount->next) {
     if (mount->root->ops == NULL || mount->root->ops->sync == NULL)

@@ -65,6 +65,9 @@ struct vfs_ops {
   int (*symlink)(struct vfs_node *dir, const char *name, const char *target);
   /** Read the target of a symbolic link node into \p buffer. */
   int (*readlink)(struct vfs_node *node, char *buffer, size_t size);
+  /** Write a cached page back to storage. \p size is valid bytes in page. */
+  int (*writepage)(struct vfs_node *node, uint64_t page_index, const void *data,
+                   size_t size);
   /** Name printed in /proc/mounts, for example "ext2" or "proc". */
   const char *fs_type;
 };
