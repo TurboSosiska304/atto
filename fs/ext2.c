@@ -133,6 +133,7 @@ struct ext2_node {
   uint32_t ino;
   struct vfs_node *vnode;
   struct ext2_node *next;
+  struct page_cache_readahead ra;
 };
 
 static struct ext2_node *node_cache;
@@ -1840,6 +1841,7 @@ static int ext2_cache_read(struct vfs_node *node, struct ext2_node *en,
     size_t chunk = ATTO_PAGE_SIZE - in_page;
     struct page_cache_page *page;
     const uint8_t *data;
+    struct ext2_load_context load = {.en = en, .inode = inode};
 
     if (chunk > size - done)
       chunk = size - done;
@@ -1847,7 +1849,6 @@ static int ext2_cache_read(struct vfs_node *node, struct ext2_node *en,
       break;
 
     {
-      struct ext2_load_context load = {.en = en, .inode = inode};
       int error = 0;
 
       page = page_cache_get_page(cache, node, page_index, ext2_cache_load,
@@ -1864,6 +1865,11 @@ static int ext2_cache_read(struct vfs_node *node, struct ext2_node *en,
     memcpy((uint8_t *)buffer + done, data + in_page, chunk);
     page_cache_put(cache, page);
     done += chunk;
+
+    page_cache_readahead(cache, node, page_index,
+                         ((uint64_t)inode->i_size + ATTO_PAGE_SIZE - 1) /
+                             ATTO_PAGE_SIZE,
+                         &en->ra, ext2_cache_load, &load);
   }
   return (int)done;
 }
@@ -2031,10 +2037,35 @@ static int ext2_read_op(struct vfs_node *node, void *buffer, size_t size,
   return result;
 }
 
+static int ext2_ensure_blocks(struct ext2_fs *fs, struct ext2_inode *inode,
+                              uint32_t ino, size_t size, size_t offset) {
+  size_t done = 0;
+
+  while (done < size) {
+    uint32_t lblock = (uint32_t)((offset + done) / fs->block_size);
+    size_t within = (size_t)((offset + done) % fs->block_size);
+    size_t chunk = fs->block_size - within;
+    uint32_t pblock = 0;
+    int result;
+
+    if (chunk > size - done)
+      chunk = size - done;
+    result = ext2_get_block(fs, inode, ino, lblock, true, &pblock);
+    if (result < 0)
+      return result;
+    if (pblock == 0)
+      return -EIO;
+    done += chunk;
+  }
+  return 0;
+}
+
 static int ext2_write_op(struct vfs_node *node, const void *buffer, size_t size,
                          size_t offset) {
   struct ext2_node *en = ext2_node_of(node);
   struct ext2_inode inode;
+  struct page_cache *cache;
+  size_t done = 0;
   int result;
 
   if (en == NULL)
@@ -2042,47 +2073,71 @@ static int ext2_write_op(struct vfs_node *node, const void *buffer, size_t size,
   result = ext2_read_inode(en->fs, en->ino, &inode);
   if (result < 0)
     return result;
+  if (size == 0)
+    return 0;
+
+  cache = page_cache_kernel();
+  if (cache == NULL) {
+    uint32_t now = time_now();
+    if (now != 0) {
+      inode.i_mtime = now;
+      inode.i_ctime = now;
+    }
+    result = ext2_inode_write(en->fs, &inode, en->ino, buffer, size, offset);
+    if (result >= 0)
+      node->size = inode.i_size;
+    return result;
+  }
+
+  result = ext2_ensure_blocks(en->fs, &inode, en->ino, size, offset);
+  if (result < 0)
+    return result;
+
+  while (done < size) {
+    size_t file_offset = offset + done;
+    uint64_t page_index = file_offset / ATTO_PAGE_SIZE;
+    size_t in_page = file_offset % ATTO_PAGE_SIZE;
+    size_t chunk = ATTO_PAGE_SIZE - in_page;
+    struct page_cache_page *page;
+    struct ext2_load_context load = {.en = en, .inode = &inode};
+    uint8_t *data;
+    int error = 0;
+
+    if (chunk > size - done)
+      chunk = size - done;
+
+    page = page_cache_get_page(cache, node, page_index, ext2_cache_load, &load,
+                               &error);
+    if (page == NULL) {
+      (void)page_cache_kernel_sync_owner(node);
+      return done > 0 ? (int)done : error;
+    }
+    data = page_cache_map(cache, page);
+    if (data == NULL) {
+      page_cache_put(cache, page);
+      (void)page_cache_kernel_sync_owner(node);
+      return done > 0 ? (int)done : -EIO;
+    }
+    memcpy(data + in_page, (const uint8_t *)buffer + done, chunk);
+    page_cache_mark_dirty(cache, page);
+    page_cache_put(cache, page);
+    done += chunk;
+  }
+
+  if ((uint64_t)offset + (uint64_t)size > inode.i_size)
+    inode.i_size = (uint32_t)(offset + size);
   {
     uint32_t now = time_now();
-
     if (now != 0) {
       inode.i_mtime = now;
       inode.i_ctime = now;
     }
   }
-  result = ext2_inode_write(en->fs, &inode, en->ino, buffer, size, offset);
-  if (result >= 0) {
-    struct page_cache *cache = page_cache_kernel();
-
-    node->size = inode.i_size;
-    if (cache != NULL) {
-      size_t done = 0;
-
-      while (done < size) {
-        size_t file_offset = offset + done;
-        uint64_t page_index = file_offset / ATTO_PAGE_SIZE;
-        size_t in_page = file_offset % ATTO_PAGE_SIZE;
-        size_t chunk = ATTO_PAGE_SIZE - in_page;
-        struct page_cache_page *page;
-        uint8_t *data;
-
-        if (chunk > size - done)
-          chunk = size - done;
-        page = page_cache_lookup(cache, node, page_index);
-        if (page != NULL) {
-          data = page_cache_map(cache, page);
-          if (data != NULL) {
-            memcpy(data + in_page, (const uint8_t *)buffer + done, chunk);
-            /* Writes are write-through, so the cached copy is clean. */
-            page->dirty = false;
-          }
-          page_cache_put(cache, page);
-        }
-        done += chunk;
-      }
-    }
-  }
-  return result;
+  result = ext2_write_inode(en->fs, en->ino, &inode);
+  if (result < 0)
+    return result;
+  node->size = inode.i_size;
+  return (int)size;
 }
 
 static int ext2_create_op(struct vfs_node *dir, const char *name,
@@ -2334,6 +2389,14 @@ static int ext2_unlink_op(struct vfs_node *dir, const char *name) {
                            &target_type);
   if (result < 0)
     return result;
+
+  {
+    struct ext2_node *cached = ext2_cache_find(fs, target_ino);
+    struct page_cache *cache = page_cache_kernel();
+
+    if (cached != NULL && cached->vnode != NULL && cache != NULL)
+      page_cache_drop_owner(cache, cached->vnode);
+  }
 
   result = ext2_free_inode_blocks(fs, &inode, target_ino);
   if (result < 0)
@@ -2655,6 +2718,7 @@ static int ext2_rename_op(struct vfs_node *old_dir, const char *old_name,
 static int ext2_truncate_op(struct vfs_node *node, uint64_t size) {
   struct ext2_node *en = ext2_node_of(node);
   struct ext2_inode inode;
+  struct page_cache *cache;
   int result;
 
   if (en == NULL)
@@ -2664,6 +2728,7 @@ static int ext2_truncate_op(struct vfs_node *node, uint64_t size) {
   if (size > UINT32_MAX)
     return -ENOSPC;
 
+  (void)page_cache_kernel_sync_owner(node);
   result = ext2_read_inode(en->fs, en->ino, &inode);
   if (result < 0)
     return result;
@@ -2671,8 +2736,14 @@ static int ext2_truncate_op(struct vfs_node *node, uint64_t size) {
     return -EISDIR;
 
   result = ext2_truncate_inode(en->fs, &inode, en->ino, (uint32_t)size);
-  if (result == 0)
+  if (result == 0) {
     node->size = inode.i_size;
+    cache = page_cache_kernel();
+    if (cache != NULL) {
+      uint64_t first = (uint64_t)size / ATTO_PAGE_SIZE;
+      page_cache_drop_owner_from(cache, node, first);
+    }
+  }
   return result;
 }
 
@@ -2711,6 +2782,33 @@ static bool ext2_stat_op(struct vfs_node *node, struct atto_stat *result) {
   return true;
 }
 
+static int ext2_writepage_op(struct vfs_node *node, uint64_t page_index,
+                             const void *data, size_t size) {
+  struct ext2_node *en = ext2_node_of(node);
+  struct ext2_inode inode;
+  size_t offset;
+  uint64_t file_size;
+  int result;
+
+  if (en == NULL || data == NULL)
+    return -EINVAL;
+  result = ext2_read_inode(en->fs, en->ino, &inode);
+  if (result < 0)
+    return result;
+  file_size = inode.i_size;
+  offset = (size_t)(page_index * ATTO_PAGE_SIZE);
+  if ((uint64_t)offset >= file_size)
+    return 0;
+  if ((uint64_t)offset + size > file_size)
+    size = (size_t)(file_size - (uint64_t)offset);
+  if (size == 0)
+    return 0;
+  result = ext2_inode_write(en->fs, &inode, en->ino, data, size, offset);
+  if (result < 0)
+    return result;
+  return (int)size;
+}
+
 static void ext2_destroy_op(struct vfs_node *node) {
   struct ext2_node *en = ext2_node_of(node);
 
@@ -2719,8 +2817,10 @@ static void ext2_destroy_op(struct vfs_node *node) {
   {
     struct page_cache *cache = page_cache_kernel();
 
-    if (cache != NULL)
-      page_cache_invalidate_owner(cache, node);
+    if (cache != NULL) {
+      (void)page_cache_kernel_sync_owner(node);
+      page_cache_drop_owner(cache, node);
+    }
   }
   /* Remove from cache if still present. */
   ext2_cache_remove(en->fs, en->ino);
@@ -2734,6 +2834,9 @@ static int ext2_sync_op(struct vfs_node *node) {
   if (en == NULL)
     return -EINVAL;
 
+  result = page_cache_kernel_sync_owner(node) ? 0 : -EIO;
+  if (result < 0)
+    return result;
   result = ext2_write_groups(en->fs);
   if (result < 0)
     return result;
@@ -2755,6 +2858,7 @@ static const struct vfs_ops ext2_ops = {
     .readdir = ext2_readdir_op,
     .symlink = ext2_symlink_op,
     .readlink = ext2_readlink_op,
+    .writepage = ext2_writepage_op,
 };
 
 static int ext2_load_super(struct ext2_fs *fs) {

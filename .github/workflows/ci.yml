@@ -254,6 +254,9 @@ jobs:
       - name: Page cache check
         run: ./tools/page-cache-check.sh build/x86_64-debug/atto.iso
 
+      - name: FAT32 writeback check
+        run: ./tools/fat32-writeback-check.sh build/x86_64-debug/atto.iso
+
       - name: debugfs check
         run: ./tools/debugfs-check.sh build/x86_64-debug/atto.iso
 

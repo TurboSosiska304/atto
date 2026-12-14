@@ -12,6 +12,7 @@
 #include <atto/gdt.h>
 #include <atto/lapic.h>
 #include <atto/net.h>
+#include <atto/page_cache.h>
 #include <atto/page_ref.h>
 #include <atto/paging.h>
 #include <atto/phys.h>
@@ -640,6 +641,8 @@ static int64_t syscall_close(uint64_t fd) {
     return -EBADF;
   if (file->type == FILE_SOCKET && file->socket != NULL)
     (void)net_socket_close(file->socket);
+  if (file->type == FILE_VFS && file->node != NULL)
+    (void)page_cache_kernel_sync_owner(file->node);
 
   return task_close_file((int)fd);
 }

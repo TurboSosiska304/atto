@@ -111,6 +111,7 @@ static void entry_release(struct page_cache *cache, int slot) {
   entry->phys = 0;
   entry->refs = 0;
   entry->dirty = false;
+  entry->dirty_seq = 0;
   entry->valid = false;
   entry->hash_next = PAGE_CACHE_NO_ENTRY;
   entry->lru_prev = PAGE_CACHE_NO_ENTRY;
@@ -154,6 +155,16 @@ static bool evict_one(struct page_cache *cache) {
   return false;
 }
 
+void page_cache_set_writeback(struct page_cache *cache,
+                              page_cache_write_fn write, void *context) {
+  if (cache == NULL)
+    return;
+  spin_lock(&page_cache_lock);
+  cache->writeback = write;
+  cache->writeback_context = context;
+  spin_unlock(&page_cache_lock);
+}
+
 bool page_cache_init(struct page_cache *cache, struct page_cache_page *entries,
                      size_t capacity, int *buckets, size_t bucket_count,
                      const struct page_cache_ops *ops, void *context) {
@@ -178,6 +189,12 @@ bool page_cache_init(struct page_cache *cache, struct page_cache_page *entries,
   cache->stats.insertions = 0;
   cache->stats.evictions = 0;
   cache->stats.flushes = 0;
+  cache->stats.readahead = 0;
+  cache->stats.writebacks = 0;
+  cache->stats.writeback_errors = 0;
+  cache->stats.dirty = 0;
+  cache->writeback = NULL;
+  cache->writeback_context = NULL;
 
   for (index = 0; index < bucket_count; index++)
     buckets[index] = PAGE_CACHE_NO_ENTRY;
@@ -191,6 +208,7 @@ bool page_cache_init(struct page_cache *cache, struct page_cache_page *entries,
     entry->refs = 0;
     entry->valid = false;
     entry->dirty = false;
+    entry->dirty_seq = 0;
     entry->hash_next = PAGE_CACHE_NO_ENTRY;
     entry->lru_prev = PAGE_CACHE_NO_ENTRY;
     entry->lru_next = PAGE_CACHE_NO_ENTRY;
@@ -287,6 +305,75 @@ struct page_cache_page *page_cache_get_page(
   return page;
 }
 
+static int find_dirty_victim(struct page_cache *cache) {
+  int slot = cache->lru_tail;
+
+  while (slot != PAGE_CACHE_NO_ENTRY) {
+    struct page_cache_page *entry = &cache->entries[slot];
+
+    if (entry->refs == 0 && entry->dirty)
+      return slot;
+    slot = entry->lru_prev;
+  }
+  return PAGE_CACHE_NO_ENTRY;
+}
+
+static bool writeback_slot(struct page_cache *cache, int slot) {
+  struct page_cache_page *entry = &cache->entries[slot];
+  page_cache_write_fn write;
+  void *context;
+  const void *owner;
+  uint64_t index;
+  uint32_t dirty_seq;
+  void *data;
+  bool ok;
+
+  if (!entry->valid || !entry->dirty || entry->refs != 0)
+    return false;
+  write = cache->writeback;
+  context = cache->writeback_context;
+  if (write == NULL)
+    return false;
+  entry->refs++;
+  owner = entry->owner;
+  index = entry->index;
+  dirty_seq = entry->dirty_seq;
+  data = cache->ops->map(cache->context, entry->phys);
+  spin_unlock(&page_cache_lock);
+
+  ok = (data != NULL && write(context, owner, index, data, ATTO_PAGE_SIZE));
+
+  spin_lock(&page_cache_lock);
+  entry = &cache->entries[slot];
+  if (entry->refs > 0)
+    entry->refs--;
+  if (ok && entry->valid && entry->owner == owner && entry->index == index &&
+      entry->dirty && entry->dirty_seq == dirty_seq) {
+    entry->dirty = false;
+    if (cache->stats.dirty > 0)
+      cache->stats.dirty--;
+    cache->stats.flushes++;
+    cache->stats.writebacks++;
+  } else if (!ok) {
+    cache->stats.writeback_errors++;
+  }
+  return ok;
+}
+
+static bool reclaim_one(struct page_cache *cache) {
+  int slot;
+
+  if (evict_one(cache))
+    return true;
+
+  slot = find_dirty_victim(cache);
+  if (slot == PAGE_CACHE_NO_ENTRY)
+    return false;
+  if (!writeback_slot(cache, slot))
+    return false;
+  return evict_one(cache);
+}
+
 struct page_cache_page *page_cache_insert(struct page_cache *cache,
                                           const void *owner, uint64_t index,
                                           uint64_t phys, bool dirty,
@@ -313,7 +400,7 @@ struct page_cache_page *page_cache_insert(struct page_cache *cache,
 
   slot = take_free_slot(cache);
   if (slot == PAGE_CACHE_NO_ENTRY) {
-    if (!evict_one(cache) ||
+    if (!reclaim_one(cache) ||
         (slot = take_free_slot(cache)) == PAGE_CACHE_NO_ENTRY) {
       spin_unlock(&page_cache_lock);
       return NULL;
@@ -331,6 +418,8 @@ struct page_cache_page *page_cache_insert(struct page_cache *cache,
   hash_insert(cache, slot);
   lru_push_head(cache, slot);
   cache->stats.insertions++;
+  if (dirty)
+    cache->stats.dirty++;
   if (inserted != NULL)
     *inserted = true;
   spin_unlock(&page_cache_lock);
@@ -344,6 +433,22 @@ void page_cache_put(struct page_cache *cache, struct page_cache_page *page) {
   spin_lock(&page_cache_lock);
   if (page->refs > 0)
     page->refs--;
+  spin_unlock(&page_cache_lock);
+}
+
+void page_cache_mark_dirty(struct page_cache *cache,
+                           struct page_cache_page *page) {
+  if (cache == NULL || page == NULL)
+    return;
+
+  spin_lock(&page_cache_lock);
+  if (page->valid) {
+    page->dirty_seq++;
+    if (!page->dirty) {
+      page->dirty = true;
+      cache->stats.dirty++;
+    }
+  }
   spin_unlock(&page_cache_lock);
 }
 
@@ -402,6 +507,119 @@ size_t page_cache_invalidate_owner(struct page_cache *cache,
   return removed;
 }
 
+size_t page_cache_drop_owner(struct page_cache *cache, const void *owner) {
+  size_t removed = 0;
+  size_t index;
+
+  if (cache == NULL || owner == NULL)
+    return 0;
+
+  spin_lock(&page_cache_lock);
+  for (index = 0; index < cache->capacity; index++) {
+    struct page_cache_page *entry = &cache->entries[index];
+    uint64_t phys;
+
+    if (!entry->valid || entry->owner != owner || entry->refs != 0)
+      continue;
+    phys = entry->phys;
+    if (entry->dirty && cache->stats.dirty > 0)
+      cache->stats.dirty--;
+    hash_unlink(cache, (int)index);
+    lru_unlink(cache, (int)index);
+    entry_release(cache, (int)index);
+    removed++;
+    if (cache->ops->free != NULL)
+      cache->ops->free(cache->context, phys);
+  }
+  spin_unlock(&page_cache_lock);
+  return removed;
+}
+
+size_t page_cache_drop_owner_from(struct page_cache *cache, const void *owner,
+                                  uint64_t first_page) {
+  size_t removed = 0;
+  size_t index;
+
+  if (cache == NULL || owner == NULL)
+    return 0;
+
+  spin_lock(&page_cache_lock);
+  for (index = 0; index < cache->capacity; index++) {
+    struct page_cache_page *entry = &cache->entries[index];
+    uint64_t phys;
+
+    if (!entry->valid || entry->owner != owner || entry->refs != 0 ||
+        entry->index < first_page)
+      continue;
+    phys = entry->phys;
+    if (entry->dirty && cache->stats.dirty > 0)
+      cache->stats.dirty--;
+    hash_unlink(cache, (int)index);
+    lru_unlink(cache, (int)index);
+    entry_release(cache, (int)index);
+    removed++;
+    if (cache->ops->free != NULL)
+      cache->ops->free(cache->context, phys);
+  }
+  spin_unlock(&page_cache_lock);
+  return removed;
+}
+
+void page_cache_readahead(struct page_cache *cache, const void *owner,
+                          uint64_t page_index, uint64_t file_pages,
+                          struct page_cache_readahead *state,
+                          int (*load)(void *context, const void *owner,
+                                      uint64_t index, void *page),
+                          void *context) {
+  uint32_t window;
+  uint64_t index;
+
+  if (cache == NULL || owner == NULL || state == NULL || load == NULL)
+    return;
+
+  if (!state->valid) {
+    state->last_page = page_index;
+    state->window = 0;
+    state->valid = true;
+    return;
+  }
+  if (page_index == state->last_page)
+    return;
+  if (page_index != state->last_page + 1) {
+    state->last_page = page_index;
+    state->window = 0;
+    return;
+  }
+
+  if (state->window == 0)
+    state->window = 1;
+  else if (state->window < PAGE_CACHE_RA_MAX)
+    state->window *= 2;
+  state->last_page = page_index;
+  window = state->window;
+
+  for (index = 1; index <= window; index++) {
+    uint64_t target = page_index + index;
+    struct page_cache_page *page;
+    int slot;
+
+    if (target >= file_pages)
+      break;
+    spin_lock(&page_cache_lock);
+    slot = find_slot(cache, owner, target);
+    spin_unlock(&page_cache_lock);
+    if (slot != PAGE_CACHE_NO_ENTRY)
+      continue;
+    page = page_cache_get_page(cache, owner, target, load, context, NULL);
+    if (page == NULL)
+      break;
+    page_cache_put(cache, page);
+    spin_lock(&page_cache_lock);
+    cache->stats.readahead++;
+    spin_unlock(&page_cache_lock);
+  }
+}
+
 bool page_cache_flush(struct page_cache *cache,
                       bool (*write)(void *context, const void *owner,
                                     uint64_t index, void *data, size_t size),
@@ -414,6 +632,9 @@ bool page_cache_flush(struct page_cache *cache,
 
   for (index = 0; index < cache->capacity; index++) {
     struct page_cache_page *entry;
+    const void *owner;
+    uint64_t page_index;
+    uint32_t dirty_seq;
     void *data;
 
     spin_lock(&page_cache_lock);
@@ -423,22 +644,90 @@ bool page_cache_flush(struct page_cache *cache,
       continue;
     }
     entry->refs++;
+    owner = entry->owner;
+    page_index = entry->index;
+    dirty_seq = entry->dirty_seq;
     data = cache->ops->map(cache->context, entry->phys);
     spin_unlock(&page_cache_lock);
 
     if (data == NULL ||
-        !write(context, entry->owner, entry->index, data, ATTO_PAGE_SIZE)) {
+        !write(context, owner, page_index, data, ATTO_PAGE_SIZE)) {
       ok = false;
       spin_lock(&page_cache_lock);
-      entry->refs--;
+      if (entry->refs > 0)
+        entry->refs--;
+      cache->stats.writeback_errors++;
       spin_unlock(&page_cache_lock);
       continue;
     }
 
     spin_lock(&page_cache_lock);
-    entry->dirty = false;
-    entry->refs--;
-    cache->stats.flushes++;
+    if (entry->refs > 0)
+      entry->refs--;
+    if (entry->valid && entry->owner == owner && entry->index == page_index &&
+        entry->dirty && entry->dirty_seq == dirty_seq) {
+      entry->dirty = false;
+      if (cache->stats.dirty > 0)
+        cache->stats.dirty--;
+      cache->stats.flushes++;
+      cache->stats.writebacks++;
+    }
+    spin_unlock(&page_cache_lock);
+  }
+  return ok;
+}
+
+bool page_cache_flush_owner(struct page_cache *cache, const void *owner,
+                            bool (*write)(void *context, const void *owner,
+                                          uint64_t index, void *data,
+                                          size_t size),
+                            void *context) {
+  size_t index;
+  bool ok = true;
+
+  if (cache == NULL || owner == NULL || write == NULL)
+    return false;
+
+  for (index = 0; index < cache->capacity; index++) {
+    struct page_cache_page *entry;
+    uint64_t page_index;
+    uint32_t dirty_seq;
+    void *data;
+
+    spin_lock(&page_cache_lock);
+    entry = &cache->entries[index];
+    if (!entry->valid || !entry->dirty || entry->owner != owner) {
+      spin_unlock(&page_cache_lock);
+      continue;
+    }
+    entry->refs++;
+    page_index = entry->index;
+    dirty_seq = entry->dirty_seq;
+    data = cache->ops->map(cache->context, entry->phys);
+    spin_unlock(&page_cache_lock);
+
+    if (data == NULL ||
+        !write(context, owner, page_index, data, ATTO_PAGE_SIZE)) {
+      ok = false;
+      spin_lock(&page_cache_lock);
+      if (entry->refs > 0)
+        entry->refs--;
+      cache->stats.writeback_errors++;
+      spin_unlock(&page_cache_lock);
+      continue;
+    }
+
+    spin_lock(&page_cache_lock);
+    if (entry->refs > 0)
+      entry->refs--;
+    if (entry->valid && entry->owner == owner && entry->index == page_index &&
+        entry->dirty && entry->dirty_seq == dirty_seq) {
+      entry->dirty = false;
+      if (cache->stats.dirty > 0)
+        cache->stats.dirty--;
+      cache->stats.flushes++;
+      cache->stats.writebacks++;
+    }
     spin_unlock(&page_cache_lock);
   }
   return ok;

@@ -37,6 +37,7 @@ struct iso9660_node {
   uint32_t uid;
   uint32_t gid;
   bool is_dir;
+  struct page_cache_readahead ra;
 };
 
 static const struct vfs_ops iso9660_ops;
@@ -341,6 +342,11 @@ static int iso9660_read_op(struct vfs_node *node, void *buffer, size_t size,
     memcpy((uint8_t *)buffer + done, data + in_page, chunk);
     page_cache_put(cache, page);
     done += chunk;
+
+    page_cache_readahead(cache, node, page_index,
+                         ((uint64_t)in->data_len + ATTO_PAGE_SIZE - 1) /
+                             ATTO_PAGE_SIZE,
+                         &in->ra, iso9660_cache_load, in);
   }
   return (int)done;
 }

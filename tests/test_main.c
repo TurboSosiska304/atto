@@ -140,6 +140,7 @@ void test_page_cache_invalidate_owner(void);
 void test_page_cache_invalidate_dirty(void);
 void test_page_cache_get_page(void);
 void test_page_cache_duplicate_insert(void);
+void test_page_cache_readahead(void);
 void test_aslr_prng_deterministic(void);
 void test_aslr_prng_nonzero(void);
 void test_aslr_layout_aligned_and_in_range(void);

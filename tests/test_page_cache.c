@@ -340,3 +340,66 @@ void test_page_cache_duplicate_insert(void) {
   free((void *)(uintptr_t)second);
   teardown(&cache);
 }
+
+static int fake_load_seq(void *context, const void *owner, uint64_t index,
+                         void *page) {
+  int *calls = context;
+
+  (void)owner;
+  (*calls)++;
+  memset(page, (int)(index + 1), 4096);
+  return 0;
+}
+
+void test_page_cache_readahead(void) {
+  struct page_cache cache;
+  struct page_cache_page entries[8];
+  int buckets[8];
+  int owner = 11;
+  int calls = 0;
+  struct page_cache_readahead ra = {0};
+  struct page_cache_page *page;
+  struct page_cache_stats stats;
+  uint8_t *data;
+
+  fake_frees = 0;
+  fake_writes = 0;
+  memset(fake_written, 0, sizeof(fake_written));
+  TEST_ASSERT(page_cache_init(&cache, entries, 8, buckets, 8, &fake_ops, NULL));
+
+  page = page_cache_get_page(&cache, &owner, 0, fake_load_seq, &calls, NULL);
+  TEST_ASSERT(page != NULL);
+  page_cache_put(&cache, page);
+  TEST_ASSERT_EQ_INT(1, calls);
+
+  page_cache_readahead(&cache, &owner, 0, 4, &ra, fake_load_seq, &calls);
+  TEST_ASSERT_EQ_INT(1, calls);
+
+  page_cache_readahead(&cache, &owner, 1, 4, &ra, fake_load_seq, &calls);
+  TEST_ASSERT_EQ_INT(2, calls);
+
+  page = page_cache_lookup(&cache, &owner, 2);
+  TEST_ASSERT(page != NULL);
+  data = page_cache_map(&cache, page);
+  TEST_ASSERT(data != NULL);
+  TEST_ASSERT_EQ_UINT(3, data[0]);
+  page_cache_put(&cache, page);
+
+  page_cache_readahead(&cache, &owner, 2, 4, &ra, fake_load_seq, &calls);
+  TEST_ASSERT_EQ_INT(4, calls);
+
+  page = page_cache_lookup(&cache, &owner, 3);
+  TEST_ASSERT(page != NULL);
+  page_cache_put(&cache, page);
+
+  page_cache_get_stats(&cache, &stats);
+  TEST_ASSERT(stats.readahead >= 3);
+
+  /* EOF: do not read beyond file_pages. */
+  page_cache_readahead(&cache, &owner, 3, 4, &ra, fake_load_seq, &calls);
+  TEST_ASSERT_EQ_INT(4, calls);
+
+  /* Non-sequential resets window. */
+  page_cache_readahead(&cache, &owner, 0, 4, &ra, fake_load_seq, &calls);
+  TEST_ASSERT_EQ_INT(4, calls);
+}

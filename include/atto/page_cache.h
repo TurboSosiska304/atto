@@ -26,6 +26,7 @@ struct page_cache_page {
   uint64_t index;
   uint64_t phys;
   uint32_t refs;
+  uint32_t dirty_seq;
   bool valid;
   bool dirty;
   int hash_next;
@@ -52,7 +53,22 @@ struct page_cache_stats {
   uint64_t insertions;
   uint64_t evictions;
   uint64_t flushes;
+  uint64_t readahead;
+  uint64_t writebacks;
+  uint64_t writeback_errors;
+  uint64_t dirty;
 };
+
+struct page_cache_readahead {
+  uint64_t last_page;
+  uint32_t window;
+  bool valid;
+};
+
+#define PAGE_CACHE_RA_MAX 4
+
+typedef bool (*page_cache_write_fn)(void *context, const void *owner,
+                                    uint64_t index, void *data, size_t size);
 
 struct page_cache {
   struct page_cache_page *entries;
@@ -66,6 +82,8 @@ struct page_cache {
   int lru_tail;
   size_t count;
   struct page_cache_stats stats;
+  page_cache_write_fn writeback;
+  void *writeback_context;
 };
 
 /**
@@ -82,6 +100,9 @@ struct page_cache {
 bool page_cache_init(struct page_cache *cache, struct page_cache_page *entries,
                      size_t capacity, int *buckets, size_t bucket_count,
                      const struct page_cache_ops *ops, void *context);
+
+void page_cache_set_writeback(struct page_cache *cache,
+                              page_cache_write_fn write, void *context);
 
 /**
  * Find a page and pin it.
@@ -120,12 +141,27 @@ struct page_cache_page *page_cache_insert(struct page_cache *cache,
 /** Drop a pin. The entry becomes evictable when the last pin goes away. */
 void page_cache_put(struct page_cache *cache, struct page_cache_page *page);
 
+/** Mark a pinned page dirty. */
+void page_cache_mark_dirty(struct page_cache *cache,
+                           struct page_cache_page *page);
+
 /** Remove an unpinned page and free its physical page. */
 bool page_cache_invalidate(struct page_cache *cache, const void *owner,
                            uint64_t index);
 
 /** Remove every unpinned page of \p owner. \returns the number removed. */
 size_t page_cache_invalidate_owner(struct page_cache *cache, const void *owner);
+
+/** Remove every unpinned page of \p owner, including dirty pages. */
+size_t page_cache_drop_owner(struct page_cache *cache, const void *owner);
+
+/**
+ * Remove unpinned pages of \p owner with index >= \p first_page.
+ *
+ * Dirty pages in the range are discarded. Used when a file is truncated.
+ */
+size_t page_cache_drop_owner_from(struct page_cache *cache, const void *owner,
+                                  uint64_t first_page);
 
 /**
  * Write back dirty pages.
@@ -137,6 +173,17 @@ bool page_cache_flush(struct page_cache *cache,
                       bool (*write)(void *context, const void *owner,
                                     uint64_t index, void *data, size_t size),
                       void *context);
+
+/**
+ * Write back dirty pages belonging to \p owner.
+ *
+ * \returns false if a callback failed; the page stays dirty in that case.
+ */
+bool page_cache_flush_owner(struct page_cache *cache, const void *owner,
+                            bool (*write)(void *context, const void *owner,
+                                          uint64_t index, void *data,
+                                          size_t size),
+                            void *context);
 
 /** Physical address of a pinned page. */
 uint64_t page_cache_phys(const struct page_cache_page *page);
@@ -152,6 +199,13 @@ size_t page_cache_count(struct page_cache *cache);
 void page_cache_get_stats(struct page_cache *cache,
                           struct page_cache_stats *stats);
 
+void page_cache_readahead(struct page_cache *cache, const void *owner,
+                          uint64_t page_index, uint64_t file_pages,
+                          struct page_cache_readahead *state,
+                          int (*load)(void *context, const void *owner,
+                                      uint64_t index, void *page),
+                          void *context);
+
 /**
  * Initialise the kernel's global cache.
  *
@@ -163,3 +217,12 @@ bool page_cache_kernel_init(void);
 
 /** The global cache, or NULL before page_cache_kernel_init(). */
 struct page_cache *page_cache_kernel(void);
+
+/** Flush all dirty pages in the kernel cache. */
+bool page_cache_kernel_sync(void);
+
+/** Flush dirty pages belonging to \p owner in the kernel cache. */
+bool page_cache_kernel_sync_owner(const void *owner);
+
+/** Start periodic writeback on the kernel workqueue. */
+void page_cache_kernel_start_writeback(void);
