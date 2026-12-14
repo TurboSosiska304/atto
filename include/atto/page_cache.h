@@ -52,7 +52,16 @@ struct page_cache_stats {
   uint64_t insertions;
   uint64_t evictions;
   uint64_t flushes;
+  uint64_t readahead;
 };
+
+struct page_cache_readahead {
+  uint64_t last_page;
+  uint32_t window;
+  bool valid;
+};
+
+#define PAGE_CACHE_RA_MAX 4
 
 struct page_cache {
   struct page_cache_page *entries;
@@ -151,6 +160,13 @@ size_t page_cache_count(struct page_cache *cache);
 /** Snapshot the counters. */
 void page_cache_get_stats(struct page_cache *cache,
                           struct page_cache_stats *stats);
+
+void page_cache_readahead(struct page_cache *cache, const void *owner,
+                          uint64_t page_index, uint64_t file_pages,
+                          struct page_cache_readahead *state,
+                          int (*load)(void *context, const void *owner,
+                                      uint64_t index, void *page),
+                          void *context);
 
 /**
  * Initialise the kernel's global cache.

@@ -37,7 +37,7 @@ tagged.
 
 | Component | State | Branch / evidence |
 | --- | --- | --- |
-| Page cache core | done, merged into dev | `0.5/page-cache`: owner/index cache, pins, LRU eviction, dirty-page protection, flush callback, counters |
+| Page cache core | done, merged into dev; readahead core/counters added on `0.5/cache-writeback` (runtime wiring pending) | `0.5/page-cache`: owner/index cache, pins, LRU eviction, dirty-page protection, flush callback, counters; readahead API + host test + debugfs/proc counters |
 | ext2/FAT32/ISO9660 cache | done, merged into dev | all three read paths use `page_cache_get_page`; QEMU `page-cache-check`, `ext2-check`, `fat32-check`, `iso9660-check` |
 | Workqueue | done, merged into dev | one `kworker`, FIFO, boot self test |
 | Cache observability | done, merged into dev | `/proc/pagecache` and `/sys/kernel/debug/page-cache/stats` |
@@ -133,8 +133,11 @@ Mounted at `/sys/kernel/debug`, read-only:
 ## 0.5.0 gate
 
 - [ ] Page cache: core, ext2/FAT32/ISO9660, LRU reclaim, counters and
-      flush callback are merged into `dev`; readahead and the writeback
-      worker remain, and buffered/direct agreement needs a test.
+      flush callback are merged into `dev`. Readahead core/counters and host
+      test exist on `0.5/cache-writeback`, but runtime read-path wiring
+      regressed ext2 reads in QEMU and was reverted. Writeback worker and a
+      buffered/direct agreement test remain. ext2/FAT32 writes are
+      write-through (cached copies updated, pages kept clean).
 - [ ] Demand paging and file-backed `mmap` work under pressure; `msync`
       flushes; allocation failure returns `-ENOMEM` without a panic.
 - [ ] SMP: per-CPU runqueues, workqueue, deferred free, lock audit; four-CPU

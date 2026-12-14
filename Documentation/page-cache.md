@@ -26,17 +26,50 @@ pages and maps them through the direct map. Host tests provide `malloc`-backed
 pages, which is why the core has no dependency on the slab or the physical
 allocator.
 
-One global spinlock protects the hash chains, LRU list and reference counts.
-Map and free callbacks must not re-enter the same cache. `page_cache_flush()`
-maps a page and calls the write callback outside the lock.
+One global spinlock protects the hash chains, the LRU list and the reference
+counts. Map and free callbacks must not re-enter the same cache.
+`page_cache_flush()` maps a page and calls the write callback outside the
+lock.
+
+## Readahead
+
+The core has `page_cache_readahead()` and a per-owner readahead state
+(`struct page_cache_readahead`). It detects sequential access (consecutive
+page indices) and prefetches a bounded window of subsequent pages through the
+filesystem load callback. Prefetch stops at the file size and does not fail
+the caller's read.
+
+`Readahead` is exposed in `/proc/pagecache` and
+`/sys/kernel/debug/page-cache/stats`. Host coverage exists in
+`tests/test_page_cache.c`.
+
+Runtime wiring into the ext2/FAT32/ISO9660 read path is not merged in this
+worktree yet: an integration attempt regressed ext2 reads in QEMU and was
+reverted pending a safe hook point.
+
+## Writeback
+
+`page_cache_flush()` exists and can write dirty pages back through a
+filesystem callback. The kernel currently has no writeback worker, no dirty
+threshold/periodic trigger, and no dirty-page production path from normal
+file writes.
+
+ext2 and FAT32 file writes are still write-through: the write path updates
+the on-disk blocks and then updates any already-cached page copy in place.
+Cached pages are left clean. A sync/flush path therefore has no dirty
+file-data pages to write back for these filesystems today. This is
+intentional for coherency but means true buffered writeback is not wired.
 
 ## Not implemented yet
 
-- Read-ahead; the worker exists but nothing queues prefetches yet.
+- Runtime readahead wiring in ext2/FAT32/ISO9660 read paths.
+- Writeback worker (workqueue), dirty threshold/periodic flush, and dirty
+  writeback error accounting.
+- Buffered write caching for ext2/FAT32 (writes are write-through).
 - Per-owner or per-CPU locks; the global lock is a starting point.
-- Dirty-page throttling and writeback error tracking.
-- Partial-page reads: callers copy the requested range out of a full page.
-- Buffered versus direct read agreement is not tested yet.
+- Dirty-page throttling.
+- Buffered versus direct read agreement test beyond the current write-through
+  behavior.
 
 ## Integration plan
 
@@ -54,5 +87,6 @@ maps a page and calls the write callback outside the lock.
 
 The core, its kernel glue, host tests and ext2/FAT32/ISO9660 integration now
 exist on `0.5/page-cache`. `/proc/pagecache` and debugfs expose the counters,
-and `tools/page-cache-check.sh` proves hits on a real ext2 file. Readahead
-and demand paging are the next milestones.
+and `tools/page-cache-check.sh` proves hits on a real ext2 file. Demand
+paging is done for private file mappings. Readahead runtime wiring and the
+writeback worker remain the next milestones.

@@ -178,6 +178,7 @@ bool page_cache_init(struct page_cache *cache, struct page_cache_page *entries,
   cache->stats.insertions = 0;
   cache->stats.evictions = 0;
   cache->stats.flushes = 0;
+  cache->stats.readahead = 0;
 
   for (index = 0; index < bucket_count; index++)
     buckets[index] = PAGE_CACHE_NO_ENTRY;
@@ -400,6 +401,61 @@ size_t page_cache_invalidate_owner(struct page_cache *cache,
   }
   spin_unlock(&page_cache_lock);
   return removed;
+}
+
+void page_cache_readahead(struct page_cache *cache, const void *owner,
+                          uint64_t page_index, uint64_t file_pages,
+                          struct page_cache_readahead *state,
+                          int (*load)(void *context, const void *owner,
+                                      uint64_t index, void *page),
+                          void *context) {
+  uint32_t window;
+  uint64_t index;
+
+  if (cache == NULL || owner == NULL || state == NULL || load == NULL)
+    return;
+
+  if (!state->valid) {
+    state->last_page = page_index;
+    state->window = 0;
+    state->valid = true;
+    return;
+  }
+  if (page_index == state->last_page)
+    return;
+  if (page_index != state->last_page + 1) {
+    state->last_page = page_index;
+    state->window = 0;
+    return;
+  }
+
+  if (state->window == 0)
+    state->window = 1;
+  else if (state->window < PAGE_CACHE_RA_MAX)
+    state->window *= 2;
+  state->last_page = page_index;
+  window = state->window;
+
+  for (index = 1; index <= window; index++) {
+    uint64_t target = page_index + index;
+    struct page_cache_page *page;
+    int slot;
+
+    if (target >= file_pages)
+      break;
+    spin_lock(&page_cache_lock);
+    slot = find_slot(cache, owner, target);
+    spin_unlock(&page_cache_lock);
+    if (slot != PAGE_CACHE_NO_ENTRY)
+      continue;
+    page = page_cache_get_page(cache, owner, target, load, context, NULL);
+    if (page == NULL)
+      break;
+    page_cache_put(cache, page);
+    spin_lock(&page_cache_lock);
+    cache->stats.readahead++;
+    spin_unlock(&page_cache_lock);
+  }
 }
 
 bool page_cache_flush(struct page_cache *cache,
