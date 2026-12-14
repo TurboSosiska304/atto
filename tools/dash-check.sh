@@ -18,8 +18,10 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   sleep 2
   printf 'dash /bin/dashtest.sh\r'
   sleep 4
+  printf '/bin/dash /bin/dashmmaptest.sh\r'
+  sleep 45
   printf 'exit\r'
-} | "$(dirname "$0")/run-qemu.sh" "$iso" 40 "$log" || true
+} | "$(dirname "$0")/run-qemu.sh" "$iso" 120 "$log" || true
 
 for marker in \
   "dash ok" \
@@ -32,6 +34,8 @@ for marker in \
   "ifok" \
   "caseok" \
   "dash script done" \
+  "dash-mmap last=hello world number 29" \
+  "dash-mmap ok" \
   "atto: halting"; do
   if ! grep -q "$marker" "$log"; then
     echo "dash-check: missing marker: $marker" >&2
