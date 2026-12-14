@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import argparse
+import hashlib
+import os
+import stat
+import struct
+import sys
+
+MAGIC = b"ATPKG1\x00\x00"
+VERSION = 1
+HEADER_SIZE = 64
+SIG_SIZE = 64
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest(), os.path.getsize(path)
+
+
+def octal(n, width):
+    return oct(n)[2:].zfill(width - 1) + '\0'
+
+
+def tar_header(name, mode, size, typeflag, linkname=''):
+    name = name.encode('utf-8')
+    linkname = linkname.encode('utf-8')
+    prefix = b''
+    base = name
+    if len(name) > 100:
+        # split at /
+        for i in range(len(name) - 1, -1, -1):
+            if name[i:i + 1] == b'/':
+                prefix = name[:i]
+                base = name[i + 1:]
+                break
+        if len(base) > 100 or len(prefix) > 155:
+            raise ValueError('name too long: ' + name.decode('utf-8', 'replace'))
+    h = bytearray(512)
+    h[0:len(base)] = base
+    h[100:108] = oct(mode & 0o7777)[2:].zfill(6).encode() + b'\0 '
+    h[108:116] = b'0000000\x00'
+    h[116:124] = b'0000000\x00'
+    h[124:136] = oct(size)[2:].zfill(11).encode() + b' '
+    h[136:148] = b'00000000000\x00'
+    # checksum field as spaces
+    for i in range(148, 156):
+        h[i] = 0x20
+    h[156] = ord(typeflag)
+    h[157:157 + len(linkname)] = linkname
+    h[257:263] = b'ustar\x00'
+    h[263:265] = b'00'
+    h[345:345 + len(prefix)] = prefix
+    csum = sum(h)
+    h[148:156] = oct(csum)[2:].zfill(6).encode() + b'\0 '
+    return bytes(h)
+
+
+def build_tar(files, root):
+    # files: list of (relpath, abs_path, type, mode, linktarget)
+    out = bytearray()
+    for rel, abspath, typ, mode, link in files:
+        if typ == 'dir':
+            name = rel + '/'
+            out += tar_header(name, mode, 0, '5')
+        elif typ == 'symlink':
+            out += tar_header(rel, mode, 0, '2', link)
+        else:
+            data = open(abspath, 'rb').read()
+            out += tar_header(rel, mode, len(data), '0')
+            out += data
+            pad = (512 - (len(data) % 512)) % 512
+            out += b'\x00' * pad
+    out += b'\x00' * 1024
+    return bytes(out)
+
+
+def collect_files(root):
+    items = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        rel_dir = os.path.relpath(dirpath, root)
+        if rel_dir != '.':
+            st = os.stat(dirpath)
+            items.append((rel_dir, dirpath, 'dir', st.st_mode & 0o7777, ''))
+        for fn in filenames:
+            ap = os.path.join(dirpath, fn)
+            rel = os.path.relpath(ap, root)
+            lst = os.lstat(ap)
+            if stat.S_ISLNK(lst.st_mode):
+                items.append((rel, ap, 'symlink', 0o777, os.readlink(ap)))
+            elif stat.S_ISREG(lst.st_mode):
+                items.append((rel, ap, 'file', lst.st_mode & 0o7777, ''))
+            else:
+                raise ValueError('unsupported file type: ' + rel)
+    # sort by path
+    items.sort(key=lambda x: x[0])
+    return items
+
+
+def canonical_manifest(meta, files, payload_sha256, payload_size):
+    lines = ['apkg-manifest-v1']
+    lines.append('name ' + meta['name'])
+    lines.append('version ' + meta['version'])
+    lines.append('arch ' + meta.get('arch', 'x86_64'))
+    lines.append('summary ' + meta.get('summary', meta['name']))
+    lines.append('payload_sha256 ' + payload_sha256)
+    lines.append('payload_size ' + str(payload_size))
+    for dep in sorted(meta.get('depends', [])):
+        # dep is "name" or "name op version"
+        lines.append('depend ' + dep)
+    # emit files sorted by path
+    for rel, abspath, typ, mode, link in files:
+        if typ == 'dir':
+            lines.append('dir %d %s' % (mode, rel))
+        elif typ == 'symlink':
+            lines.append('symlink %d %s %s' % (mode, link, rel))
+        else:
+            h, sz = sha256_file(abspath)
+            lines.append('file %d %d %s %s' % (mode, sz, h, rel))
+    return ('\n'.join(lines) + '\n').encode('utf-8')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--root', required=True, help='payload root directory')
+    ap.add_argument('--name', required=True)
+    ap.add_argument('--version', required=True)
+    ap.add_argument('--arch', default='x86_64')
+    ap.add_argument('--summary', default='')
+    ap.add_argument('--depend', action='append', default=[])
+    ap.add_argument('-o', '--output', required=True)
+    args = ap.parse_args()
+
+    meta = {
+        'name': args.name,
+        'version': args.version,
+        'arch': args.arch,
+        'summary': args.summary or args.name,
+        'depends': args.depend,
+    }
+    files = collect_files(args.root)
+    payload = build_tar(files, args.root)
+    payload_hash = sha256_bytes(payload)
+    manifest = canonical_manifest(meta, files, payload_hash, len(payload))
+    manifest_hash = sha256_bytes(manifest)
+
+    # unsigned package: signature is zeroed placeholder? No - better emit
+    # package without signature and have apkg-sign replace it.
+    # We'll write header + manifest + payload + zero sig; apkg-sign will fill.
+    sig = b'\x00' * SIG_SIZE
+    hdr = struct.pack('<8sIIQQII24s', MAGIC, VERSION, HEADER_SIZE,
+                      len(manifest), len(payload), SIG_SIZE, 0, b'\x00' * 24)
+    with open(args.output, 'wb') as f:
+        f.write(hdr)
+        f.write(manifest)
+        f.write(payload)
+        f.write(sig)
+    print('built', args.output)
+    print('manifest_sha256', manifest_hash)
+    print('payload_sha256', payload_hash)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import argparse
+import hashlib
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+MAGIC = b"ATPKG1\x00\x00"
+VERSION = 1
+HEADER_SIZE = 64
+SIG_SIZE = 64
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).digest()
+
+
+def read_pkg(path):
+    data = open(path, 'rb').read()
+    if len(data) < HEADER_SIZE:
+        raise SystemExit('apkg-sign: file too small')
+    magic, ver, hdr_size, manifest_size, payload_size, sig_size, flags = struct.unpack(
+        '<8sIIQQII', data[:40])
+    if magic != MAGIC or ver != VERSION or hdr_size != HEADER_SIZE or sig_size != SIG_SIZE or flags != 0:
+        raise SystemExit('apkg-sign: bad header')
+    off = HEADER_SIZE
+    manifest = data[off:off + manifest_size]
+    off += manifest_size
+    payload = data[off:off + payload_size]
+    off += payload_size
+    sig = data[off:off + sig_size]
+    if len(manifest) != manifest_size or len(payload) != payload_size or len(sig) != sig_size:
+        raise SystemExit('apkg-sign: truncated package')
+    return data, manifest, payload
+
+
+def signing_payload(manifest, payload):
+    mh = hashlib.sha256(manifest).hexdigest()
+    ph = hashlib.sha256(payload).hexdigest()
+    msg = (
+        'ATPKG-SIGN-V1\n'
+        'manifest-sha256=%s\n'
+        'payload-sha256=%s\n'
+        'manifest-size=%d\n'
+        'payload-size=%d\n'
+    ) % (mh, ph, len(manifest), len(payload))
+    return msg.encode('utf-8')
+
+
+def sign_bytes(key_pem, msg):
+    with tempfile.TemporaryDirectory() as td:
+        msgp = os.path.join(td, 'msg')
+        sigp = os.path.join(td, 'sig')
+        open(msgp, 'wb').write(msg)
+        subprocess.check_call(['openssl', 'pkeyutl', '-sign', '-rawin',
+                               '-inkey', key_pem, '-in', msgp, '-out', sigp])
+        sig = open(sigp, 'rb').read()
+    if len(sig) != SIG_SIZE:
+        raise SystemExit('apkg-sign: bad signature length %d' % len(sig))
+    return sig
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('package')
+    ap.add_argument('--key', required=True, help='Ed25519 private key PEM')
+    ap.add_argument('-o', '--output', help='Output package (default: in place)')
+    args = ap.parse_args()
+
+    data, manifest, payload = read_pkg(args.package)
+    msg = signing_payload(manifest, payload)
+    sig = sign_bytes(args.key, msg)
+
+    out_path = args.output or args.package
+    hdr = data[:HEADER_SIZE]
+    with open(out_path, 'wb') as f:
+        f.write(hdr)
+        f.write(manifest)
+        f.write(payload)
+        f.write(sig)
+    print('signed', out_path)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

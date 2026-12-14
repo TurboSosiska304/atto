@@ -57,6 +57,9 @@ jobs:
       - name: Unit tests (ASan/UBSan)
         run: ./tools/unit-test.sh build/host-tests-asan --sanitize
 
+      - name: apkg host check
+        run: ./tools/apkg-host-check.sh
+
       - name: Build USB image (x86_64-debug)
         run: cmake --build --preset x86_64-debug --target usb-image
 

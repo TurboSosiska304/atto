@@ -475,6 +475,9 @@ set(ATTO_TOYBOX_ELF "${ATTO_TOYBOX_BUILD}/toybox.elf")
 set(ATTO_SSETEST_ELF "${CMAKE_BINARY_DIR}/ssetest.elf")
 set(ATTO_TIMERTEST_ELF "${CMAKE_BINARY_DIR}/timertest.elf")
 set(ATTO_MUSLHELLO_ELF "${CMAKE_BINARY_DIR}/muslhello.elf")
+
+set(ATTO_APKG_ELF "${CMAKE_BINARY_DIR}/apkg.elf")
+set(ATTO_APKG_SHIM_INCLUDE "${CMAKE_BINARY_DIR}/apkg-include")
 set(ATTO_WL_COMPOSITOR_ELF "${CMAKE_BINARY_DIR}/wl_compositor.elf")
 set(ATTO_WL_TERM_ELF "${CMAKE_BINARY_DIR}/wl_term.elf")
 set(ATTO_WL_VIEW_ELF "${CMAKE_BINARY_DIR}/wl_view.elf")
@@ -525,6 +528,40 @@ add_custom_command(
   DEPENDS "${ATTO_MUSL_LIBC}"
           "${CMAKE_SOURCE_DIR}/user/muslhello.c"
   COMMENT "Building musl hello"
+  VERBATIM
+)
+
+file(MAKE_DIRECTORY "${ATTO_APKG_SHIM_INCLUDE}/atto")
+file(WRITE "${ATTO_APKG_SHIM_INCLUDE}/atto/string.h"
+  "#pragma once\n#include <string.h>\n")
+
+add_custom_command(
+  OUTPUT "${ATTO_APKG_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          --target=x86_64-unknown-linux-gnu
+          -static -no-pie -O2 -g -nostdlib
+          ${ATTO_MUSL_ARCH_FLAGS}
+          -I "${ATTO_APKG_SHIM_INCLUDE}"
+          -I "${CMAKE_SOURCE_DIR}/include"
+          -isystem "${ATTO_MUSL_SYSROOT}/include"
+          "${ATTO_MUSL_SYSROOT}/lib/crt1.o"
+          "${ATTO_MUSL_SYSROOT}/lib/crti.o"
+          "${CMAKE_SOURCE_DIR}/userland/apkg/apkg.c"
+          "${CMAKE_SOURCE_DIR}/lib/apkg.c"
+          "${CMAKE_SOURCE_DIR}/crypto/sha256.c"
+          "${CMAKE_SOURCE_DIR}/crypto/sha512.c"
+          "${CMAKE_SOURCE_DIR}/crypto/ed25519.c"
+          "${ATTO_MUSL_SYSROOT}/lib/libc.a"
+          "${ATTO_MUSL_SYSROOT}/lib/crtn.o"
+          -o "${ATTO_APKG_ELF}"
+  DEPENDS "${ATTO_MUSL_LIBC}"
+          "${CMAKE_SOURCE_DIR}/userland/apkg/apkg.c"
+          "${CMAKE_SOURCE_DIR}/lib/apkg.c"
+          "${CMAKE_SOURCE_DIR}/include/atto/apkg.h"
+          "${CMAKE_SOURCE_DIR}/crypto/sha256.c"
+          "${CMAKE_SOURCE_DIR}/crypto/sha512.c"
+          "${CMAKE_SOURCE_DIR}/crypto/ed25519.c"
+  COMMENT "Building apkg"
   VERBATIM
 )
 
@@ -1833,6 +1870,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_RELROTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/relrotest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_APKG_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/apkg"
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ao-build-module.sh"
           "${CMAKE_BINARY_DIR}"
           "${CMAKE_C_COMPILER}"
@@ -1919,6 +1959,7 @@ add_custom_command(
           "${ATTO_LIBPLUGIN_SO}"
           "${ATTO_DLTEST_ELF}"
           "${ATTO_RELROTEST_ELF}"
+          "${ATTO_APKG_ELF}"
           "${CMAKE_SOURCE_DIR}/tools/mkinitramfs.sh"
           "${CMAKE_SOURCE_DIR}/tools/ao-build-module.sh"
           "${CMAKE_SOURCE_DIR}/tools/ao-mkmodinfo"

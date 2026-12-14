@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+import argparse
+import hashlib
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+MAGIC = b"ATPKG1\x00\x00"
+VERSION = 1
+HEADER_SIZE = 64
+SIG_SIZE = 64
+
+
+def read_pkg(path):
+    data = open(path, 'rb').read()
+    magic, ver, hdr_size, manifest_size, payload_size, sig_size, flags = struct.unpack(
+        '<8sIIQQII', data[:40])
+    if magic != MAGIC or ver != VERSION or hdr_size != HEADER_SIZE:
+        raise SystemExit('apkg-mkindex: bad package: %s' % path)
+    manifest = data[HEADER_SIZE:HEADER_SIZE + manifest_size].decode('utf-8')
+    return data, manifest
+
+
+def parse_manifest(text):
+    m = {}
+    deps = []
+    for line in text.splitlines():
+        if not line:
+            continue
+        if line == 'apkg-manifest-v1':
+            continue
+        if line.startswith('depend '):
+            dep = line[len('depend '):]
+            # normalize "name op ver" -> "nameopver" for index encoding
+            parts = dep.split()
+            if len(parts) == 3:
+                deps.append(parts[0] + parts[1] + parts[2])
+            else:
+                deps.append(parts[0])
+            continue
+        if ' ' in line:
+            k, v = line.split(' ', 1)
+            if k in ('name', 'version', 'arch', 'summary'):
+                m[k] = v
+    m['depends'] = ','.join(deps)
+    return m
+
+
+def sign_bytes(key_pem, msg):
+    with tempfile.TemporaryDirectory() as td:
+        msgp = os.path.join(td, 'msg')
+        sigp = os.path.join(td, 'sig')
+        open(msgp, 'wb').write(msg)
+        subprocess.check_call(['openssl', 'pkeyutl', '-sign', '-rawin',
+                               '-inkey', key_pem, '-in', msgp, '-out', sigp])
+        sig = open(sigp, 'rb').read()
+    if len(sig) != SIG_SIZE:
+        raise SystemExit('apkg-mkindex: bad signature length %d' % len(sig))
+    return sig
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--repo', required=True, help='repository directory containing .apkg files')
+    ap.add_argument('--key', required=True, help='Ed25519 private key PEM')
+    ap.add_argument('-o', '--output', help='Output index file (default: <repo>/index)')
+    args = ap.parse_args()
+
+    entries = []
+    for name in sorted(os.listdir(args.repo)):
+        if not name.endswith('.apkg'):
+            continue
+        path = os.path.join(args.repo, name)
+        data, manifest_text = read_pkg(path)
+        m = parse_manifest(manifest_text)
+        pkg_hash = hashlib.sha256(data).hexdigest()
+        entries.append({
+            'name': m.get('name', ''),
+            'version': m.get('version', ''),
+            'arch': m.get('arch', 'x86_64'),
+            'file': name,
+            'sha256': pkg_hash,
+            'size': len(data),
+            'depends': m.get('depends', ''),
+        })
+
+    # canonical index
+    lines = ['apkg-index-v1']
+    for e in entries:
+        lines.append('pkg %s %s %s %s %s %d %s' % (
+            e['name'], e['version'], e['arch'], e['file'], e['sha256'], e['size'],
+            e['depends'] if e['depends'] else '-'))
+    text = ('\n'.join(lines) + '\n').encode('utf-8')
+
+    out = args.output or os.path.join(args.repo, 'index')
+    open(out, 'wb').write(text)
+    sig = sign_bytes(args.key, text)
+    open(out + '.sig', 'wb').write(sig)
+    print('index', out)
+    print('entries', len(entries))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

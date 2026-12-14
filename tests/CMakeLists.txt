@@ -46,6 +46,7 @@ add_executable(atto-unit-tests
   test_wl_proto.c
   test_page_cache.c
   test_security.c
+  test_apkg.c
   ${ATTO_ROOT}/drivers/net/wifi_sim_proto.c
   ${ATTO_ROOT}/crypto/sha1.c
   ${ATTO_ROOT}/crypto/sha256.c
@@ -59,6 +60,7 @@ add_executable(atto-unit-tests
   ${ATTO_ROOT}/lib/ao_modinfo.c
   ${ATTO_ROOT}/lib/ldso_util.c
   ${ATTO_ROOT}/lib/aslr.c
+  ${ATTO_ROOT}/lib/apkg.c
   ${ATTO_ROOT}/mm/page_ref.c
   ${ATTO_ROOT}/mm/page_cache.c
   ${ATTO_ROOT}/net/checksum.c

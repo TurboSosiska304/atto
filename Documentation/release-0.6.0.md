@@ -58,6 +58,18 @@ The full shape, including the CPU/RAM scale matrix, is in
 6. A test package built from the tree, installed in QEMU over HTTPS or a local
    repository, and removed cleanly.
 
+Status (0.6/apkg, local repository slice):
+
+- Implemented: `.apkg` v1 format, canonical manifest/signing payload, Ed25519
+  signature verification using in-tree crypto, signed local index, host
+  build/sign/index tools, and a musl-linked userland `apkg` binary.
+- Implemented: local file repository flow, install/remove/upgrade/list/search,
+  dependency resolution/conflict checks, local DB, rollback to previous saved
+  package, and tampered/bad-dependency rejection tests.
+- Not implemented in this slice: TLS/HTTPS transport, CA bundle, GitHub
+  Releases publishing. HTTPS remains the parallel TLS track; the package/index
+  verification model is transport-agnostic.
+
 ### POSIX and multiplexing
 
 1. `epoll` (`create`, `ctl`, `wait`), `poll` and `select` over files, pipes,

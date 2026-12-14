@@ -153,6 +153,8 @@ void test_cap_bits(void);
 void test_cap_bounding_set(void);
 void test_rlimit_constants(void);
 
+void test_apkg(void);
+
 int main(void) {
   RUN_TEST(test_strlen_basic);
   RUN_TEST(test_strcmp_ordering);
@@ -295,6 +297,7 @@ int main(void) {
   RUN_TEST(test_cap_bits);
   RUN_TEST(test_cap_bounding_set);
   RUN_TEST(test_rlimit_constants);
+  RUN_TEST(test_apkg);
 
   printf("\n%d/%d tests passed\n", atto_test_passes, atto_test_count);
   if (atto_test_failures != 0) {
