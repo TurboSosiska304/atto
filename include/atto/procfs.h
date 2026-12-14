@@ -13,3 +13,10 @@
  * with status and cmdline. It is mounted once; a second call fails.
  */
 bool procfs_mount(const char *path);
+
+/*
+ * Return namespace kind for a procfs ns node: 0=pid,1=mnt,2=uts,3=ipc, -1 if
+ * not.
+ */
+struct vfs_node;
+int procfs_ns_kind(struct vfs_node *node, uint32_t *pid_out);

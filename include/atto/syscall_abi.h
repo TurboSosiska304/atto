@@ -59,6 +59,8 @@
 #define SYS_exit 60
 #define SYS_wait4 61
 #define SYS_kill 62
+#define SYS_mount 165
+#define SYS_umount2 166
 #define SYS_uname 63
 #define SYS_fcntl 72
 #define SYS_fsync 74
@@ -101,6 +103,8 @@
 #define SYS_arch_prctl 158
 #define SYS_gettid 186
 #define SYS_futex 202
+#define SYS_sethostname 170
+#define SYS_setdomainname 171
 #define SYS_getdents64 217
 #define SYS_set_tid_address 218
 #define SYS_clock_gettime 228
@@ -120,12 +124,23 @@
 #define SYS_faccessat 269
 #define SYS_pselect6 270
 #define SYS_ppoll 271
+#define SYS_unshare 272
+#define SYS_setns 308
 #define SYS_set_robust_list 273
 #define SYS_get_robust_list 274
 #define SYS_dup3 292
 #define SYS_pipe2 293
 #define SYS_prlimit64 302
 #define SYS_getrandom 318
+
+#define SYS_atto_cgroup 450
+#define ATTO_CGROUP_NEW 1
+#define ATTO_CGROUP_JOIN 2
+#define ATTO_CGROUP_SET 3
+#define ATTO_CGROUP_KILL 4
+#define ATTO_CGROUP_SET_PIDS_MAX 1
+#define ATTO_CGROUP_SET_MEM_MAX 2
+#define ATTO_CGROUP_SET_CPU_MAX 3
 #define SYS_statx 332
 #define SYS_faccessat2 439
 
@@ -313,11 +328,15 @@ struct linux_sigaction {
 #define LINUX_CLONE_FS 0x00000200
 #define LINUX_CLONE_FILES 0x00000400
 #define LINUX_CLONE_SIGHAND 0x00000800
+#define LINUX_CLONE_NEWNS 0x00020000
 #define LINUX_CLONE_THREAD 0x00010000
 #define LINUX_CLONE_SETTLS 0x00080000
 #define LINUX_CLONE_PARENT_SETTID 0x00100000
 #define LINUX_CLONE_CHILD_CLEARTID 0x00200000
 #define LINUX_CLONE_CHILD_SETTID 0x01000000
+#define LINUX_CLONE_NEWUTS 0x04000000
+#define LINUX_CLONE_NEWIPC 0x08000000
+#define LINUX_CLONE_NEWPID 0x20000000
 
 #define LINUX_FUTEX_WAIT 0
 #define LINUX_FUTEX_WAKE 1

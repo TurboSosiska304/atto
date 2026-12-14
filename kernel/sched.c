@@ -3,15 +3,18 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 #include <atto/capability.h>
+#include <atto/cgroup.h>
 #include <atto/compiler.h>
 #include <atto/cpu.h>
 #include <atto/errno.h>
 #include <atto/file.h>
 #include <atto/lapic.h>
+#include <atto/namespace.h>
 #include <atto/paging.h>
 #include <atto/panic.h>
 #include <atto/phys.h>
 #include <atto/printk.h>
+#include <atto/procfs.h>
 #include <atto/rlimit.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
@@ -97,6 +100,12 @@ struct task_proc {
   uint64_t brk_base;
   uint64_t brk;
   uint64_t mmap_next;
+  struct pid_ns *pid_ns;
+  struct mnt_ns *mnt_ns;
+  struct uts_ns *uts_ns;
+  struct ipc_ns *ipc_ns;
+  uint32_t vpid;
+  struct cgroup *cgroup;
 };
 
 struct task {
@@ -531,8 +540,14 @@ static void task_proc_put(struct task_proc *proc) {
     return;
 
   refs = __atomic_fetch_sub(&proc->refs, 1, __ATOMIC_ACQ_REL);
-  if (refs == 1)
+  if (refs == 1) {
+    cgroup_put(proc->cgroup);
+    pid_ns_put(proc->pid_ns);
+    mnt_ns_put(proc->mnt_ns);
+    uts_ns_put(proc->uts_ns);
+    ipc_ns_put(proc->ipc_ns);
     kfree(proc);
+  }
 }
 
 static struct task_proc *task_proc_alloc(uint32_t tgid) {
@@ -557,6 +572,12 @@ static struct task_proc *task_proc_alloc(uint32_t tgid) {
   proc->brk_base = 0x0000000040000000ULL;
   proc->brk = proc->brk_base;
   proc->mmap_next = 0x0000001000000000ULL;
+  proc->pid_ns = pid_ns_get(pid_ns_root());
+  proc->mnt_ns = mnt_ns_get(mnt_ns_root());
+  proc->uts_ns = uts_ns_get(uts_ns_root());
+  proc->ipc_ns = ipc_ns_get(ipc_ns_root());
+  proc->vpid = tgid;
+  proc->cgroup = cgroup_get(cgroup_root());
   for (int i = 0; i < ATTO_RLIMIT_COUNT; i++) {
     proc->rlimits[i].rlim_cur = RLIM_INFINITY;
     proc->rlimits[i].rlim_max = RLIM_INFINITY;
@@ -634,6 +655,8 @@ static uint32_t rq_pick_cpu(void) {
 }
 
 void sched_init(void) {
+  namespaces_init();
+  cgroup_init();
   memset(&boot_task, 0, sizeof(boot_task));
   copy_name(boot_task.name, "boot", sizeof(boot_task.name));
   boot_task.state = TASK_RUNNING;
@@ -722,11 +745,31 @@ struct task_mm *task_current_mm(void) {
   return current_task_local()->mm;
 }
 
+static uint32_t task_vpid(const struct task_proc *proc,
+                          const struct pid_ns *ns) {
+  if (proc == NULL)
+    return 0;
+  if (ns == NULL || proc->pid_ns == ns)
+    return proc->vpid != 0 ? proc->vpid : proc->tgid;
+  /* For now only one-level visibility; ancestor views not mapped. */
+  if (ns != NULL && proc->pid_ns != NULL &&
+      pid_ns_is_ancestor(ns, proc->pid_ns))
+    return proc->vpid != 0 ? proc->vpid : proc->tgid;
+  return 0;
+}
+
+static bool task_pid_visible(const struct task_proc *proc,
+                             const struct pid_ns *ns) {
+  if (proc == NULL || ns == NULL)
+    return false;
+  return proc->pid_ns == ns || pid_ns_is_ancestor(ns, proc->pid_ns);
+}
+
 uint32_t task_current_pid(void) {
   struct task *current = current_task_local();
 
   if (current->proc != NULL)
-    return current->proc->tgid;
+    return current->proc->vpid != 0 ? current->proc->vpid : current->proc->tgid;
   return current->pid;
 }
 
@@ -736,11 +779,17 @@ uint32_t task_current_tid(void) {
 
 uint32_t task_current_ppid(void) {
   struct task *current = current_task_local();
+  struct pid_ns *ns = current->proc != NULL ? current->proc->pid_ns : NULL;
 
-  if (current->parent != NULL && current->parent->proc != NULL)
-    return current->parent->proc->tgid;
-  if (current->parent != NULL)
-    return current->parent->pid;
+  if (current->proc != NULL && current->proc->vpid == 1 && ns != NULL &&
+      ns != pid_ns_root())
+    return 0;
+  if (current->parent != NULL && current->parent->proc != NULL) {
+    if (ns != NULL && !task_pid_visible(current->parent->proc, ns))
+      return 0;
+    return current->parent->proc->vpid != 0 ? current->parent->proc->vpid
+                                            : current->parent->proc->tgid;
+  }
   return 0;
 }
 
@@ -762,10 +811,22 @@ uint32_t task_current_sid(void) {
 
 static struct task *find_task_by_pid_locked(uint32_t pid) {
   struct task *task = all_tasks;
+  struct task *current = current_task_local();
+  struct pid_ns *ns =
+      current->proc != NULL ? current->proc->pid_ns : pid_ns_root();
 
   while (task != NULL) {
-    uint32_t tgid = task->proc != NULL ? task->proc->tgid : task->pid;
-    if (tgid == pid && !task->is_thread)
+    uint32_t vpid;
+    if (task->is_thread || task->proc == NULL) {
+      task = task->all_next;
+      continue;
+    }
+    if (!task_pid_visible(task->proc, ns)) {
+      task = task->all_next;
+      continue;
+    }
+    vpid = task_vpid(task->proc, ns);
+    if (vpid == pid)
       return task;
     task = task->all_next;
   }
@@ -892,6 +953,256 @@ int task_getsid(uint32_t pid, uint32_t *sid) {
   spin_unlock_irqrestore(&sched_lock, flags);
   *sid = value;
   (void)current;
+  return 0;
+}
+
+struct pid_ns *task_current_pid_ns(void) {
+  struct task *current = current_task_local();
+  return (current->proc != NULL && current->proc->pid_ns != NULL)
+             ? current->proc->pid_ns
+             : pid_ns_root();
+}
+
+struct mnt_ns *task_current_mnt_ns(void) {
+  struct task *current = current_task_local();
+  return (current->proc != NULL && current->proc->mnt_ns != NULL)
+             ? current->proc->mnt_ns
+             : mnt_ns_root();
+}
+
+struct uts_ns *task_current_uts_ns(void) {
+  struct task *current = current_task_local();
+  return (current->proc != NULL && current->proc->uts_ns != NULL)
+             ? current->proc->uts_ns
+             : uts_ns_root();
+}
+
+struct ipc_ns *task_current_ipc_ns(void) {
+  struct task *current = current_task_local();
+  return (current->proc != NULL && current->proc->ipc_ns != NULL)
+             ? current->proc->ipc_ns
+             : ipc_ns_root();
+}
+
+int task_current_cgroup_can_fork(void) {
+  struct task *current = current_task_local();
+  if (current->proc == NULL)
+    return 0;
+  return cgroup_can_fork(current->proc->cgroup);
+}
+
+struct cgroup *task_current_cgroup(void) {
+  struct task *current = current_task_local();
+  if (current->proc == NULL)
+    return cgroup_root();
+  return current->proc->cgroup;
+}
+
+int task_current_cgroup_charge_mem(uint64_t bytes) {
+  struct task *current = current_task_local();
+  if (current->proc == NULL)
+    return 0;
+  return cgroup_charge_mem(current->proc->cgroup, bytes);
+}
+
+void task_current_cgroup_uncharge_mem(uint64_t bytes) {
+  struct task *current = current_task_local();
+  if (current->proc == NULL)
+    return;
+  cgroup_uncharge_mem(current->proc->cgroup, bytes);
+}
+
+int task_cgroup_new(uint32_t *id_out) {
+  struct cgroup *cg = cgroup_create();
+  if (cg == NULL)
+    return -ENOMEM;
+  if (id_out != NULL)
+    *id_out = cgroup_id(cg);
+  return 0;
+}
+
+int task_cgroup_join(uint32_t id) {
+  struct task *current = current_task_local();
+  struct cgroup *cg;
+  if (current->proc == NULL)
+    return -EINVAL;
+  cg = cgroup_find(id);
+  if (cg == NULL)
+    return -ENOENT;
+  if (cgroup_can_fork(cg) < 0) {
+    cgroup_put(cg);
+    return -EAGAIN;
+  }
+  cgroup_detach_task(current->proc->cgroup);
+  cgroup_put(current->proc->cgroup);
+  current->proc->cgroup = cg;
+  cgroup_attach_task(current->proc->cgroup);
+  return 0;
+}
+
+int task_cgroup_set(uint32_t id, const char *key, uint64_t value) {
+  struct cgroup *cg = cgroup_find(id);
+  if (cg == NULL)
+    return -ENOENT;
+  if (strcmp(key, "pids.max") == 0)
+    cgroup_set_pids_max(cg, value);
+  else if (strcmp(key, "memory.max") == 0)
+    cgroup_set_mem_max(cg, value);
+  else if (strcmp(key, "cpu.max") == 0)
+    cgroup_set_cpu_max(cg, value);
+  else {
+    cgroup_put(cg);
+    return -EINVAL;
+  }
+  cgroup_put(cg);
+  return 0;
+}
+
+int task_cgroup_kill(uint32_t id) {
+  struct task *task;
+  uint64_t flags;
+  struct cgroup *cg = cgroup_find(id);
+  if (cg == NULL)
+    return -ENOENT;
+  flags = spin_lock_irqsave(&sched_lock);
+  for (task = all_tasks; task != NULL; task = task->all_next) {
+    if (task->is_thread || task->proc == NULL)
+      continue;
+    if (task->proc->cgroup == cg && task->state != TASK_ZOMBIE) {
+      task->proc->group_exited = true;
+      task->proc->exit_status = 137;
+      task->exit_status = 137;
+      task->state = TASK_ZOMBIE;
+    }
+  }
+  spin_unlock_irqrestore(&sched_lock, flags);
+  cgroup_put(cg);
+  return 0;
+}
+
+int task_unshare(uint64_t flags) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+  uint64_t supported = CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWPID;
+
+  if (proc == NULL)
+    return -EINVAL;
+  if ((flags & ~supported) != 0)
+    return -EINVAL;
+  if (flags == 0)
+    return 0;
+
+  if ((flags & CLONE_NEWNS) != 0) {
+    struct mnt_ns *ns = mnt_ns_copy(proc->mnt_ns);
+    if (ns == NULL)
+      return -ENOMEM;
+    mnt_ns_put(proc->mnt_ns);
+    proc->mnt_ns = ns;
+  }
+  if ((flags & CLONE_NEWUTS) != 0) {
+    struct uts_ns *ns = uts_ns_copy(proc->uts_ns);
+    if (ns == NULL)
+      return -ENOMEM;
+    uts_ns_put(proc->uts_ns);
+    proc->uts_ns = ns;
+  }
+  if ((flags & CLONE_NEWIPC) != 0) {
+    struct ipc_ns *ns = ipc_ns_new();
+    if (ns == NULL)
+      return -ENOMEM;
+    ipc_ns_put(proc->ipc_ns);
+    proc->ipc_ns = ns;
+  }
+  if ((flags & CLONE_NEWPID) != 0) {
+    struct pid_ns *ns = pid_ns_new(proc->pid_ns);
+    if (ns == NULL)
+      return -ENOMEM;
+    pid_ns_put(proc->pid_ns);
+    proc->pid_ns = ns;
+    proc->vpid = pid_ns_alloc_pid(proc->pid_ns);
+    if (proc->vpid == 1) {
+      proc->pgid = 1;
+      proc->sid = 1;
+    }
+  }
+  return 0;
+}
+
+int task_setns(int fd, int nstype) {
+  struct task *current = current_task_local();
+  struct task_proc *proc = current->proc;
+  struct file *file = task_get_file(fd);
+  struct vfs_node *node;
+  uint32_t target_pid;
+  int kind;
+  struct task_info info;
+
+  if (proc == NULL)
+    return -EINVAL;
+  if (file == NULL)
+    return -EBADF;
+  if (file->type != FILE_VFS || file->node == NULL)
+    return -EINVAL;
+  node = file->node;
+  kind = procfs_ns_kind(node, &target_pid);
+  if (kind < 0)
+    return -EINVAL;
+  if (!task_info_by_pid(target_pid, &info))
+    return -ESRCH;
+
+  /* Find the actual target task by vpid in caller ns (already checked). */
+  {
+    struct task *task;
+    uint64_t flags = spin_lock_irqsave(&sched_lock);
+    struct pid_ns *ns = proc->pid_ns != NULL ? proc->pid_ns : pid_ns_root();
+    struct task *target = NULL;
+    for (task = all_tasks; task != NULL; task = task->all_next) {
+      if (task->proc == NULL || task->is_thread)
+        continue;
+      if (!task_pid_visible(task->proc, ns))
+        continue;
+      if (task_vpid(task->proc, ns) == target_pid) {
+        target = task;
+        break;
+      }
+    }
+    if (target == NULL || target->proc == NULL) {
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return -ESRCH;
+    }
+    if (kind == 0) { /* pid */
+      if (nstype != 0 && nstype != CLONE_NEWPID) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return -EINVAL;
+      }
+      pid_ns_put(proc->pid_ns);
+      proc->pid_ns = pid_ns_get(target->proc->pid_ns);
+      proc->vpid = pid_ns_alloc_pid(proc->pid_ns);
+    } else if (kind == 1) { /* mnt */
+      if (nstype != 0 && nstype != CLONE_NEWNS) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return -EINVAL;
+      }
+      mnt_ns_put(proc->mnt_ns);
+      proc->mnt_ns = mnt_ns_get(target->proc->mnt_ns);
+    } else if (kind == 2) { /* uts */
+      if (nstype != 0 && nstype != CLONE_NEWUTS) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return -EINVAL;
+      }
+      uts_ns_put(proc->uts_ns);
+      proc->uts_ns = uts_ns_get(target->proc->uts_ns);
+    } else if (kind == 3) { /* ipc */
+      if (nstype != 0 && nstype != CLONE_NEWIPC) {
+        spin_unlock_irqrestore(&sched_lock, flags);
+        return -EINVAL;
+      }
+      ipc_ns_put(proc->ipc_ns);
+      proc->ipc_ns = ipc_ns_get(target->proc->ipc_ns);
+    }
+    spin_unlock_irqrestore(&sched_lock, flags);
+  }
+  (void)file;
   return 0;
 }
 
@@ -1339,17 +1650,38 @@ void task_exec_apply_caps(uint64_t effective, uint64_t permitted,
   spin_unlock(&proc->lock);
 }
 
-static void fill_task_info(const struct task *task, struct task_info *out) {
+static void fill_task_info(const struct task *task, const struct pid_ns *ns,
+                           struct task_info *out) {
   size_t index;
 
   memset(out, 0, sizeof(*out));
-  out->pid = task->pid;
-  out->ppid = task->parent != NULL ? task->parent->pid : 0;
+  out->pid = task->proc != NULL ? task_vpid(task->proc, ns) : task->pid;
+  if (task->parent != NULL && task->parent->proc != NULL &&
+      task_pid_visible(task->parent->proc, ns))
+    out->ppid = task_vpid(task->parent->proc, ns);
+  else
+    out->ppid = 0;
+  if (task->proc != NULL && task->proc->vpid == 1 && task->proc->pid_ns == ns &&
+      ns != pid_ns_root())
+    out->ppid = 0;
   out->uid = task->proc != NULL ? task->proc->uid : task->uid;
   out->gid = task->proc != NULL ? task->proc->gid : task->gid;
   out->state = (int)task->state;
   out->is_user = task->is_user;
   out->ticks = task->ticks;
+  out->ns_pid = (task->proc != NULL && task->proc->pid_ns != NULL)
+                    ? task->proc->pid_ns->id
+                    : 0;
+  out->ns_mnt = (task->proc != NULL && task->proc->mnt_ns != NULL)
+                    ? task->proc->mnt_ns->id
+                    : 0;
+  out->ns_uts = (task->proc != NULL && task->proc->uts_ns != NULL)
+                    ? task->proc->uts_ns->id
+                    : 0;
+  out->ns_ipc = (task->proc != NULL && task->proc->ipc_ns != NULL)
+                    ? task->proc->ipc_ns->id
+                    : 0;
+  out->vpid = task->proc != NULL ? task->proc->vpid : task->pid;
   for (index = 0; index + 1 < sizeof(out->name) && index < sizeof(task->name) &&
                   task->name[index] != '\0';
        index++) {
@@ -1422,6 +1754,9 @@ size_t task_collect_info(struct task_info *out, size_t max) {
   struct task *task;
   uint64_t flags;
   size_t count = 0;
+  struct task *current = current_task_local();
+  struct pid_ns *ns =
+      current->proc != NULL ? current->proc->pid_ns : pid_ns_root();
 
   if (out == NULL || max == 0)
     return 0;
@@ -1430,7 +1765,9 @@ size_t task_collect_info(struct task_info *out, size_t max) {
   for (task = all_tasks; task != NULL && count < max; task = task->all_next) {
     if (task->pid == 0 || task->is_idle)
       continue;
-    fill_task_info(task, &out[count]);
+    if (task->proc == NULL || !task_pid_visible(task->proc, ns))
+      continue;
+    fill_task_info(task, ns, &out[count]);
     count++;
   }
   spin_unlock_irqrestore(&sched_lock, flags);
@@ -1441,15 +1778,22 @@ bool task_info_by_pid(uint32_t pid, struct task_info *out) {
   struct task *task;
   uint64_t flags;
   bool found = false;
+  struct task *current = current_task_local();
+  struct pid_ns *ns =
+      current->proc != NULL ? current->proc->pid_ns : pid_ns_root();
 
   if (out == NULL)
     return false;
 
   flags = spin_lock_irqsave(&sched_lock);
   for (task = all_tasks; task != NULL; task = task->all_next) {
-    if (task->pid != pid)
+    uint32_t vpid;
+    if (task->proc == NULL || !task_pid_visible(task->proc, ns))
       continue;
-    fill_task_info(task, out);
+    vpid = task_vpid(task->proc, ns);
+    if (vpid != pid)
+      continue;
+    fill_task_info(task, ns, out);
     found = true;
     break;
   }
@@ -2560,6 +2904,8 @@ static void task_reap(struct task *task) {
     return;
 
   task_detach_locked(task);
+  if (!task->is_thread && task->proc != NULL)
+    cgroup_detach_task(task->proc->cgroup);
   task_release_resources(task);
 
   {
@@ -2590,7 +2936,8 @@ int task_wait4(int pid, int *status, int options) {
 
       if (child->parent == current && !child->is_thread &&
           child->proc != NULL) {
-        int child_pid = (int)child->proc->tgid;
+        int child_pid = (int)(child->proc->vpid != 0 ? child->proc->vpid
+                                                     : child->proc->tgid);
         uint32_t child_pgid = child->proc->pgid;
         bool match = false;
 
@@ -3006,6 +3353,13 @@ void sched_tick(void) {
         current->sig_pending_mask |= sig_bit(SIGKILL);
       }
     }
+    cgroup_charge_cpu(current->proc->cgroup, 1);
+    if (cgroup_cpu_exceeded(current->proc->cgroup)) {
+      current->pending_signal = SIGKILL;
+      current->sig_pending_mask |= sig_bit(SIGKILL);
+      current->proc->group_exited = true;
+      current->proc->exit_status = 137;
+    }
   }
 
   if (current->pending_signal != 0 || current->sig_pending_mask != 0)
@@ -3017,9 +3371,11 @@ void sched_tick(void) {
     spin_unlock_irqrestore(&sched_lock, flags);
   }
 
-  if (current->proc != NULL && current->proc->group_exited &&
-      current->is_thread) {
-    task_exit_thread(current->proc->exit_status);
+  if (current->proc != NULL && current->proc->group_exited) {
+    if (current->is_thread)
+      task_exit_thread(current->proc->exit_status);
+    else
+      task_exit_group(current->proc->exit_status);
   }
 
   current->ticks++;
@@ -3165,6 +3521,8 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
   task->proc->tgid = task->pid;
   task->proc->pgid = task->pid;
   task->proc->sid = task->pid;
+  task->proc->vpid = pid_ns_alloc_pid(task->proc->pid_ns);
+  cgroup_attach_task(task->proc->cgroup);
   /* First user process gets the controlling console. */
   {
     uint64_t tflags = spin_lock_irqsave(&tty_lock);
@@ -3182,8 +3540,8 @@ struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
   return task;
 }
 
-struct task *task_fork_current(uint64_t cr3,
-                               const struct user_context *context) {
+struct task *task_fork_current(uint64_t cr3, const struct user_context *context,
+                               uint64_t clone_flags) {
   struct task *child;
   struct task *current = current_task_local();
 
@@ -3240,12 +3598,73 @@ struct task *task_fork_current(uint64_t cr3,
     child->proc->mmap_next = current->proc->mmap_next;
     memcpy(child->proc->rlimits, current->proc->rlimits,
            sizeof(child->proc->rlimits));
+    /* inherit namespaces by default */
+    pid_ns_put(child->proc->pid_ns);
+    child->proc->pid_ns = pid_ns_get(current->proc->pid_ns);
+    mnt_ns_put(child->proc->mnt_ns);
+    child->proc->mnt_ns = mnt_ns_get(current->proc->mnt_ns);
+    uts_ns_put(child->proc->uts_ns);
+    child->proc->uts_ns = uts_ns_get(current->proc->uts_ns);
+    ipc_ns_put(child->proc->ipc_ns);
+    child->proc->ipc_ns = ipc_ns_get(current->proc->ipc_ns);
+    cgroup_put(child->proc->cgroup);
+    child->proc->cgroup = cgroup_get(current->proc->cgroup);
   } else {
     child->proc->pgid = child->pid;
     child->proc->sid = child->pid;
     child->proc->cap_effective = 0;
     child->proc->cap_permitted = 0;
     child->proc->cap_inheritable = 0;
+  }
+  if ((clone_flags & CLONE_NEWNS) != 0 && child->proc->mnt_ns != NULL) {
+    struct mnt_ns *ns = mnt_ns_copy(child->proc->mnt_ns);
+    if (ns == NULL) {
+      task_release_resources(child);
+      task_free_kernel_stack(child);
+      kfree(child);
+      return NULL;
+    }
+    mnt_ns_put(child->proc->mnt_ns);
+    child->proc->mnt_ns = ns;
+  }
+  if ((clone_flags & CLONE_NEWUTS) != 0 && child->proc->uts_ns != NULL) {
+    struct uts_ns *ns = uts_ns_copy(child->proc->uts_ns);
+    if (ns == NULL) {
+      task_release_resources(child);
+      task_free_kernel_stack(child);
+      kfree(child);
+      return NULL;
+    }
+    uts_ns_put(child->proc->uts_ns);
+    child->proc->uts_ns = ns;
+  }
+  if ((clone_flags & CLONE_NEWIPC) != 0) {
+    struct ipc_ns *ns = ipc_ns_new();
+    if (ns == NULL) {
+      task_release_resources(child);
+      task_free_kernel_stack(child);
+      kfree(child);
+      return NULL;
+    }
+    ipc_ns_put(child->proc->ipc_ns);
+    child->proc->ipc_ns = ns;
+  }
+  if ((clone_flags & CLONE_NEWPID) != 0) {
+    struct pid_ns *ns = pid_ns_new(child->proc->pid_ns);
+    if (ns == NULL) {
+      task_release_resources(child);
+      task_free_kernel_stack(child);
+      kfree(child);
+      return NULL;
+    }
+    pid_ns_put(child->proc->pid_ns);
+    child->proc->pid_ns = ns;
+  }
+  child->proc->vpid = pid_ns_alloc_pid(child->proc->pid_ns);
+  if (child->proc->vpid == 1 && child->proc->pid_ns != pid_ns_root()) {
+    /* PID namespace init: no parent in this namespace. */
+    child->proc->pgid = 1;
+    child->proc->sid = 1;
   }
   copy_name(child->proc->cwd,
             current->proc != NULL ? current->proc->cwd : current->cwd,
@@ -3261,6 +3680,7 @@ struct task *task_fork_current(uint64_t cr3,
   child->sig_pending_uid = 0;
   fpu_save(current);
   memcpy(child->fpu_state, current->fpu_state, sizeof(child->fpu_state));
+  cgroup_attach_task(child->proc->cgroup);
   task_register(child);
 
   sched_enqueue(child);

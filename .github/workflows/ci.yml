@@ -118,6 +118,9 @@ jobs:
       - name: Shell check
         run: ./tools/shell-check.sh build/x86_64-debug/atto.iso
 
+      - name: Namespaces check
+        run: ./tools/namespaces-check.sh build/x86_64-debug/atto.iso
+
       - name: PS/2 keyboard check
         run: ./tools/ps2-kbd-check.sh build/x86_64-debug/atto.iso
 

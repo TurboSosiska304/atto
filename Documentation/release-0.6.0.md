@@ -145,3 +145,21 @@ The full shape, including the CPU/RAM scale matrix, is in
 - New filesystem formats, `makefs`, Bluetooth, or a GUI package store.
 - kTLS, IPsec, or a general-purpose firewall.
 - Bluetooth audio, BLE, hibernation (S4) and a second mandatory machine.
+
+## Preparatory implementation status (branch `0.6/namespaces`)
+
+Implemented as preparatory (not merged/released):
+
+- PID/mount/UTS/IPC namespace objects and `clone`/`unshare` flag handling for
+  `CLONE_NEWPID`, `CLONE_NEWNS`, `CLONE_NEWUTS`, `CLONE_NEWIPC`.
+- Minimal `setns` (308) via procfs namespace fds, `sethostname`/`setdomainname`,
+  and minimal `mount` (proc only) for mount-namespace demonstration.
+- `/proc/<pid>/ns/*` and namespace ID fields in `/proc/<pid>/status`.
+- Simple cgroup-like limits via `SYS_atto_cgroup` (450): pids/memory/cpu,
+  enforced on fork, brk/mmap allocation, and scheduler tick.
+- QEMU check: `tools/namespaces-check.sh`.
+
+Known gaps (documented in `Documentation/namespaces.md`): no nested PID
+namespace vpid mapping, simplified cross-namespace wait semantics, no
+network/user namespaces, no mount propagation/umount, no SysV IPC objects (IPC
+ns is identity/visibility only), coarse cgroup memory accounting.
