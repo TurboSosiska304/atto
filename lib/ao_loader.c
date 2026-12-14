@@ -674,39 +674,75 @@ static int find_symbol_addr(struct ao_load_ctx *ctx, const char *name,
   return -ENOENT;
 }
 
+static void restore_load_pages(void *load_base, size_t load_size) {
+  uint64_t cr3 = paging_kernel_cr3();
+  uint64_t base = (uint64_t)(uintptr_t)load_base;
+  uint64_t p;
+
+  if (load_base == NULL || load_size == 0)
+    return;
+
+  for (p = base; p < base + load_size; p += ATTO_PAGE_SIZE)
+    (void)paging_protect_page_in(cr3, p, PAGING_WRITABLE | PAGING_NO_EXECUTE,
+                                 0);
+}
+
 static void protect_sections(struct ao_load_ctx *ctx) {
   /*
-   * Best-effort W^X on the direct-mapped pages we allocated.
-   * If the kernel direct map uses large pages, this may fail; we log and
-   * continue. The allocation is page-granular so failures do not affect
-   * unrelated heap objects.
+   * Best-effort W^X on the direct-mapped pages we allocated. Sections may
+   * share a 4KB page, so compute a per-page union before applying flags.
    */
-  uint16_t i;
+  uint64_t cr3 = paging_kernel_cr3();
+  uint64_t base = (uint64_t)(uintptr_t)ctx->load_base;
+  uint64_t p;
 
-  for (i = 0; i < ctx->eh->e_shnum; i++) {
-    const Elf64_Shdr *sh = shdr_at(ctx->elf, ctx->elf_len, ctx->eh, i);
-    uint64_t base;
-    uint64_t end;
-    uint64_t p;
-    uint64_t cr3 = paging_kernel_cr3();
+  if (ctx->load_base == NULL || ctx->load_size == 0)
+    return;
 
-    if (sh == NULL || (sh->sh_flags & SHF_ALLOC) == 0 ||
-        ctx->addrs[i] == NULL) {
-      continue;
-    }
-    base = (uint64_t)(uintptr_t)ctx->addrs[i] & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
-    end = align_up_u64((uint64_t)(uintptr_t)ctx->addrs[i] + sh->sh_size,
-                       ATTO_PAGE_SIZE);
-    for (p = base; p < end; p += ATTO_PAGE_SIZE) {
-      if ((sh->sh_flags & SHF_EXECINSTR) != 0) {
-        (void)paging_protect_page_in(cr3, p, 0,
-                                     PAGING_WRITABLE | PAGING_NO_EXECUTE);
-      } else if ((sh->sh_flags & SHF_WRITE) != 0) {
-        (void)paging_protect_page_in(cr3, p, PAGING_NO_EXECUTE, 0);
-      } else {
-        (void)paging_protect_page_in(cr3, p, PAGING_NO_EXECUTE,
-                                     PAGING_WRITABLE);
+  for (p = base; p < base + ctx->load_size; p += ATTO_PAGE_SIZE) {
+    bool needs_exec = false;
+    bool needs_write = false;
+    bool needs_alloc = false;
+    uint16_t i;
+
+    for (i = 0; i < ctx->eh->e_shnum; i++) {
+      const Elf64_Shdr *sh = shdr_at(ctx->elf, ctx->elf_len, ctx->eh, i);
+      uint64_t sbase;
+      uint64_t send;
+
+      if (sh == NULL || (sh->sh_flags & SHF_ALLOC) == 0 ||
+          ctx->addrs[i] == NULL || sh->sh_size == 0) {
+        continue;
       }
+      sbase = (uint64_t)(uintptr_t)ctx->addrs[i];
+      send = sbase + sh->sh_size;
+      if (send <= p || sbase >= p + ATTO_PAGE_SIZE)
+        continue;
+      needs_alloc = true;
+      if ((sh->sh_flags & SHF_EXECINSTR) != 0)
+        needs_exec = true;
+      if ((sh->sh_flags & SHF_WRITE) != 0)
+        needs_write = true;
+    }
+
+    if (!needs_alloc)
+      continue;
+    if (needs_exec && needs_write) {
+      /*
+       * W^X conflict: a single 4KB page contains both executable and
+       * writable sections. Keep it non-executable to preserve W^X.
+       */
+      printk("ao: W+X module page %p, forcing RW+NX\n", (void *)p);
+      (void)paging_protect_page_in(cr3, p, PAGING_WRITABLE | PAGING_NO_EXECUTE,
+                                   0);
+    } else if (needs_exec) {
+      (void)paging_protect_page_in(cr3, p, 0,
+                                   PAGING_WRITABLE | PAGING_NO_EXECUTE);
+    } else if (needs_write) {
+      (void)paging_protect_page_in(cr3, p, PAGING_WRITABLE | PAGING_NO_EXECUTE,
+                                   0);
+    } else {
+      (void)paging_protect_page_in(cr3, p, PAGING_NO_EXECUTE, PAGING_WRITABLE);
     }
   }
 }
@@ -807,6 +843,7 @@ int ao_load_elf(const void *elf, size_t elf_len, enum ao_sig_policy policy,
   }
   rc = apply_relocations(&ctx);
   if (rc != 0) {
+    restore_load_pages(ctx.load_base, ctx.load_size);
     phys_free_pages(virt_to_phys(ctx.load_base), ctx.load_pages);
     return rc;
   }
@@ -814,16 +851,19 @@ int ao_load_elf(const void *elf, size_t elf_len, enum ao_sig_policy policy,
   if (info.init_symbol != NULL) {
     rc = find_symbol_addr(&ctx, info.init_symbol, &init_addr);
     if (rc != 0) {
+      restore_load_pages(ctx.load_base, ctx.load_size);
       phys_free_pages(virt_to_phys(ctx.load_base), ctx.load_pages);
       return rc;
     }
   } else {
+    restore_load_pages(ctx.load_base, ctx.load_size);
     phys_free_pages(virt_to_phys(ctx.load_base), ctx.load_pages);
     return -EINVAL;
   }
   if (info.exit_symbol != NULL) {
     rc = find_symbol_addr(&ctx, info.exit_symbol, &exit_addr);
     if (rc != 0) {
+      restore_load_pages(ctx.load_base, ctx.load_size);
       phys_free_pages(virt_to_phys(ctx.load_base), ctx.load_pages);
       return rc;
     }
@@ -833,6 +873,7 @@ int ao_load_elf(const void *elf, size_t elf_len, enum ao_sig_policy policy,
 
   mod = (struct ao_module *)kmalloc(sizeof(*mod));
   if (mod == NULL) {
+    restore_load_pages(ctx.load_base, ctx.load_size);
     phys_free_pages(virt_to_phys(ctx.load_base), ctx.load_pages);
     return -ENOMEM;
   }
@@ -863,6 +904,7 @@ int ao_load_elf(const void *elf, size_t elf_len, enum ao_sig_policy policy,
     if (init_rc != 0) {
       ao_modules = mod->next;
       kfree(mod);
+      restore_load_pages(ctx.load_base, ctx.load_size);
       phys_free_pages(virt_to_phys(ctx.load_base), ctx.load_pages);
       printk("ao: module init failed: %d\n", init_rc);
       return init_rc;
@@ -954,6 +996,7 @@ int ao_unload_module(const char *name) {
   }
   m->exit_fn();
   *pp = m->next;
+  restore_load_pages(m->load_base, m->load_size);
   phys_free_pages(virt_to_phys(m->load_base),
                   (m->load_size + ATTO_PAGE_SIZE - 1) / ATTO_PAGE_SIZE);
   printk("ao: unloaded %s\n", m->name);

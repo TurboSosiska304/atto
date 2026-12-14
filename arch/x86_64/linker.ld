@@ -20,18 +20,23 @@ SECTIONS
   __kernel_start = .;
 
   .limine_requests : {
+    __limine_requests_start = .;
     KEEP(*(.limine_requests_start_marker))
     KEEP(*(.limine_requests))
     KEEP(*(.limine_requests_end_marker))
+    __limine_requests_end = .;
   } :limine_requests
 
   . = ALIGN(4096);
+  __text_start = .;
   .text : {
     *(.text .text.*)
     *(.plt .plt.*)
   } :text
+  __text_end = .;
 
   . = ALIGN(4096);
+  __rodata_start = .;
   .rodata : {
     *(.rodata .rodata.*)
   } :rodata
@@ -42,8 +47,10 @@ SECTIONS
   .gnu.hash : { *(.gnu.hash) } :rodata
   .rela.dyn : { *(.rela.dyn) } :rodata
   .rela.plt : { *(.rela.plt) } :rodata
+  __rodata_end = .;
 
   . = ALIGN(4096);
+  __data_start = .;
   .data : {
     *(.data.rel.ro .data.rel.ro.*)
     *(.data .data.*)
@@ -60,6 +67,7 @@ SECTIONS
     *(.bss .bss.*)
     *(COMMON)
   } :data
+  __data_end = .;
 
   . = ALIGN(4096);
   __kernel_end = .;

@@ -34,6 +34,8 @@ fi
 } | "$(dirname "$0")/run-qemu.sh" "$iso" 45 "$log" || true
 
 for marker in \
+  "atto: kstack guard ok" \
+  "atto: wx self-check ok" \
   "security: start" \
   "security: root caps ok" \
   "security: rlimit lower ok" \
