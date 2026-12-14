@@ -589,7 +589,6 @@ static int vfs_lookup_node_unlocked(const char *path, bool follow_last,
         if (base_length == 0 || combined[base_length - 1] != '/')
           combined[base_length++] = '/';
         memcpy(combined + base_length, target, (size_t)link_length + 1);
-        base_length += (size_t)link_length;
       }
 
       next_length = strlen(combined);

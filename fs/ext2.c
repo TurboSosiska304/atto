@@ -614,6 +614,8 @@ static int ext2_get_block(struct ext2_fs *fs, struct ext2_inode *inode,
   int result;
 
   *out_block = 0;
+  if (ptrs == 0)
+    return -EIO;
 
   if (lblock < EXT2_NDIR_BLOCKS) {
     if (inode->i_block[lblock] != 0) {
@@ -794,6 +796,9 @@ static int ext2_free_inode_blocks(struct ext2_fs *fs, struct ext2_inode *inode,
   uint8_t *buf = NULL;
   uint32_t i;
   int result;
+
+  if (ptrs == 0)
+    return -EIO;
 
   for (i = 0; i < EXT2_NDIR_BLOCKS; i++) {
     if (inode->i_block[i] != 0) {
@@ -1031,6 +1036,9 @@ static int ext2_truncate_inode(struct ext2_fs *fs, struct ext2_inode *inode,
     uint32_t old_last;
     uint32_t lblock;
     uint32_t ptrs = ext2_ptrs_per_block(fs);
+
+    if (ptrs == 0)
+      return -EIO;
 
     /* Zero tail of the last kept block. */
     if ((new_size % fs->block_size) != 0) {
@@ -2282,14 +2290,18 @@ static int ext2_create_op(struct vfs_node *dir, const char *name,
 static bool ext2_dir_is_empty(struct ext2_fs *fs, struct ext2_inode *inode,
                               uint32_t ino) {
   uint8_t *buf;
+  uint32_t block_size = fs->block_size;
   uint32_t offset = 0;
 
-  buf = kmalloc(fs->block_size);
+  if (block_size == 0)
+    return false;
+
+  buf = kmalloc(block_size);
   if (buf == NULL)
     return false;
 
   while (offset < inode->i_size) {
-    uint32_t lblock = offset / fs->block_size;
+    uint32_t lblock = offset / block_size;
     uint32_t block = 0;
     uint32_t block_off = 0;
     int result;
@@ -2300,7 +2312,7 @@ static bool ext2_dir_is_empty(struct ext2_fs *fs, struct ext2_inode *inode,
       return false;
     }
     if (block == 0) {
-      offset += fs->block_size;
+      offset += block_size;
       continue;
     }
     result = ext2_read_block(fs, block, buf);
@@ -2308,13 +2320,13 @@ static bool ext2_dir_is_empty(struct ext2_fs *fs, struct ext2_inode *inode,
       kfree(buf);
       return false;
     }
-    while (block_off < fs->block_size) {
+    while (block_off < block_size) {
       uint32_t entry_ino = ext2_get_u32(buf, block_off / 4);
       uint16_t rec_len = rd_le16(buf + block_off + 4);
       uint8_t name_len = buf[block_off + 6];
       const char *ename = (const char *)(buf + block_off + 8);
 
-      if (rec_len < 8 || block_off + rec_len > fs->block_size) {
+      if (rec_len < 8 || block_off + rec_len > block_size) {
         kfree(buf);
         return false;
       }
@@ -2329,7 +2341,7 @@ static bool ext2_dir_is_empty(struct ext2_fs *fs, struct ext2_inode *inode,
       }
       block_off += rec_len;
     }
-    offset += fs->block_size;
+    offset += block_size;
   }
 
   kfree(buf);
