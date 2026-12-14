@@ -2416,6 +2416,9 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
     vma_prot |= VMA_PROT_EXEC;
   else
     pflags |= PAGING_NO_EXECUTE;
+  /* Device mappings are shared; fork must not copy them on write. */
+  if (gpu)
+    pflags |= PAGING_SHARED;
 
   vma_flags = is_private ? VMA_FLAG_PRIVATE : VMA_FLAG_SHARED;
   if (anonymous)
