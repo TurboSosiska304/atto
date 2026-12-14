@@ -63,6 +63,7 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
                         int *family, void *address, uint16_t *port);
 bool net_socket_is_connected(const struct net_socket *socket);
 int net_socket_close(struct net_socket *socket);
+int net_socket_shutdown(struct net_socket *socket, int how);
 int net_socket_set_nonblock(struct net_socket *socket, bool nonblock);
 bool net_socket_get_nonblock(const struct net_socket *socket);
 int net_socket_setsockopt(struct net_socket *socket, int level, int option,

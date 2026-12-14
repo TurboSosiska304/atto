@@ -170,9 +170,12 @@ add_executable(atto.elf
   fs/ext2_bitmap.c
   fs/iso9660.c
   fs/iso9660_parse.c
+  fs/epoll.c
+  fs/eventfd.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
+  fs/timerfd.c
   fs/vfs.c
   net/arp.c
   net/checksum.c

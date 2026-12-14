@@ -145,3 +145,30 @@ The full shape, including the CPU/RAM scale matrix, is in
 - New filesystem formats, `makefs`, Bluetooth, or a GUI package store.
 - kTLS, IPsec, or a general-purpose firewall.
 - Bluetooth audio, BLE, hibernation (S4) and a second mandatory machine.
+
+## Multiplexing status (0.6/multiplex)
+
+Implemented in this track:
+
+- `poll`, `ppoll`, `select`/`pselect6` over regular files, pipes, console,
+  sockets, eventfd and timerfd.
+- `eventfd`/`eventfd2` and `timerfd_create`/`timerfd_settime`/`timerfd_gettime`
+  with blocking and non-blocking reads, `EAGAIN`, and close wakeups.
+- `epoll_create1`, `epoll_ctl`, `epoll_wait`, `epoll_pwait` with
+  level-triggered readiness, timeout handling, `EINTR`, `EBADF`, and
+  `EPOLLERR`/`EPOLLHUP` propagation. `EPOLLET`/`EPOLLONESHOT` are rejected
+  explicitly.
+- `shutdown` for sockets and non-blocking `accept`/recv/send wakeups through
+  existing socket wait queues.
+
+Known limitations:
+
+- Epoll/poll/select readiness waiting is coarse (tick-based sleep) rather than
+  direct wait-queue registration on watched descriptors; wakeups are correct
+  but may be observed on the next scheduler tick.
+- Epoll has a fixed watch limit (`EPOLL_MAX_WATCHES`) and no epoll-over-epoll.
+- Console readability remains opportunistic/limited compared to Linux TTY
+  semantics.
+- `ppoll`/`pselect6` do not apply signal masks.
+- No dedicated CI mux-check is wired yet; validation is via existing QEMU
+  checks plus local/manual multiplex smoke coverage.

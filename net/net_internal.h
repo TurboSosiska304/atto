@@ -112,6 +112,8 @@ struct net_socket {
   struct wait_queue wait;
   bool nonblock;
   bool reuseaddr;
+  bool shut_rd;
+  bool shut_wr;
   int so_error;
   uint64_t rcv_timeout_ticks;
   uint64_t snd_timeout_ticks;
