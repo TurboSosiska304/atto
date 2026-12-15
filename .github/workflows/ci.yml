@@ -300,3 +300,37 @@ jobs:
           name: atto-x86_64-debug-iso
           path: build/x86_64-debug/atto.iso
           if-no-files-found: error
+
+  debug-image:
+    name: Debug image (KASAN/lockdep/trace/fault)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang lld clang-format cmake ninja-build \
+            qemu-system-x86 qemu-utils xorriso cpio curl tar make python3 \
+            mtools dosfstools gdisk
+
+      - name: Configure debug image
+        run: |
+          cmake -S . -B build/debug-image -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/x86_64-toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DATTO_DEBUG_IMAGE=ON
+
+      - name: Build debug image
+        run: cmake --build build/debug-image -j"$(nproc)"
+
+      - name: Debug checks (KASAN/lockdep/trace/fault)
+        run: ./tools/debug-check.sh build/debug-image/atto.iso
+
+      - name: debugfs check (debug image)
+        run: ./tools/debugfs-check.sh build/debug-image/atto.iso

@@ -15,6 +15,7 @@
 #include <atto/block.h>
 #include <atto/debugfs.h>
 #include <atto/errno.h>
+#include <atto/fault_inject.h>
 #include <atto/net.h>
 #include <atto/page_cache.h>
 #include <atto/phys.h>
@@ -23,6 +24,7 @@
 #include <atto/slab.h>
 #include <atto/smp.h>
 #include <atto/string.h>
+#include <atto/trace.h>
 #include <atto/vfs.h>
 #include <atto/workqueue.h>
 
@@ -319,6 +321,34 @@ static void render_page_cache(struct text *text) {
   text_kv_u64(text, "work_processed", workqueue_processed());
 }
 
+static void render_trace(struct text *text) {
+  char buf[2048];
+  size_t n = trace_dump(buf, sizeof(buf));
+  if (n == 0) {
+    text_put(text, "trace: disabled\n");
+    return;
+  }
+  if (n >= sizeof(buf)) {
+    n = sizeof(buf) - 1;
+  }
+  buf[n] = '\0';
+  text_put(text, buf);
+}
+
+static void render_fault(struct text *text) {
+  char buf[1024];
+  size_t n = fault_inject_dump(buf, sizeof(buf));
+  if (n == 0) {
+    text_put(text, "fault_inject: disabled\n");
+    return;
+  }
+  if (n >= sizeof(buf)) {
+    n = sizeof(buf) - 1;
+  }
+  buf[n] = '\0';
+  text_put(text, buf);
+}
+
 static int debug_render(struct debug_node *info, char *buffer,
                         size_t capacity) {
   struct text text;
@@ -349,6 +379,12 @@ static int debug_render(struct debug_node *info, char *buffer,
   case DEBUGFS_LOCKS_STATE:
     render_locks(&text);
     break;
+  case DEBUGFS_TRACE_EVENTS:
+    render_trace(&text);
+    break;
+  case DEBUGFS_FAULT_STATUS:
+    render_fault(&text);
+    break;
   default:
     return -EISDIR;
   }
@@ -370,7 +406,8 @@ static struct vfs_node *debug_node_create(enum debugfs_kind kind,
   type = (kind == DEBUGFS_ROOT || kind == DEBUGFS_MEMORY_DIR ||
           kind == DEBUGFS_SCHEDULER_DIR || kind == DEBUGFS_BLOCK_DIR ||
           kind == DEBUGFS_NETWORK_DIR || kind == DEBUGFS_MODULES_DIR ||
-          kind == DEBUGFS_PAGE_CACHE_DIR || kind == DEBUGFS_LOCKS_DIR)
+          kind == DEBUGFS_PAGE_CACHE_DIR || kind == DEBUGFS_LOCKS_DIR ||
+          kind == DEBUGFS_TRACE_DIR || kind == DEBUGFS_FAULT_DIR)
              ? VFS_DIR
              : VFS_FILE;
 
@@ -505,6 +542,12 @@ static int debug_readdir(struct vfs_node *dir, size_t index, char *name,
     case 6:
       entry = "locks";
       break;
+    case 7:
+      entry = "trace";
+      break;
+    case 8:
+      entry = "fault";
+      break;
     default:
       return -ENOENT;
     }
@@ -564,6 +607,22 @@ static int debug_readdir(struct vfs_node *dir, size_t index, char *name,
   case DEBUGFS_LOCKS_DIR:
     if (index == 0) {
       entry = "state";
+      entry_type = VFS_FILE;
+    } else {
+      return -ENOENT;
+    }
+    break;
+  case DEBUGFS_TRACE_DIR:
+    if (index == 0) {
+      entry = "events";
+      entry_type = VFS_FILE;
+    } else {
+      return -ENOENT;
+    }
+    break;
+  case DEBUGFS_FAULT_DIR:
+    if (index == 0) {
+      entry = "inject";
       entry_type = VFS_FILE;
     } else {
       return -ENOENT;

@@ -16,10 +16,12 @@
  */
 
 #include <atto/errno.h>
+#include <atto/fault_inject.h>
 #include <atto/page_cache.h>
 #include <atto/phys.h>
 #include <atto/spinlock.h>
 #include <atto/string.h>
+#include <atto/trace.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -231,6 +233,7 @@ struct page_cache_page *page_cache_lookup(struct page_cache *cache,
   if (slot == PAGE_CACHE_NO_ENTRY) {
     cache->stats.misses++;
     spin_unlock(&page_cache_lock);
+    trace_point(TRACE_PAGE_CACHE, 2, index, 0);
     return NULL;
   }
 
@@ -240,6 +243,7 @@ struct page_cache_page *page_cache_lookup(struct page_cache *cache,
   lru_push_head(cache, slot);
   cache->stats.hits++;
   spin_unlock(&page_cache_lock);
+  trace_point(TRACE_PAGE_CACHE, 1, index, 1);
   return entry;
 }
 
@@ -264,6 +268,11 @@ struct page_cache_page *page_cache_get_page(
   if (page != NULL)
     return page;
 
+  if (fault_inject_should_fail(FAULT_INJECT_PAGE_CACHE)) {
+    if (error != NULL)
+      *error = -ENOMEM;
+    return NULL;
+  }
   phys = cache->ops->alloc(cache->context);
   if (phys == 0) {
     if (error != NULL)

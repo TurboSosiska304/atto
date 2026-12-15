@@ -5,6 +5,7 @@
 #include <atto/block.h>
 #include <atto/capability.h>
 #include <atto/errno.h>
+#include <atto/fault_inject.h>
 #include <atto/namespace.h>
 #include <atto/page_cache.h>
 #include <atto/sched.h>
@@ -70,7 +71,10 @@ static bool split_path(const char *path, char *parent_path, size_t parent_size,
 
 struct vfs_node *vfs_alloc_node(enum vfs_type type, const struct vfs_ops *ops,
                                 void *private_data) {
-  struct vfs_node *node = kmalloc(sizeof(*node));
+  struct vfs_node *node;
+  if (fault_inject_should_fail(FAULT_INJECT_VFS))
+    return NULL;
+  node = kmalloc(sizeof(*node));
 
   if (node == NULL)
     return NULL;

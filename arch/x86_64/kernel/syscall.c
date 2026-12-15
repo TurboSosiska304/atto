@@ -32,6 +32,7 @@
 #include <atto/syscall.h>
 #include <atto/syscall_abi.h>
 #include <atto/timerfd.h>
+#include <atto/trace.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
@@ -3673,6 +3674,7 @@ static int64_t syscall_clock_nanosleep(uint64_t clock_id, uint64_t flags,
 
 void syscall_dispatch(struct syscall_frame *frame) {
   int64_t ret = -ENOSYS;
+  trace_point(TRACE_SYSCALL, (uint32_t)frame->number, frame->arg1, frame->arg2);
 
   switch (frame->number) {
   case SYS_read:
