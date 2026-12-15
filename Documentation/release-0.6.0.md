@@ -90,6 +90,14 @@ Status (0.6/apkg + 0.6/pkg-https slice):
    add a compatibility suite with explicit pass/fail per applet.
 5. A stable syscall ABI document and a conformance test set.
 
+Status (0.6 ABI/compat branch, not merged): `Documentation/syscall-abi.md`
+is the authoritative syscall ABI contract; `tools/abi-check.sh` verifies
+struct layouts, `-errno` returns, representative behaviors and `-ENOSYS` for
+unimplemented syscalls. `tools/compat-check.sh` runs dash, the Toybox applet
+subset and `fsck_msdosfs` with a PASS/FAIL table. Multiplexing additions
+(epoll/eventfd/timerfd) and namespace/cgroup items remain pending merge on
+their 0.6 branches.
+
 ### Isolation and limits
 
 1. PID, mount, UTS and IPC namespaces with `clone`/`unshare` flags, visible
@@ -165,7 +173,9 @@ Known limits:
 - [ ] Multiplexing: epoll/poll/select over files, pipes, sockets, eventfd and
       timerfd; accept/shutdown and non-blocking semantics tested.
 - [ ] POSIX: rename, truncate, symlink/readlink, stable getdents, fsync and
-      metadata; Toybox and BSD compatibility suite green.
+      metadata; Toybox and BSD compatibility suite green. ABI doc/conformance
+      and compat suite land on `0.6/abi-compat` (pending merge); multiplexing/
+      isolation items remain on their own 0.6 branches.
 - [ ] Isolation: PID, mount, UTS and IPC namespaces; CPU, memory and process
       limits enforced with clean failures.
 - [~] Debug: KASAN-like checks, lockdep-like checks, tracepoints and fault

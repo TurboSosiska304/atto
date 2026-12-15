@@ -195,6 +195,9 @@ jobs:
       - name: Toybox check
         run: ./tools/toybox-check.sh build/x86_64-debug/atto.iso
 
+      - name: Compatibility suite check
+        run: ./tools/compat-check.sh build/x86_64-debug/atto.iso
+
       - name: SSE context check
         run: ./tools/sse-check.sh build/x86_64-debug/atto.iso
 
