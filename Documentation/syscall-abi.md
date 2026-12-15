@@ -8,9 +8,10 @@ error conventions, known deviations, and the versioning/freeze policy.
 definitions; this document is the human-readable contract that tests and
 release gates reference.
 
-Status: 0.5.0 release state on `dev`/this 0.6 prep branch. Items marked
-**pending merge** are 0.6.0 targets that live on other branches and are not
-present in this tree.
+Status: integration branch `dev_contribute`, which contains the 0.5.0
+release state plus the merged 0.6.0 prep branches (TLS/apkg/HTTPS,
+multiplexing, namespaces/cgroups, debug tooling, ABI/compat suite and the
+soak workflow). Items marked **pending** are still absent from this tree.
 
 ## ABI versioning and freeze policy
 
@@ -55,14 +56,14 @@ Rules:
   required metadata).
 - Module semantic version (`MAJOR.MINOR.PATCH`) follows SemVer; MAJOR bumps
   on incompatible module interface/behavior changes.
-- No `.ao` loader ships in this branch; the format is a frozen specification
-  for 0.6.0/1.0 planning.
+- The `.ao` loader is implemented (see `modules.md` and `ao-abi.md`); the
+  format is versioned as ABI v1.
 
 ### `.apkg` (package format) versioning
 
-The `.apkg` package format is a 0.6.0 deliverable tracked on the `0.6/apkg`
-branch (not merged into this tree). Its ABI/versioning contract, as fixed by
-`Documentation/release-0.6.0.md`:
+The `.apkg` package format is implemented in this integration branch
+(`0.6/apkg` + `0.6/pkg-https`; see `apkg.md`). Its ABI/versioning contract,
+as fixed by `Documentation/release-0.6.0.md`:
 
 - Format: tar payload + manifest (name, version, dependencies, files, hashes)
   + Ed25519 signature + repository index.
@@ -243,15 +244,22 @@ Linux ABI contract:
 
 ## Known deviations / limits (this branch)
 
-- No `epoll`/`eventfd`/`timerfd`/`signalfd` (**pending merge**, 0.6.0 branch).
-- No PID/mount/UTS/IPC namespaces and no cgroup-like limits (**pending merge**).
+- `signalfd` is not implemented; `epoll`/`eventfd`/`timerfd` are present on
+  this integration branch (level-triggered epoll; `EPOLLET`/`EPOLLONESHOT`
+  return `-EINVAL`; poll wakeups are tick-based).
+- PID/mount/UTS/IPC namespaces and cgroup-like limits are present on this
+  integration branch with the simplified semantics in `namespaces.md`
+  (no user/network namespaces, proc-only mount).
+- `pkg-https` known issue: the HTTPS bad-repository error path can overflow
+  the 16 KiB user stack in `apkg` (tracked for 0.6).
 - `mmap`: no `MAP_FIXED`; shared file-backed mappings return `-ENOSYS`;
   anonymous shared returns `-ENOSYS`; file-backed private mappings are
   demand-paged.
 - `msync`: range/mapping validation only; no dirty shared file-cache flush.
 - `fsync`: calls VFS sync globally; not a per-file durability guarantee.
 - `ppoll`/`pselect6`: do not apply signal masks.
-- `getrandom`: deterministic fallback, not a CSPRNG.
+- `getrandom`: uses RDSEED/RDRAND hardware entropy on this branch and fails
+  closed with `-EIO` when unavailable (no deterministic fallback).
 - `statx`: returns `-ENOSYS`.
 - `chmod/chown` family: metadata success stubs where not fully backed.
 - `umask`: fixed 022.
@@ -263,16 +271,20 @@ Linux ABI contract:
 - Signal delivery is syscall-return based (see `Documentation/signals.md`).
 - No shared memory, no `mremap`.
 
-## 0.6.0 additions pending merge (not in this branch)
+## 0.6.0 additions merged on this integration branch
 
-The following are release-plan items for 0.6.0 and must not be claimed as
-implemented here until merged:
+The following 0.6.0 features are present on `dev_contribute` (their branch
+tests are in CI; see each subsystem doc for limits):
 
-- `epoll_create/ctl/wait`, `eventfd`, `timerfd`, and multiplexing fixes.
-- Correct non-blocking `accept`/`shutdown`/`EAGAIN` semantics across all fds.
-- PID, mount, UTS, IPC namespaces (`clone`/`unshare`) and `/proc` visibility.
-- cgroup-like CPU/memory/process-count limits.
-- `.apkg` tool/format implementation (branch `0.6/apkg`).
+- `epoll_create1/ctl/wait`, `eventfd`, `timerfd`, poll/select fixes, and
+  non-blocking `accept`/`shutdown`/`EAGAIN` semantics (`multiplexing.md`).
+- PID, mount, UTS, IPC namespaces (`clone`/`unshare`/`setns`), `/proc`
+  namespace visibility, and cgroup-like CPU/memory/process-count limits
+  (`SYS_atto_cgroup`; `namespaces.md`).
+- TLS (BearSSL), `getrandom` hardware entropy, `.apkg` format/tool, and
+  HTTPS repository transport (`tls.md`, `apkg.md`).
+- Debug image (KASAN-like, lockdep-like, tracepoints, fault injection;
+  `debugging.md`) and the long-run soak workflow (`soak.md`).
 
 ## Conformance
 

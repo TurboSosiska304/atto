@@ -207,16 +207,30 @@ static void check_enosys_contract(void) {
   if (r != -38)
     fail("ABI: unknown enosys");
 
-  /* epoll_create1/eventfd2/timerfd_create are 0.6 pending-merge items. */
+  /*
+   * The 0.6 multiplexing syscalls are merged into this integration branch;
+   * they must no longer return ENOSYS. Invalid flags must still be rejected.
+   */
   r = raw_syscall1(291, 0); /* epoll_create1 */
-  if (r != -38)
+  if (r == -38)
     fail("ABI: epoll_create1 enosys");
+  if (r >= 0)
+    (void)close((int)r);
+  r = raw_syscall1(291, 1); /* epoll_create1(EPOLL_CLOEXEC) */
+  if (r == -38)
+    fail("ABI: epoll_create1 enosys");
+  if (r >= 0)
+    (void)close((int)r);
   r = raw_syscall2(290, 0, 0); /* eventfd2 */
-  if (r != -38)
+  if (r == -38)
     fail("ABI: eventfd2 enosys");
+  if (r >= 0)
+    (void)close((int)r);
   r = raw_syscall2(283, 0, 0); /* timerfd_create */
-  if (r != -38)
+  if (r == -38)
     fail("ABI: timerfd_create enosys");
+  if (r >= 0)
+    (void)close((int)r);
 }
 
 static void check_basic_syscalls(void) {
