@@ -183,7 +183,12 @@ Known limits:
       `tools/debug-check.sh`/CI debug-image job. Not full Linux KASAN/lockdep;
       see [debugging.md](debugging.md).
 - [ ] Soak: eight hours loaded plus idle on four CPUs, with no panic, leak or
-      lost wakeup (not run in this preparatory change).
+      lost wakeup. Workload/script/workflow/selftest are implemented on
+      `0.6/soak8`; a short 4-CPU local validation passed
+      (120s load + 30s idle, `SOAK_BOOT_MARGIN=300`). The full 8-hour loaded
+      gate has not been run: GitHub Actions is limited to 6-hour jobs, so the
+      workflow runs a 5-hour CI soak (240m load + 60m idle) and the 8h gate
+      must be run locally/self-hosted (see `Documentation/soak.md`).
 - [ ] All existing checks and the nightly matrix stay green.
 - [ ] `Documentation/release-0.6.0.md` updated, limitations recorded, tag
       `v0.6.0`.

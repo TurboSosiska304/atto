@@ -5,12 +5,12 @@
 #include "libc/atto.h"
 
 /*
- * Kernel soak workload for the 0.5.0 release gate.
+ * Kernel soak workload for the 0.6.0 release gate.
  *
  * Exercises page-cache-backed file I/O, fork/exec churn, mmap (anonymous and
  * file-backed demand paging), TCP loopback, and allocation churn. Prints
- * periodic memory counters and exits 0 only after the load and idle phases
- * complete without panics, lost wakeups, or counter errors.
+ * periodic memory/page-cache/scheduler/TCP counters and exits 0 only after the
+ * load and idle phases complete without panics, lost wakeups, or leak growth.
  */
 
 #define SOAK_DIR "/soakdir"
@@ -56,25 +56,11 @@ static int64_t now_seconds(void) {
   return ts.tv_sec;
 }
 
-static uint64_t parse_meminfo_kb(const char *key) {
-  char buffer[512];
-  int fd;
-  long count;
+static uint64_t parse_kv_u64(const char *text, size_t count, const char *key) {
   size_t key_len = strlen(key);
-  const char *p;
-  const char *end;
+  const char *p = text;
+  const char *end = text + count;
 
-  fd = open("/proc/meminfo", O_RDONLY);
-  if (fd < 0)
-    return 0;
-  count = read(fd, buffer, sizeof(buffer) - 1);
-  close(fd);
-  if (count <= 0)
-    return 0;
-  buffer[count] = '\0';
-
-  p = buffer;
-  end = buffer + count;
   while (p < end) {
     size_t line_len = 0;
     const char *line = p;
@@ -100,76 +86,147 @@ static uint64_t parse_meminfo_kb(const char *key) {
     }
   }
   return 0;
+}
+
+static int read_file(const char *path, char *buffer, size_t capacity) {
+  int fd;
+  long count;
+
+  fd = open(path, O_RDONLY);
+  if (fd < 0)
+    return -1;
+  count = read(fd, buffer, capacity - 1);
+  close(fd);
+  if (count <= 0)
+    return -1;
+  buffer[count] = '\0';
+  return (int)count;
+}
+
+static uint64_t parse_meminfo_kb(const char *key) {
+  char buffer[512];
+  int count = read_file("/proc/meminfo", buffer, sizeof(buffer));
+
+  if (count < 0)
+    return 0;
+  return parse_kv_u64(buffer, (size_t)count, key);
 }
 
 static uint64_t parse_pagecache(const char *key) {
   char buffer[512];
-  int fd;
-  long count;
+  int count = read_file("/proc/pagecache", buffer, sizeof(buffer));
+
+  if (count < 0)
+    return 0;
+  return parse_kv_u64(buffer, (size_t)count, key);
+}
+
+static uint64_t sum_sched_counter(const char *key) {
+  char buffer[2048];
+  int count =
+      read_file("/sys/kernel/debug/scheduler/tasks", buffer, sizeof(buffer));
   size_t key_len = strlen(key);
   const char *p;
   const char *end;
+  uint64_t total = 0;
 
-  fd = open("/proc/pagecache", O_RDONLY);
-  if (fd < 0)
+  if (count < 0)
     return 0;
-  count = read(fd, buffer, sizeof(buffer) - 1);
-  close(fd);
-  if (count <= 0)
-    return 0;
-  buffer[count] = '\0';
-
   p = buffer;
   end = buffer + count;
   while (p < end) {
-    size_t line_len = 0;
     const char *line = p;
+    const char *line_end = p;
 
-    while (p < end && *p != '\n') {
-      p++;
-      line_len++;
-    }
-    if (p < end)
-      p++;
-    if (line_len >= key_len && memcmp(line, key, key_len) == 0) {
-      uint64_t value = 0;
-      const char *cursor = line + key_len;
+    while (line_end < end && *line_end != '\n')
+      line_end++;
+    p = line_end < end ? line_end + 1 : line_end;
+    if ((size_t)(line_end - line) < 4 || memcmp(line, "cpu=", 4) != 0)
+      continue;
+    {
+      const char *cursor = line;
 
-      while (cursor < line + line_len &&
-             (*cursor == ' ' || *cursor == '\t' || *cursor == ':'))
-        cursor++;
-      while (cursor < line + line_len && *cursor >= '0' && *cursor <= '9') {
-        value = value * 10 + (uint64_t)(*cursor - '0');
-        cursor++;
+      while (cursor < line_end) {
+        if ((size_t)(line_end - cursor) > key_len &&
+            memcmp(cursor, key, key_len) == 0 && cursor[key_len] == '=') {
+          uint64_t value = 0;
+          const char *q = cursor + key_len + 1;
+
+          while (q < line_end && *q >= '0' && *q <= '9') {
+            value = value * 10 + (uint64_t)(*q - '0');
+            q++;
+          }
+          total += value;
+          break;
+        }
+        while (cursor < line_end && *cursor != ' ')
+          cursor++;
+        while (cursor < line_end && *cursor == ' ')
+          cursor++;
       }
-      return value;
     }
   }
-  return 0;
+  return total;
 }
 
-static void print_counters(const char *tag, uint64_t iter) {
+static void print_counters(const char *tag, uint64_t iter, uint64_t tcp_ok) {
   uint64_t memfree = parse_meminfo_kb("MemFree");
   uint64_t memavail = parse_meminfo_kb("MemAvailable");
   uint64_t pc_pages = parse_pagecache("Pages");
   uint64_t pc_hits = parse_pagecache("Hits");
   uint64_t pc_misses = parse_pagecache("Misses");
+  uint64_t pc_dirty = parse_pagecache("Dirty");
+  uint64_t sched_sw = sum_sched_counter("switches");
+  uint64_t sched_wake = sum_sched_counter("wakeups");
 
   putstr("soak: ");
   putstr(tag);
   putstr(" iter=");
   putu64(iter);
+  putstr(" tcp=");
+  putu64(tcp_ok);
   putstr(" memfree_kb=");
   putu64(memfree);
   putstr(" memavail_kb=");
   putu64(memavail);
   putstr(" pc_pages=");
   putu64(pc_pages);
+  putstr(" pc_dirty=");
+  putu64(pc_dirty);
   putstr(" pc_hits=");
   putu64(pc_hits);
   putstr(" pc_misses=");
   putu64(pc_misses);
+  putstr(" sched_switches=");
+  putu64(sched_sw);
+  putstr(" sched_wakeups=");
+  putu64(sched_wake);
   putstr("\n");
+}
+
+static void check_leak_limits(uint64_t baseline_free, uint64_t baseline_avail,
+                              uint64_t min_free_ratio, const char *phase) {
+  uint64_t free_kb = parse_meminfo_kb("MemFree");
+  uint64_t avail_kb = parse_meminfo_kb("MemAvailable");
+  uint64_t min_free = baseline_free * min_free_ratio / 100;
+  uint64_t min_avail = baseline_avail * min_free_ratio / 100;
+
+  if (baseline_free == 0)
+    return;
+  if (free_kb < min_free && avail_kb < min_avail) {
+    putstr("soak: leak limit ");
+    putstr(phase);
+    putstr(" memfree_kb=");
+    putu64(free_kb);
+    putstr(" min_free_kb=");
+    putu64(min_free);
+    putstr(" memavail_kb=");
+    putu64(avail_kb);
+    putstr(" min_avail_kb=");
+    putu64(min_avail);
+    putstr("\n");
+    fail("leak_growth");
+  }
 }
 
 static int write_full(int fd, const void *buffer, size_t length) {
@@ -253,7 +310,6 @@ static int soak_file_io(uint64_t iter) {
   if (check_pattern(readback, sizeof(readback), seed) != 0)
     return -1;
 
-  /* Rewrite with a different pattern. */
   seed ^= 0x00ff00ffU;
   fill_pattern(buffer, sizeof(buffer), seed);
   fd = open(SOAK_FILE, O_WRONLY | O_CREAT, 0644);
@@ -276,7 +332,6 @@ static int soak_file_io(uint64_t iter) {
   if (check_pattern(readback, sizeof(readback), seed) != 0)
     return -1;
 
-  /* Rename, read back, truncate, unlink. */
   unlink(SOAK_RENAME);
   if (rename(SOAK_FILE, SOAK_RENAME) != 0)
     return -1;
@@ -313,7 +368,6 @@ static int soak_fork_exec(void) {
   int pid;
   int status;
 
-  /* Plain fork/exit churn. */
   pid = fork();
   if (pid < 0)
     return -1;
@@ -324,7 +378,6 @@ static int soak_fork_exec(void) {
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
     return -1;
 
-  /* Fork + exec a small program. */
   pid = fork();
   if (pid < 0)
     return -1;
@@ -523,7 +576,11 @@ static int parse_u64(const char *text, uint64_t *value) {
   if (text == NULL || text[0] == '\0')
     return -1;
   while (text[i] >= '0' && text[i] <= '9') {
-    result = result * 10 + (uint64_t)(text[i] - '0');
+    uint64_t digit = (uint64_t)(text[i] - '0');
+
+    if (result > ((uint64_t)-1 - digit) / 10)
+      return -1;
+    result = result * 10 + digit;
     i++;
   }
   if (i == 0)
@@ -537,13 +594,53 @@ static int parse_u64(const char *text, uint64_t *value) {
   return 0;
 }
 
+static int parse_u64_token(const char *text, size_t len, uint64_t *value) {
+  char tmp[32];
+
+  if (len == 0 || len >= sizeof(tmp))
+    return -1;
+  memcpy(tmp, text, len);
+  tmp[len] = '\0';
+  return parse_u64(tmp, value);
+}
+
+static size_t collect_u64_args(int argc, char **argv, uint64_t *values,
+                               size_t max_values) {
+  size_t count = 0;
+  int i;
+
+  for (i = 1; i < argc && count < max_values; i++) {
+    const char *p = argv[i];
+
+    while (*p != '\0') {
+      const char *q;
+
+      while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+        p++;
+      if (*p == '\0')
+        break;
+      q = p;
+      while (*q >= '0' && *q <= '9')
+        q++;
+      if (q == p)
+        fail("bad_arg");
+      if (parse_u64_token(p, (size_t)(q - p), &values[count]) != 0)
+        fail("bad_arg");
+      count++;
+      if (count >= max_values)
+        return count;
+      p = q;
+    }
+  }
+  return count;
+}
+
 static void sleep_seconds(uint64_t seconds) {
   struct timespec req;
 
   req.tv_sec = (int64_t)seconds;
   req.tv_nsec = 0;
   while (nanosleep(&req, &req) != 0) {
-    /* Retry on interrupt, keeping remaining time. */
     if (req.tv_sec <= 0 && req.tv_nsec <= 0)
       break;
   }
@@ -553,55 +650,31 @@ int main(int argc, char **argv, char **envp) {
   uint64_t load_seconds = 120;
   uint64_t idle_seconds = 30;
   uint64_t report_every = 25;
+  uint64_t min_free_ratio = 40;
+  uint64_t args[4];
+  size_t arg_count;
   uint64_t iter = 0;
+  uint64_t tcp_ok = 0;
   int64_t start;
   int64_t load_end;
   uint64_t baseline_free;
+  uint64_t baseline_avail;
 
   (void)envp;
 
-  if (argc > 1 && parse_u64(argv[1], &load_seconds) != 0)
-    fail("bad load_seconds");
-  if (argc == 3) {
-    /*
-     * Some shells pass the remaining arguments as one string. Accept
-     * "idle report_every" in argv[2] to stay robust.
-     */
-    const char *p = argv[2];
-    const char *q;
-
-    while (*p == ' ' || *p == '\t')
-      p++;
-    q = p;
-    while (*q >= '0' && *q <= '9')
-      q++;
-    if (q == p)
-      fail("bad idle_seconds");
-    {
-      char tmp[32];
-      size_t len = (size_t)(q - p);
-
-      if (len >= sizeof(tmp))
-        fail("bad idle_seconds");
-      memcpy(tmp, p, len);
-      tmp[len] = '\0';
-      if (parse_u64(tmp, &idle_seconds) != 0)
-        fail("bad idle_seconds");
-    }
-    while (*q == ' ' || *q == '\t')
-      q++;
-    if (*q != '\0') {
-      if (parse_u64(q, &report_every) != 0)
-        fail("bad report_every");
-    }
-  } else {
-    if (argc > 2 && parse_u64(argv[2], &idle_seconds) != 0)
-      fail("bad idle_seconds");
-    if (argc > 3 && parse_u64(argv[3], &report_every) != 0)
-      fail("bad report_every");
-  }
+  arg_count = collect_u64_args(argc, argv, args, 4);
+  if (arg_count > 0)
+    load_seconds = args[0];
+  if (arg_count > 1)
+    idle_seconds = args[1];
+  if (arg_count > 2)
+    report_every = args[2];
+  if (arg_count > 3)
+    min_free_ratio = args[3];
   if (report_every == 0)
     report_every = 1;
+  if (min_free_ratio == 0 || min_free_ratio > 100)
+    fail("bad_min_free_ratio");
 
   putstr("soak: start load=");
   putu64(load_seconds);
@@ -609,15 +682,20 @@ int main(int argc, char **argv, char **envp) {
   putu64(idle_seconds);
   putstr(" report_every=");
   putu64(report_every);
+  putstr(" min_free_ratio=");
+  putu64(min_free_ratio);
   putstr("\n");
 
   mkdir(SOAK_DIR, 0755);
 
   baseline_free = parse_meminfo_kb("MemFree");
+  baseline_avail = parse_meminfo_kb("MemAvailable");
+  if (baseline_avail == 0)
+    baseline_avail = baseline_free;
   putstr("soak: baseline memfree_kb=");
   putu64(baseline_free);
   putstr(" memavail_kb=");
-  putu64(parse_meminfo_kb("MemAvailable"));
+  putu64(baseline_avail);
   putstr(" pc_pages=");
   putu64(parse_pagecache("Pages"));
   putstr("\n");
@@ -639,18 +717,26 @@ int main(int argc, char **argv, char **envp) {
       fail("mmap_file");
     if (soak_tcp_loopback(iter) != 0)
       fail("tcp_loopback");
-    if ((iter % report_every) == 0)
-      print_counters("progress", iter);
+    tcp_ok++;
+    if ((iter % report_every) == 0) {
+      print_counters("progress", iter, tcp_ok);
+      check_leak_limits(baseline_free, baseline_avail, min_free_ratio,
+                        "progress");
+    }
   }
 
   putstr("soak: load done iter=");
   putu64(iter);
+  putstr(" tcp=");
+  putu64(tcp_ok);
   putstr("\n");
-  print_counters("after_load", iter);
+  print_counters("after_load", iter, tcp_ok);
+  check_leak_limits(baseline_free, baseline_avail, min_free_ratio,
+                    "after_load");
 
   if (idle_seconds > 0) {
     uint64_t idle_left = idle_seconds;
-    uint64_t chunk = 10;
+    uint64_t chunk = 30;
 
     if (chunk > idle_seconds)
       chunk = idle_seconds;
@@ -659,13 +745,17 @@ int main(int argc, char **argv, char **envp) {
 
       sleep_seconds(sleep_for);
       idle_left -= sleep_for;
-      print_counters("idle", iter);
+      print_counters("idle", iter, tcp_ok);
+      check_leak_limits(baseline_free, baseline_avail, min_free_ratio, "idle");
     }
   }
 
-  print_counters("final", iter);
+  print_counters("final", iter, tcp_ok);
+  check_leak_limits(baseline_free, baseline_avail, min_free_ratio, "final");
   putstr("soak: PASS iter=");
   putu64(iter);
+  putstr(" tcp=");
+  putu64(tcp_ok);
   putstr("\n");
   return 0;
 }

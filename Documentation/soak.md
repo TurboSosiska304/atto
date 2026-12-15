@@ -1,22 +1,33 @@
 # Soak test
 
-The 0.5.0 soak gate exercises the kernel under mixed load on four CPUs and
-then checks that it idles cleanly. It is not a per-push CI check; it runs as
-`workflow_dispatch` or on the weekly schedule.
+The 0.6.0 soak gate exercises the kernel under mixed load on four CPUs and
+then checks that it idles cleanly. It runs as `workflow_dispatch` or on the
+weekly schedule, and the full 8-hour release gate is run locally or on a
+self-hosted runner.
 
 ## Workload
 
-`/bin/soak [load_seconds] [idle_seconds] [report_every]` runs a deterministic
-loop during the load phase:
+`/bin/soak [load_seconds] [idle_seconds] [report_every] [min_free_ratio]`
+runs a deterministic loop during the load phase:
 
 - file I/O on ramfs: create, write, read, rewrite, rename, truncate, unlink;
-- fork/exec churn: a plain fork/exit child and a fork/exec of `/bin/echo`;
+- fork/exec churn: a plain fork/exit child and a fork/exec of `/bin/hello`;
 - anonymous `mmap`/touch/`munmap` and file-backed private `mmap` reads;
 - a TCP loopback client/server exchange on `127.0.0.1`;
-- periodic progress lines with `/proc/meminfo` and `/proc/pagecache` counters.
+- periodic progress lines with memory, page-cache, scheduler and TCP counters.
+
+The TCP counter is the number of successful loopback request/response
+exchanges completed by the soak (`tcp=`). Scheduler counters are summed from
+`/sys/kernel/debug/scheduler/tasks` when debugfs is mounted (`sched_switches=`,
+`sched_wakeups=`); if the file is unavailable they are reported as zero.
 
 After the load phase it idles for the requested duration, printing counters,
 then prints a final counter line and `soak: PASS`.
+
+The guest fails early (`soak: FAIL leak_growth`) if memory drops below the
+configured baseline ratio during the run. The host script also checks every
+reported counter line, so leak growth over the whole run is rejected even if
+memory appears to recover before the final sample.
 
 ## Local run
 
@@ -33,28 +44,56 @@ Environment variables:
 
 - `SOAK_LOAD_SECONDS` (default `120`)
 - `SOAK_IDLE_SECONDS` (default `30`)
+- `SOAK_LOAD_MINUTES` / `SOAK_IDLE_MINUTES` (override seconds)
+- `SOAK_LOAD_HOURS` / `SOAK_IDLE_HOURS` (override minutes/seconds)
 - `SOAK_REPORT_EVERY` (default `25`)
 - `SOAK_CPUS` (default `4`)
-- `SOAK_MIN_FREE_RATIO` (default `40`, final free/available memory must stay
-  at or above this percentage of the baseline)
+- `SOAK_MIN_FREE_RATIO` (default `40`, sampled and final free/available memory
+  must stay at or above this percentage of the baseline)
 - `SOAK_BOOT_MARGIN` (default `120`, seconds added to the QEMU timeout)
 
 QEMU TCG is slow, so the local defaults are intentionally short.
 
 ## Release gate
 
-The 0.5.0 gate requires two hours under load and one hour idle on four CPUs
-with no panic, no assertion, no lost wakeups, and memory returning near the
-baseline. Run it with:
+The 0.6.0 gate requires eight hours under load on four CPUs, then an idle
+phase with counters, with no panic, no assertion, no lost wakeup, and no leak
+growth.
+
+GitHub Actions jobs are limited to 6 hours, so the full 8-hour loaded gate
+cannot be completed in one GitHub-hosted job. The workflow
+`.github/workflows/soak.yml` runs a CI soak that fits the limit (default 240
+minutes load + 60 minutes idle, 5 hours total) and refuses larger totals.
+
+Run the full 0.6.0 gate locally or on a self-hosted runner:
 
 ```sh
-SOAK_LOAD_SECONDS=7200 SOAK_IDLE_SECONDS=3600 \
+SOAK_LOAD_HOURS=8 SOAK_IDLE_MINUTES=60 SOAK_BOOT_MARGIN=300 \
   ./tools/soak.sh build/x86_64-debug/atto.iso
 ```
 
-Or trigger `.github/workflows/soak.yml`, which defaults to 120 load minutes
-and 60 idle minutes.
+For a shorter confidence run before the full gate:
 
-The workflow and in-guest workload are implemented on this branch. The full
-3-hour run has not been completed in this change and remains required before
-tagging `v0.5.0`.
+```sh
+SOAK_LOAD_MINUTES=60 SOAK_IDLE_MINUTES=15 \
+  ./tools/soak.sh build/x86_64-debug/atto.iso
+```
+
+## Status
+
+Implemented on this branch:
+
+- long-run soak workload with configurable load/idle phases (hours/minutes/
+  seconds), periodic memory/page-cache/scheduler/TCP counters, whole-run
+  leak-growth limits, and clean halt;
+- `tools/soak.sh` timeout/marker/leak parsing for long runs;
+- `tools/soak-selftest.sh` synthetic-log checks for pass, leak-growth, guest
+  failure, and missing-marker (hang/timeout) cases;
+- `.github/workflows/soak.yml` weekly/manual CI soak within the GitHub 6-hour
+  job limit.
+
+Not completed on this branch:
+
+- the full 0.6.0 release gate (8 hours loaded plus idle on four CPUs). This
+  must be run locally or on a self-hosted runner and recorded before tagging
+  `v0.6.0`.

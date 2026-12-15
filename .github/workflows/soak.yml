@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       load_minutes:
-        description: "Load phase duration in minutes"
+        description: "Load phase duration in minutes (0.6.0 gate: 480)"
         required: false
-        default: "120"
+        default: "240"
       idle_minutes:
         description: "Idle phase duration in minutes"
         required: false
@@ -23,9 +23,9 @@ permissions:
 
 jobs:
   soak:
-    name: SMP soak test
+    name: SMP soak test (GitHub 6h limit)
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,11 +64,19 @@ jobs:
 
       - name: Soak test
         env:
-          SOAK_LOAD_MINUTES: ${{ inputs.load_minutes || '120' }}
+          SOAK_LOAD_MINUTES: ${{ inputs.load_minutes || '240' }}
           SOAK_IDLE_MINUTES: ${{ inputs.idle_minutes || '60' }}
           SOAK_CPUS: ${{ inputs.cpus || '4' }}
           SOAK_BOOT_MARGIN: 180
         run: |
+          set -eu
+          total=$((SOAK_LOAD_MINUTES + SOAK_IDLE_MINUTES))
+          if [ "$total" -gt 330 ]; then
+            echo "soak: ${total} minutes exceeds the GitHub-hosted 6h job budget" >&2
+            echo "soak: run the 0.6.0 8h gate locally or on a self-hosted runner" >&2
+            echo "soak: see Documentation/soak.md" >&2
+            exit 2
+          fi
           SOAK_LOAD_SECONDS=$((SOAK_LOAD_MINUTES * 60)) \
           SOAK_IDLE_SECONDS=$((SOAK_IDLE_MINUTES * 60)) \
           ./tools/soak.sh build/x86_64-debug/atto.iso
