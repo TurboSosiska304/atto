@@ -283,6 +283,8 @@ int net_socket_sendto(struct net_socket *socket, int family,
                       size_t length) {
   if (socket == NULL || !socket->used || data == NULL)
     return -EINVAL;
+  if (socket->shut_wr)
+    return -EPIPE;
   if (length > NET_MAX_PAYLOAD)
     return -EMSGSIZE;
 
@@ -366,6 +368,8 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
 
   if (socket == NULL || !socket->used)
     return -EINVAL;
+  if (socket->shut_rd)
+    return 0;
 
   if (socket->kind == NET_SOCKET_TCP) {
     int result = net_tcp_recv(socket, data, length);
@@ -412,6 +416,22 @@ int net_socket_recvfrom(struct net_socket *socket, void *data, size_t length,
   socket->head = (socket->head + 1U) % NET_SOCKET_QUEUE;
   socket->count--;
   return (int)copy_length;
+}
+
+int net_socket_shutdown(struct net_socket *socket, int how) {
+  if (socket == NULL || !socket->used)
+    return -EINVAL;
+  if (how != 0 && how != 1 && how != 2)
+    return -EINVAL;
+  if (how == 0 || how == 2)
+    socket->shut_rd = true;
+  if (how == 1 || how == 2) {
+    socket->shut_wr = true;
+    if (socket->kind == NET_SOCKET_TCP)
+      (void)net_tcp_close(socket);
+  }
+  wait_queue_wake_all(&socket->wait);
+  return 0;
 }
 
 int net_socket_close(struct net_socket *socket) {
@@ -809,7 +829,9 @@ int net_socket_poll(struct net_socket *socket, uint32_t events,
   net_poll();
 
   if ((events & 0x001U) != 0) {
-    if (socket->kind == NET_SOCKET_TCP) {
+    if (socket->shut_rd) {
+      out |= 0x001U;
+    } else if (socket->kind == NET_SOCKET_TCP) {
       if (socket->tcp.state == TCP_LISTEN) {
         if (socket->tcp.pending_count > 0)
           out |= 0x001U;
@@ -824,7 +846,9 @@ int net_socket_poll(struct net_socket *socket, uint32_t events,
   }
 
   if ((events & 0x004U) != 0) {
-    if (socket->kind == NET_SOCKET_TCP) {
+    if (socket->shut_wr) {
+      out |= 0x004U;
+    } else if (socket->kind == NET_SOCKET_TCP) {
       if (socket->tcp.state == TCP_ESTABLISHED ||
           socket->tcp.state == TCP_CLOSE_WAIT || socket->tcp.reset ||
           socket->tcp.state == TCP_CLOSED)
@@ -834,6 +858,8 @@ int net_socket_poll(struct net_socket *socket, uint32_t events,
     }
   }
 
+  if (socket->kind == NET_SOCKET_TCP && (socket->tcp.reset || socket->shut_wr))
+    out |= 0x0010U;
   if (socket->kind == NET_SOCKET_TCP && socket->tcp.reset)
     out |= 0x008U;
 

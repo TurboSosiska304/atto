@@ -170,9 +170,12 @@ add_executable(atto.elf
   fs/ext2_bitmap.c
   fs/iso9660.c
   fs/iso9660_parse.c
+  fs/epoll.c
+  fs/eventfd.c
   fs/file.c
   fs/initramfs.c
   fs/pipe.c
+  fs/timerfd.c
   fs/vfs.c
   net/arp.c
   net/checksum.c
@@ -416,6 +419,7 @@ set(ATTO_SH_ELF "${CMAKE_BINARY_DIR}/sh.elf")
 set(ATTO_HELLO_ELF "${CMAKE_BINARY_DIR}/hello.elf")
 set(ATTO_PIPETEST_ELF "${CMAKE_BINARY_DIR}/pipetest.elf")
 set(ATTO_DUPTEST_ELF "${CMAKE_BINARY_DIR}/duptest.elf")
+set(ATTO_MUXTEST_ELF "${CMAKE_BINARY_DIR}/muxtest.elf")
 set(ATTO_SIGTEST_ELF "${CMAKE_BINARY_DIR}/sigtest.elf")
 set(ATTO_JOBTEST_ELF "${CMAKE_BINARY_DIR}/jobtest.elf")
 set(ATTO_COWTEST_ELF "${CMAKE_BINARY_DIR}/cowtest.elf")
@@ -1031,6 +1035,21 @@ add_custom_command(
           ${ATTO_USER_COMMON}
           "${CMAKE_SOURCE_DIR}/user/user.ld"
   COMMENT "Building user duptest"
+  VERBATIM
+)
+
+add_custom_command(
+  OUTPUT "${ATTO_MUXTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_MUXTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/muxtest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/muxtest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user muxtest"
   VERBATIM
 )
 
@@ -1748,6 +1767,9 @@ add_custom_command(
           "${ATTO_DUPTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/duptest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_MUXTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/muxtest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_SIGTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/sigtest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1960,6 +1982,7 @@ add_custom_command(
           "${ATTO_HELLO_ELF}"
           "${ATTO_PIPETEST_ELF}"
           "${ATTO_DUPTEST_ELF}"
+          "${ATTO_MUXTEST_ELF}"
           "${ATTO_SIGTEST_ELF}"
           "${ATTO_JOBTEST_ELF}"
           "${ATTO_COWTEST_ELF}"

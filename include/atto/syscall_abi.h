@@ -118,10 +118,19 @@
 #define SYS_readlinkat 267
 #define SYS_fchmodat 268
 #define SYS_faccessat 269
+#define SYS_epoll_wait 232
+#define SYS_epoll_ctl 233
 #define SYS_pselect6 270
 #define SYS_ppoll 271
 #define SYS_set_robust_list 273
 #define SYS_get_robust_list 274
+#define SYS_epoll_pwait 281
+#define SYS_timerfd_create 283
+#define SYS_eventfd 284
+#define SYS_timerfd_settime 286
+#define SYS_timerfd_gettime 287
+#define SYS_eventfd2 290
+#define SYS_epoll_create1 291
 #define SYS_dup3 292
 #define SYS_pipe2 293
 #define SYS_prlimit64 302
@@ -184,6 +193,41 @@
 #define LINUX_F_DUPFD_CLOEXEC 1030
 
 #define LINUX_FD_CLOEXEC 1
+
+#define LINUX_POLLIN 0x0001
+#define LINUX_POLLPRI 0x0002
+#define LINUX_POLLOUT 0x0004
+#define LINUX_POLLERR 0x0008
+#define LINUX_POLLHUP 0x0010
+#define LINUX_POLLNVAL 0x0020
+#define LINUX_POLLRDHUP 0x2000
+
+#define LINUX_EFD_SEMAPHORE 00000001
+#define LINUX_EFD_CLOEXEC 02000000
+#define LINUX_EFD_NONBLOCK 00004000
+
+#define LINUX_TFD_CLOEXEC 02000000
+#define LINUX_TFD_NONBLOCK 00004000
+#define LINUX_TFD_TIMER_ABSTIME 1
+
+#define LINUX_EPOLL_CLOEXEC 02000000
+#define LINUX_EPOLL_CTL_ADD 1
+#define LINUX_EPOLL_CTL_DEL 2
+#define LINUX_EPOLL_CTL_MOD 3
+
+#define LINUX_EPOLLIN 0x00000001U
+#define LINUX_EPOLLPRI 0x00000002U
+#define LINUX_EPOLLOUT 0x00000004U
+#define LINUX_EPOLLERR 0x00000008U
+#define LINUX_EPOLLHUP 0x00000010U
+#define LINUX_EPOLLRDHUP 0x00002000U
+#define LINUX_EPOLLONESHOT (1U << 30)
+#define LINUX_EPOLLET (1U << 31)
+
+struct linux_epoll_event {
+  uint32_t events;
+  uint64_t data;
+} __attribute__((packed));
 
 #define WNOHANG 1
 #define WUNTRACED 2

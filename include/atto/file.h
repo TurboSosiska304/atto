@@ -11,6 +11,9 @@ struct vfs_node;
 struct pipe;
 struct block_device;
 struct net_socket;
+struct eventfd;
+struct timerfd;
+struct epoll;
 
 #define FILE_READ 1
 #define FILE_WRITE 2
@@ -22,6 +25,9 @@ enum file_type {
   FILE_BLOCK = 4,
   FILE_SOCKET = 5,
   FILE_GPU = 6,
+  FILE_EVENTFD = 7,
+  FILE_TIMERFD = 8,
+  FILE_EPOLL = 9,
 };
 
 struct file {
@@ -33,6 +39,9 @@ struct file {
   struct pipe *pipe;
   struct block_device *block;
   struct net_socket *socket;
+  struct eventfd *eventfd;
+  struct timerfd *timerfd;
+  struct epoll *epoll;
   bool nonblock;
 };
 
@@ -42,5 +51,9 @@ struct file *file_alloc_pipe(struct pipe *pipe, uint32_t flags);
 struct file *file_alloc_block(struct block_device *device, uint32_t flags);
 struct file *file_alloc_socket(struct net_socket *socket, uint32_t flags);
 struct file *file_alloc_gpu(uint32_t flags);
+struct file *file_alloc_eventfd(struct eventfd *efd, uint32_t flags);
+struct file *file_alloc_timerfd(struct timerfd *tfd, uint32_t flags);
+struct file *file_alloc_epoll(struct epoll *ep);
 void file_ref(struct file *file);
 void file_unref(struct file *file);
+short file_poll(struct file *file, short events);
