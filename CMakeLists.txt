@@ -200,6 +200,8 @@ add_executable(atto.elf
   kernel/capability.c
   kernel/stack_protector.c
   kernel/sched.c
+  kernel/namespace.c
+  kernel/cgroup.c
   kernel/printk.c
   kernel/workqueue.c
   lib/string.c
@@ -432,6 +434,7 @@ set(ATTO_POSIXFSTEST_ELF "${CMAKE_BINARY_DIR}/posixfs.elf")
 set(ATTO_SYMLINKTEST_ELF "${CMAKE_BINARY_DIR}/symlinktest.elf")
 set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
 set(ATTO_DEBUGFSTEST_ELF "${CMAKE_BINARY_DIR}/debugfstest.elf")
+set(ATTO_NSTEST_ELF "${CMAKE_BINARY_DIR}/nstest.elf")
 set(ATTO_ISOTEST_ELF "${CMAKE_BINARY_DIR}/isotest.elf")
 set(ATTO_FAT32TEST_ELF "${CMAKE_BINARY_DIR}/fat32test.elf")
 set(ATTO_KMSTEST_ELF "${CMAKE_BINARY_DIR}/kmstest.elf")
@@ -1234,6 +1237,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_NSTEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_NSTEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/nstest.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/nstest.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user nstest"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_ISOTEST_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1806,6 +1824,9 @@ add_custom_command(
           "${ATTO_DEBUGFSTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/debugfstest"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_NSTEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/nstest"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/isotest"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -1995,6 +2016,7 @@ add_custom_command(
           "${ATTO_SYMLINKTEST_ELF}"
           "${ATTO_PROCTEST_ELF}"
           "${ATTO_DEBUGFSTEST_ELF}"
+          "${ATTO_NSTEST_ELF}"
           "${ATTO_ISOTEST_ELF}"
           "${ATTO_FAT32TEST_ELF}"
           "${ATTO_KMSTEST_ELF}"

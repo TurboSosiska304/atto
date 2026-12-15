@@ -5,7 +5,9 @@
 #include <atto/block.h>
 #include <atto/capability.h>
 #include <atto/errno.h>
+#include <atto/namespace.h>
 #include <atto/page_cache.h>
+#include <atto/sched.h>
 #include <atto/slab.h>
 #include <atto/spinlock.h>
 #include <atto/string.h>
@@ -405,6 +407,7 @@ static const struct vfs_ops ram_ops = {
 };
 
 bool vfs_init(void) {
+  namespaces_init();
   root = vfs_alloc_node(VFS_DIR, &ram_ops, NULL);
   if (root == NULL)
     return false;
@@ -420,7 +423,20 @@ struct vfs_node *vfs_root(void) {
 }
 
 static struct vfs_node *follow_mount(struct vfs_node *node) {
-  if (node != NULL && node->mount_root != NULL)
+  struct mnt_ns *ns;
+  struct vfs_node *resolved;
+
+  if (node == NULL)
+    return NULL;
+  ns = task_current_mnt_ns();
+  resolved = mnt_ns_resolve(ns, node);
+  if (resolved != NULL && resolved != node)
+    return resolved;
+  /* Non-root mount namespaces do not see global node->mount_root mounts
+   * except those registered in their own mount table. */
+  if (ns != NULL && ns != mnt_ns_root())
+    return node;
+  if (node->mount_root != NULL)
     return node->mount_root;
   return node;
 }
@@ -542,8 +558,7 @@ static int vfs_lookup_node_unlocked(const char *path, bool follow_last,
       memcpy(current_dir, dir_path, dir_len + 1);
     }
 
-    if (node->mount_root != NULL)
-      node = node->mount_root;
+    node = follow_mount(node);
     if (node->type != VFS_DIR || node->ops == NULL || node->ops->lookup == NULL)
       return -ENOTDIR;
 
@@ -551,8 +566,7 @@ static int vfs_lookup_node_unlocked(const char *path, bool follow_last,
     if (node == NULL)
       return -ENOENT;
 
-    if (node->mount_root != NULL)
-      node = node->mount_root;
+    node = follow_mount(node);
 
     if (node->type == VFS_SYMLINK && (!last || follow_last)) {
       char target[VFS_MAX_PATH_SIZE];
@@ -639,8 +653,7 @@ static int vfs_lookup_node_unlocked(const char *path, bool follow_last,
     cursor = remaining;
   }
 
-  if (node != NULL && node->mount_root != NULL)
-    node = node->mount_root;
+  node = follow_mount(node);
   if (result != NULL)
     *result = node;
   return 0;
@@ -693,8 +706,7 @@ struct vfs_node *vfs_create_mode(const char *path, enum vfs_type type,
     return NULL;
   }
 
-  if (parent->mount_root != NULL)
-    parent = parent->mount_root;
+  parent = follow_mount(parent);
   if (parent->ops == NULL || parent->ops->create == NULL) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return NULL;
@@ -739,14 +751,25 @@ struct vfs_node *vfs_create_block(const char *path, struct block_device *device,
 bool vfs_mount(const char *path, struct vfs_node *new_root) {
   struct vfs_node *node;
   struct vfs_mount *mount;
+  struct mnt_ns *ns;
   uint64_t flags;
+  int rc;
 
   if (new_root == NULL)
     return false;
 
+  ns = task_current_mnt_ns();
   flags = spin_lock_irqsave(&vfs_lock);
   node = follow_mount(vfs_lookup_unlocked(path));
-  if (node == NULL || node->type != VFS_DIR || node->mount_root != NULL) {
+  if (node == NULL || node->type != VFS_DIR) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return false;
+  }
+  if (ns == mnt_ns_root() && node->mount_root != NULL) {
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    return false;
+  }
+  if (ns != mnt_ns_root() && mnt_ns_resolve(ns, node) != node) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return false;
   }
@@ -769,63 +792,24 @@ bool vfs_mount(const char *path, struct vfs_node *new_root) {
   mount->next = mounts;
   mounts = mount;
 
-  node->mount_root = new_root;
+  rc = mnt_ns_add_mount(ns, node, new_root, path);
+  if (rc < 0) {
+    mounts = mount->next;
+    spin_unlock_irqrestore(&vfs_lock, flags);
+    kfree(mount);
+    return false;
+  }
+  if (ns == mnt_ns_root())
+    node->mount_root = new_root;
   new_root->parent = node;
   spin_unlock_irqrestore(&vfs_lock, flags);
   return true;
 }
 
-static size_t append_text(char *buffer, size_t size, size_t used,
-                          const char *text) {
-  size_t length = strlen(text);
-
-  if (buffer != NULL && used < size) {
-    size_t room = size - used - 1;
-
-    if (length > room)
-      length = room;
-    memcpy(buffer + used, text, length);
-  }
-  return used + strlen(text);
-}
-
 size_t vfs_mounts_text(char *buffer, size_t size) {
-  struct vfs_mount *mount;
-  uint64_t flags;
-  size_t used = 0;
+  struct mnt_ns *ns = task_current_mnt_ns();
 
-  if (buffer != NULL && size > 0)
-    buffer[0] = '\0';
-
-  flags = spin_lock_irqsave(&vfs_lock);
-  for (mount = mounts; mount != NULL; mount = mount->next) {
-    const char *type = "unknown";
-    const char *source = "none";
-    const char *options = "rw";
-
-    if (mount->root->ops != NULL && mount->root->ops->fs_type != NULL)
-      type = mount->root->ops->fs_type;
-    if (mount->root->block != NULL)
-      source = mount->root->block->name;
-    if (mount->root->read_only)
-      options = "ro";
-    used = append_text(buffer, size, used, source);
-    used = append_text(buffer, size, used, " ");
-    used = append_text(buffer, size, used, mount->path);
-    used = append_text(buffer, size, used, " ");
-    used = append_text(buffer, size, used, type);
-    used = append_text(buffer, size, used, " ");
-    used = append_text(buffer, size, used, options);
-    used = append_text(buffer, size, used, " 0 0\n");
-  }
-  spin_unlock_irqrestore(&vfs_lock, flags);
-
-  if (buffer != NULL && size > 0) {
-    size_t end = used < size ? used : size - 1;
-
-    buffer[end] = '\0';
-  }
-  return used;
+  return mnt_ns_mounts_text(ns, buffer, size);
 }
 
 int vfs_rename(const char *old_path, const char *new_path) {
@@ -867,10 +851,8 @@ int vfs_rename(const char *old_path, const char *new_path) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return -EBUSY;
   }
-  if (old_parent->mount_root != NULL)
-    old_parent = old_parent->mount_root;
-  if (new_parent->mount_root != NULL)
-    new_parent = new_parent->mount_root;
+  old_parent = follow_mount(old_parent);
+  new_parent = follow_mount(new_parent);
   if (old_parent->type != VFS_DIR || new_parent->type != VFS_DIR) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return -ENOTDIR;
@@ -908,8 +890,7 @@ int vfs_symlink(const char *target, const char *path) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return result < 0 ? result : -ENOENT;
   }
-  if (parent->mount_root != NULL)
-    parent = parent->mount_root;
+  parent = follow_mount(parent);
   if (parent->type != VFS_DIR) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return -ENOTDIR;
@@ -1157,8 +1138,7 @@ int vfs_unlink(const char *path) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return result < 0 ? result : -ENOENT;
   }
-  if (parent->mount_root != NULL)
-    parent = parent->mount_root;
+  parent = follow_mount(parent);
   if (parent->type != VFS_DIR) {
     spin_unlock_irqrestore(&vfs_lock, flags);
     return -ENOTDIR;

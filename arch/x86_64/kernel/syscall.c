@@ -13,6 +13,7 @@
 #include <atto/file.h>
 #include <atto/gdt.h>
 #include <atto/lapic.h>
+#include <atto/namespace.h>
 #include <atto/net.h>
 #include <atto/page_cache.h>
 #include <atto/page_ref.h>
@@ -20,6 +21,7 @@
 #include <atto/phys.h>
 #include <atto/pipe.h>
 #include <atto/printk.h>
+#include <atto/procfs.h>
 #include <atto/rlimit.h>
 #include <atto/sched.h>
 #include <atto/signal.h>
@@ -726,7 +728,7 @@ static int64_t syscall_fork(struct syscall_frame *frame) {
   context.r8 = frame->arg5;
   context.r9 = frame->arg6;
 
-  child = task_fork_current(child_cr3, &context);
+  child = task_fork_current(child_cr3, &context, 0);
   if (child == NULL)
     return -ENOMEM;
 
@@ -2494,14 +2496,17 @@ static int64_t syscall_clone(struct syscall_frame *frame) {
     (void)tls;
     if (nproc != RLIM_INFINITY && (uint64_t)task_rlimit_count_proc() >= nproc)
       return -EAGAIN;
+    if (task_current_cgroup_can_fork() < 0)
+      return -EAGAIN;
     child_cr3 = paging_copy_address_space(task_current_cr3());
     if (child_cr3 == 0) {
       return -ENOMEM;
     }
     if (stack != 0)
       context.rsp = stack;
-    child = task_fork_current(child_cr3, &context);
+    child = task_fork_current(child_cr3, &context, flags);
     if (child == NULL) {
+      paging_destroy_address_space(child_cr3);
       return -ENOMEM;
     }
     return (int64_t)task_pid(child);
@@ -2900,19 +2905,28 @@ static int64_t syscall_brk(uint64_t addr) {
     uint64_t new_page =
         (addr + ATTO_PAGE_SIZE - 1) & ~(uint64_t)(ATTO_PAGE_SIZE - 1);
     uint64_t p;
+    uint64_t delta = new_page > old_page ? (new_page - old_page) : 0;
+
+    if (delta != 0 && task_current_cgroup_charge_mem(delta) < 0)
+      return (int64_t)cur;
 
     for (p = old_page; p < new_page; p += ATTO_PAGE_SIZE) {
       uint64_t phys = phys_alloc_page();
-      if (phys == 0)
+      if (phys == 0) {
+        task_current_cgroup_uncharge_mem(delta);
         return (int64_t)cur;
+      }
       page_ref_set(phys, 1);
       memset(phys_to_virt(phys), 0, ATTO_PAGE_SIZE);
       if (!paging_map_page_in(task_current_cr3(), p, phys,
                               PAGING_USER | PAGING_WRITABLE)) {
         phys_free_page(phys);
+        task_current_cgroup_uncharge_mem(delta);
         return (int64_t)cur;
       }
     }
+    if (new_page < old_page)
+      task_current_cgroup_uncharge_mem(old_page - new_page);
   }
   (void)task_set_current_brk(addr);
   return (int64_t)addr;
@@ -2977,6 +2991,8 @@ static int64_t syscall_mmap(uint64_t addr, uint64_t length, uint64_t prot,
       map_addr + pages * ATTO_PAGE_SIZE >= USER_ADDRESS_LIMIT) {
     return -ENOMEM;
   }
+  if (task_current_cgroup_charge_mem(pages * ATTO_PAGE_SIZE) < 0)
+    return -ENOMEM;
   {
     uint64_t as_limit = task_rlimit_cur(RLIMIT_AS);
 
@@ -3112,6 +3128,7 @@ static int64_t syscall_munmap(uint64_t addr, uint64_t length) {
         phys_free_page(phys);
     }
   }
+  task_current_cgroup_uncharge_mem(pages * ATTO_PAGE_SIZE);
   return 0;
 }
 
@@ -3201,20 +3218,63 @@ static int64_t syscall_arch_prctl(uint64_t code, uint64_t addr) {
 
 static int64_t syscall_uname(void *buf) {
   struct linux_utsname u;
+  struct uts_ns *ns = task_current_uts_ns();
+  char hostname[65];
+  char domain[65];
 
   if (!valid_user_pointer(buf, sizeof(u)))
     return -EFAULT;
   memset(&u, 0, sizeof(u));
   memcpy(u.sysname, "atto", 5);
-  memcpy(u.nodename, "atto", 5);
+  if (uts_ns_get_hostname(ns, hostname, sizeof(hostname)) < 0)
+    memcpy(hostname, "atto", 5);
+  if (uts_ns_get_domainname(ns, domain, sizeof(domain)) < 0)
+    memcpy(domain, "(none)", 7);
+  memcpy(u.nodename, hostname,
+         strlen(hostname) < sizeof(u.nodename) ? strlen(hostname)
+                                               : sizeof(u.nodename) - 1);
   memcpy(u.release, "0.2.0", 6);
   memcpy(u.version, "atto", 5);
   memcpy(u.machine, "x86_64", 7);
-  memcpy(u.domainname, "(none)", 7);
+  memcpy(u.domainname, domain,
+         strlen(domain) < sizeof(u.domainname) ? strlen(domain)
+                                               : sizeof(u.domainname) - 1);
   cpu_stac();
   memcpy(buf, &u, sizeof(u));
   cpu_clac();
   return 0;
+}
+
+static int64_t syscall_sethostname(const char *name, uint64_t len) {
+  char buf[65];
+  struct uts_ns *ns = task_current_uts_ns();
+
+  if (len == 0 || len >= sizeof(buf))
+    return -EINVAL;
+  if (!valid_user_pointer(name, len))
+    return -EFAULT;
+  cpu_stac();
+  memcpy(buf, name, (size_t)len);
+  cpu_clac();
+  buf[len] = '\0';
+  return uts_ns_set_hostname(ns, buf, (size_t)len);
+}
+
+static int64_t syscall_setdomainname(const char *name, uint64_t len) {
+  char buf[65];
+  struct uts_ns *ns = task_current_uts_ns();
+
+  if (len >= sizeof(buf))
+    return -EINVAL;
+  if (len > 0 && !valid_user_pointer(name, len))
+    return -EFAULT;
+  if (len > 0) {
+    cpu_stac();
+    memcpy(buf, name, (size_t)len);
+    cpu_clac();
+  }
+  buf[len] = '\0';
+  return uts_ns_set_domainname(ns, buf, (size_t)len);
 }
 
 static int64_t syscall_gettimeofday(void *tv_user, void *tz_user) {
@@ -3258,6 +3318,54 @@ static int64_t syscall_clock_getres(uint64_t clock_id, void *user_ts) {
   memcpy(user_ts, &ts, sizeof(ts));
   cpu_clac();
   return 0;
+}
+
+static int64_t syscall_mount(const char *source, const char *target,
+                             const char *fstype, uint64_t flags,
+                             const void *data) {
+  char ktarget[256];
+  char ktype[32];
+
+  (void)source;
+  (void)flags;
+  (void)data;
+  if (!copy_user_string(ktarget, target, sizeof(ktarget)))
+    return -EFAULT;
+  if (!copy_user_string(ktype, fstype, sizeof(ktype)))
+    return -EFAULT;
+  if (strcmp(ktype, "proc") == 0) {
+    if (procfs_mount(ktarget))
+      return 0;
+    return -EINVAL;
+  }
+  return -ENODEV;
+}
+
+static int64_t syscall_atto_cgroup(uint64_t cmd, uint64_t arg1, uint64_t arg2,
+                                   uint64_t arg3) {
+  switch (cmd) {
+  case ATTO_CGROUP_NEW: {
+    uint32_t id = 0;
+    int rc = task_cgroup_new(&id);
+    if (rc < 0)
+      return rc;
+    return (int64_t)id;
+  }
+  case ATTO_CGROUP_JOIN:
+    return task_cgroup_join((uint32_t)arg1);
+  case ATTO_CGROUP_SET:
+    if (arg2 == ATTO_CGROUP_SET_PIDS_MAX)
+      return task_cgroup_set((uint32_t)arg1, "pids.max", arg3);
+    if (arg2 == ATTO_CGROUP_SET_MEM_MAX)
+      return task_cgroup_set((uint32_t)arg1, "memory.max", arg3);
+    if (arg2 == ATTO_CGROUP_SET_CPU_MAX)
+      return task_cgroup_set((uint32_t)arg1, "cpu.max", arg3);
+    return -EINVAL;
+  case ATTO_CGROUP_KILL:
+    return task_cgroup_kill((uint32_t)arg1);
+  default:
+    return -EINVAL;
+  }
 }
 
 static int64_t syscall_getrandom(void *buf, uint64_t len, uint64_t flags) {
@@ -3772,6 +3880,26 @@ void syscall_dispatch(struct syscall_frame *frame) {
   case SYS_uname:
     ret = syscall_uname((void *)frame->arg1);
     break;
+  case SYS_sethostname:
+    ret = syscall_sethostname((const char *)frame->arg1, frame->arg2);
+    break;
+  case SYS_setdomainname:
+    ret = syscall_setdomainname((const char *)frame->arg1, frame->arg2);
+    break;
+  case SYS_unshare:
+    ret = task_unshare(frame->arg1);
+    break;
+  case SYS_setns:
+    ret = task_setns((int)frame->arg1, (int)frame->arg2);
+    break;
+  case SYS_mount:
+    ret = syscall_mount((const char *)frame->arg1, (const char *)frame->arg2,
+                        (const char *)frame->arg3, frame->arg4,
+                        (const void *)frame->arg5);
+    break;
+  case SYS_umount2:
+    ret = -ENOSYS;
+    break;
   case SYS_fcntl:
     ret = syscall_fcntl(frame->arg1, frame->arg2, frame->arg3);
     break;
@@ -4085,6 +4213,10 @@ void syscall_dispatch(struct syscall_frame *frame) {
   }
   case SYS_getrandom:
     ret = syscall_getrandom((void *)frame->arg1, frame->arg2, frame->arg3);
+    break;
+  case SYS_atto_cgroup:
+    ret =
+        syscall_atto_cgroup(frame->arg1, frame->arg2, frame->arg3, frame->arg4);
     break;
   case SYS_statx:
     ret = -ENOSYS;

@@ -29,11 +29,22 @@ struct task *task_create(const char *name, void (*entry)(void *), void *arg,
                          unsigned int quantum);
 struct task *task_create_user(const char *name, uint64_t cr3, uint64_t entry,
                               uint64_t stack, unsigned int quantum);
-struct task *task_fork_current(uint64_t cr3,
-                               const struct user_context *context);
+struct task *task_fork_current(uint64_t cr3, const struct user_context *context,
+                               uint64_t clone_flags);
 struct task *task_clone_current(uint64_t flags, uint64_t user_stack,
                                 uint64_t ptid, uint64_t ctid, uint64_t tls,
                                 const struct user_context *context);
+int task_unshare(uint64_t flags);
+int task_setns(int fd, int nstype);
+int task_current_cgroup_can_fork(void);
+struct cgroup;
+struct cgroup *task_current_cgroup(void);
+int task_cgroup_join(uint32_t id);
+int task_cgroup_set(uint32_t id, const char *key, uint64_t value);
+int task_cgroup_new(uint32_t *id_out);
+int task_cgroup_kill(uint32_t id);
+int task_current_cgroup_charge_mem(uint64_t bytes);
+void task_current_cgroup_uncharge_mem(uint64_t bytes);
 void task_set_init(struct task *task);
 bool task_current_is_init(void);
 
@@ -78,6 +89,11 @@ struct task_info {
   bool is_user;
   uint64_t ticks;
   char name[32];
+  uint32_t ns_pid;
+  uint32_t ns_mnt;
+  uint32_t ns_uts;
+  uint32_t ns_ipc;
+  uint32_t vpid;
 };
 
 /** Copy up to \p max live tasks, newest first. \returns the count. */

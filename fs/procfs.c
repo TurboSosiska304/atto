@@ -35,11 +35,16 @@
 enum proc_kind {
   PROC_ROOT,
   PROC_PID_DIR,
+  PROC_NS_DIR,
   PROC_STATUS,
   PROC_CMDLINE,
   PROC_MEMINFO,
   PROC_MOUNTS,
   PROC_PAGECACHE,
+  PROC_NS_PID,
+  PROC_NS_MNT,
+  PROC_NS_UTS,
+  PROC_NS_IPC,
 };
 
 struct proc_node {
@@ -54,7 +59,6 @@ struct text {
   bool failed;
 };
 
-static struct vfs_node *proc_root;
 static const struct vfs_ops proc_ops;
 
 static void text_init(struct text *text, char *buffer, size_t capacity) {
@@ -131,6 +135,10 @@ static int proc_render(struct proc_node *info, char *buffer, size_t capacity) {
     text_kv(&text, "Gid", task.gid);
     text_kv(&text, "Threads", 1);
     text_kv(&text, "KernelThread", task.is_user ? 0 : 1);
+    text_kv(&text, "NSpid", task.ns_pid);
+    text_kv(&text, "NSmnt", task.ns_mnt);
+    text_kv(&text, "NSuts", task.ns_uts);
+    text_kv(&text, "NSipc", task.ns_ipc);
     break;
   }
   case PROC_CMDLINE: {
@@ -176,6 +184,38 @@ static int proc_render(struct proc_node *info, char *buffer, size_t capacity) {
     text_kv(&text, "Dirty", stats.dirty);
     text_kv(&text, "Writebacks", stats.writebacks);
     text_kv(&text, "WritebackErrors", stats.writeback_errors);
+    break;
+  }
+  case PROC_NS_PID:
+  case PROC_NS_MNT:
+  case PROC_NS_UTS:
+  case PROC_NS_IPC: {
+    struct task_info task;
+    uint32_t id = 0;
+    const char *label = "ns";
+
+    if (!task_info_by_pid(info->pid, &task))
+      return -ENOENT;
+    if (info->kind == PROC_NS_PID) {
+      label = "pid";
+      id = task.ns_pid;
+    }
+    if (info->kind == PROC_NS_MNT) {
+      label = "mnt";
+      id = task.ns_mnt;
+    }
+    if (info->kind == PROC_NS_UTS) {
+      label = "uts";
+      id = task.ns_uts;
+    }
+    if (info->kind == PROC_NS_IPC) {
+      label = "ipc";
+      id = task.ns_ipc;
+    }
+    text_put(&text, label);
+    text_put(&text, ":[");
+    text_u64(&text, id);
+    text_put(&text, "]\n");
     break;
   }
   default:
@@ -332,6 +372,20 @@ static struct vfs_node *proc_lookup(struct vfs_node *dir, const char *name,
       node = proc_node_create(PROC_STATUS, info->pid, name, length);
     else if (length == 7 && memcmp(name, "cmdline", 7) == 0)
       node = proc_node_create(PROC_CMDLINE, info->pid, name, length);
+    else if (length == 2 && memcmp(name, "ns", 2) == 0)
+      node = proc_node_create(PROC_NS_DIR, info->pid, name, length);
+    else
+      return NULL;
+    break;
+  case PROC_NS_DIR:
+    if (length == 3 && memcmp(name, "pid", 3) == 0)
+      node = proc_node_create(PROC_NS_PID, info->pid, name, length);
+    else if (length == 3 && memcmp(name, "mnt", 3) == 0)
+      node = proc_node_create(PROC_NS_MNT, info->pid, name, length);
+    else if (length == 3 && memcmp(name, "uts", 3) == 0)
+      node = proc_node_create(PROC_NS_UTS, info->pid, name, length);
+    else if (length == 3 && memcmp(name, "ipc", 3) == 0)
+      node = proc_node_create(PROC_NS_IPC, info->pid, name, length);
     else
       return NULL;
     break;
@@ -426,6 +480,33 @@ static int proc_readdir(struct vfs_node *dir, size_t index, char *name,
       *type = VFS_FILE;
       return 0;
     }
+    if (index == 2) {
+      memcpy(name, "ns", 3);
+      *type = VFS_DIR;
+      return 0;
+    }
+    return -ENOENT;
+  case PROC_NS_DIR:
+    if (index == 0) {
+      memcpy(name, "pid", 4);
+      *type = VFS_FILE;
+      return 0;
+    }
+    if (index == 1) {
+      memcpy(name, "mnt", 4);
+      *type = VFS_FILE;
+      return 0;
+    }
+    if (index == 2) {
+      memcpy(name, "uts", 4);
+      *type = VFS_FILE;
+      return 0;
+    }
+    if (index == 3) {
+      memcpy(name, "ipc", 4);
+      *type = VFS_FILE;
+      return 0;
+    }
     return -ENOENT;
   default:
     return -ENOENT;
@@ -458,12 +539,34 @@ static const struct vfs_ops proc_ops = {
     .readdir = proc_readdir,
 };
 
+int procfs_ns_kind(struct vfs_node *node, uint32_t *pid_out) {
+  struct proc_node *info;
+
+  if (node == NULL || node->ops != &proc_ops)
+    return -1;
+  info = node->private_data;
+  if (info == NULL)
+    return -1;
+  if (pid_out != NULL)
+    *pid_out = info->pid;
+  switch (info->kind) {
+  case PROC_NS_PID:
+    return 0;
+  case PROC_NS_MNT:
+    return 1;
+  case PROC_NS_UTS:
+    return 2;
+  case PROC_NS_IPC:
+    return 3;
+  default:
+    return -1;
+  }
+}
+
 bool procfs_mount(const char *path) {
   struct vfs_node *root;
 
   if (path == NULL)
-    return false;
-  if (proc_root != NULL)
     return false;
 
   root = proc_node_create(PROC_ROOT, 0, "/", 1);
@@ -474,7 +577,6 @@ bool procfs_mount(const char *path) {
     vfs_free_node(root);
     return false;
   }
-  proc_root = root;
   printk("atto: procfs mounted at %s\n", path);
   return true;
 }

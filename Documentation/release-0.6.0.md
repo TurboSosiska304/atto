@@ -224,3 +224,21 @@ Known limitations:
 - `ppoll`/`pselect6` do not apply signal masks.
 - `tools/multiplex-check.sh` (`muxtest`) covers basic eventfd/timerfd/epoll/
   pipe/poll/select/socket-accept-nonblock/shutdown readiness cases in CI.
+
+## Preparatory implementation status (branch `0.6/namespaces`)
+
+Implemented as preparatory (not merged/released):
+
+- PID/mount/UTS/IPC namespace objects and `clone`/`unshare` flag handling for
+  `CLONE_NEWPID`, `CLONE_NEWNS`, `CLONE_NEWUTS`, `CLONE_NEWIPC`.
+- Minimal `setns` (308) via procfs namespace fds, `sethostname`/`setdomainname`,
+  and minimal `mount` (proc only) for mount-namespace demonstration.
+- `/proc/<pid>/ns/*` and namespace ID fields in `/proc/<pid>/status`.
+- Simple cgroup-like limits via `SYS_atto_cgroup` (450): pids/memory/cpu,
+  enforced on fork, brk/mmap allocation, and scheduler tick.
+- QEMU check: `tools/namespaces-check.sh`.
+
+Known gaps (documented in `Documentation/namespaces.md`): no nested PID
+namespace vpid mapping, simplified cross-namespace wait semantics, no
+network/user namespaces, no mount propagation/umount, no SysV IPC objects (IPC
+ns is identity/visibility only), coarse cgroup memory accounting.
