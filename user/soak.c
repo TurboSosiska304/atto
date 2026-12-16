@@ -41,11 +41,30 @@ static void putu64(uint64_t value) {
   putstr(digits + index);
 }
 
+static int g_control_stdin_flags = -1;
+
+static void restore_control_stdin(void) {
+  if (g_control_stdin_flags >= 0) {
+    (void)fcntl(0, F_SETFL, g_control_stdin_flags);
+    g_control_stdin_flags = -1;
+  }
+}
+
 static void fail(const char *reason) {
+  restore_control_stdin();
   putstr("soak: FAIL ");
   putstr(reason);
   putstr("\n");
   exit(1);
+}
+
+static int read_control_byte(void) {
+  char c;
+  int result = (int)read(0, &c, 1);
+
+  if (result == 1)
+    return (unsigned char)c;
+  return -1;
 }
 
 static int64_t now_seconds(void) {
@@ -557,48 +576,53 @@ int main(int argc, char **argv, char **envp) {
   int64_t start;
   int64_t load_end;
   uint64_t baseline_free;
+  int control_mode = 0;
+  int arg_slot = 0;
+  int arg_index;
 
   (void)envp;
 
-  if (argc > 1 && parse_u64(argv[1], &load_seconds) != 0)
-    fail("bad load_seconds");
-  if (argc == 3) {
-    /*
-     * Some shells pass the remaining arguments as one string. Accept
-     * "idle report_every" in argv[2] to stay robust.
-     */
-    const char *p = argv[2];
-    const char *q;
+  /*
+   * Parse whitespace-separated tokens across argv so both normal shells and
+   * shells that join arguments into one string work. The optional "ctl"
+   * token switches the phases to host-driven control bytes for long runs
+   * where guest timer ticks can lag behind wall time under TCG.
+   */
+  for (arg_index = 1; arg_index < argc; arg_index++) {
+    const char *p = argv[arg_index];
 
-    while (*p == ' ' || *p == '\t')
-      p++;
-    q = p;
-    while (*q >= '0' && *q <= '9')
-      q++;
-    if (q == p)
-      fail("bad idle_seconds");
-    {
-      char tmp[32];
-      size_t len = (size_t)(q - p);
+    while (*p != '\0') {
+      char token[32];
+      size_t length = 0;
 
-      if (len >= sizeof(tmp))
-        fail("bad idle_seconds");
-      memcpy(tmp, p, len);
-      tmp[len] = '\0';
-      if (parse_u64(tmp, &idle_seconds) != 0)
-        fail("bad idle_seconds");
+      while (*p == ' ' || *p == '\t')
+        p++;
+      if (*p == '\0')
+        break;
+      while (*p != '\0' && *p != ' ' && *p != '\t') {
+        if (length + 1 < sizeof(token))
+          token[length++] = *p;
+        p++;
+      }
+      token[length] = '\0';
+      if (strcmp(token, "ctl") == 0) {
+        control_mode = 1;
+        continue;
+      }
+      if (arg_slot == 0) {
+        if (parse_u64(token, &load_seconds) != 0)
+          fail("bad load_seconds");
+      } else if (arg_slot == 1) {
+        if (parse_u64(token, &idle_seconds) != 0)
+          fail("bad idle_seconds");
+      } else if (arg_slot == 2) {
+        if (parse_u64(token, &report_every) != 0)
+          fail("bad report_every");
+      } else {
+        fail("too many arguments");
+      }
+      arg_slot++;
     }
-    while (*q == ' ' || *q == '\t')
-      q++;
-    if (*q != '\0') {
-      if (parse_u64(q, &report_every) != 0)
-        fail("bad report_every");
-    }
-  } else {
-    if (argc > 2 && parse_u64(argv[2], &idle_seconds) != 0)
-      fail("bad idle_seconds");
-    if (argc > 3 && parse_u64(argv[3], &report_every) != 0)
-      fail("bad report_every");
   }
   if (report_every == 0)
     report_every = 1;
@@ -627,7 +651,22 @@ int main(int argc, char **argv, char **envp) {
     fail("clock_gettime");
   load_end = start + (int64_t)load_seconds;
 
-  while (now_seconds() < load_end) {
+  if (control_mode) {
+    g_control_stdin_flags = fcntl(0, F_GETFL, 0);
+    if (g_control_stdin_flags < 0 ||
+        fcntl(0, F_SETFL, g_control_stdin_flags | O_NONBLOCK) < 0)
+      fail("fcntl stdin");
+  }
+
+  for (;;) {
+    if (control_mode) {
+      int command = read_control_byte();
+
+      if (command == 's' || command == 'S' || command == 'q' || command == 'Q')
+        break;
+    } else if (now_seconds() >= load_end) {
+      break;
+    }
     iter++;
     if (soak_file_io(iter) != 0)
       fail("file_io");
@@ -648,7 +687,20 @@ int main(int argc, char **argv, char **envp) {
   putstr("\n");
   print_counters("after_load", iter);
 
-  if (idle_seconds > 0) {
+  if (control_mode) {
+    uint64_t ticks = 0;
+
+    for (;;) {
+      int command = read_control_byte();
+
+      if (command == 'q' || command == 'Q')
+        break;
+      sleep_seconds(1);
+      ticks++;
+      if ((ticks % 10) == 0)
+        print_counters("idle", iter);
+    }
+  } else if (idle_seconds > 0) {
     uint64_t idle_left = idle_seconds;
     uint64_t chunk = 10;
 
@@ -663,6 +715,7 @@ int main(int argc, char **argv, char **envp) {
     }
   }
 
+  restore_control_stdin();
   print_counters("final", iter);
   putstr("soak: PASS iter=");
   putu64(iter);

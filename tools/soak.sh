@@ -22,6 +22,8 @@ report_every=${SOAK_REPORT_EVERY:-25}
 cpus=${SOAK_CPUS:-4}
 min_free_ratio=${SOAK_MIN_FREE_RATIO:-40}
 boot_margin=${SOAK_BOOT_MARGIN:-120}
+wall_control=${SOAK_WALL_CONTROL:-0}
+control_slack=${SOAK_CONTROL_SLACK:-60}
 qemu_timeout=$((load_seconds + idle_seconds + boot_margin))
 
 if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
@@ -31,24 +33,45 @@ fi
 
 echo "soak: config load=${load_seconds}s idle=${idle_seconds}s cpus=${cpus} timeout=${qemu_timeout}s"
 
-{
-  sleep 5
-  printf 'soak %s %s %s\r' "$load_seconds" "$idle_seconds" "$report_every"
-  # Wait for the soak workload to finish, then exit the shell.
-  sleep $((load_seconds + idle_seconds + 30))
-  printf 'exit\r'
-} | timeout "$qemu_timeout" qemu-system-x86_64 \
-  -M q35 \
-  -accel tcg \
-  -cpu max \
-  -smp "$cpus" \
-  -m 2G \
-  -cdrom "$iso" \
-  -boot d \
-  -serial stdio \
-  -monitor none \
-  -display none \
-  -no-reboot >"$log" 2>&1 || true
+run_qemu() {
+  timeout "$qemu_timeout" qemu-system-x86_64 \
+    -M q35 \
+    -accel tcg \
+    -cpu max \
+    -smp "$cpus" \
+    -m 2G \
+    -cdrom "$iso" \
+    -boot d \
+    -serial stdio \
+    -monitor none \
+    -display none \
+    -no-reboot >"$log" 2>&1 || true
+}
+
+if [ "$wall_control" = "1" ]; then
+  # Host-driven phases: QEMU TCG guest timer ticks can lag wall time on
+  # loaded CI runners. Wait load_seconds wall time before telling the guest
+  # to start idling, then idle_seconds wall time before quitting.
+  {
+    sleep 5
+    printf 'soak %s %s %s ctl\r' "$load_seconds" "$idle_seconds" \
+      "$report_every"
+    sleep $((load_seconds + control_slack))
+    printf 's'
+    sleep $((idle_seconds + 10))
+    printf 'q'
+    sleep 10
+    printf 'exit\r'
+  } | run_qemu
+else
+  {
+    sleep 5
+    printf 'soak %s %s %s\r' "$load_seconds" "$idle_seconds" "$report_every"
+    # Wait for the soak workload to finish, then exit the shell.
+    sleep $((load_seconds + idle_seconds + 30))
+    printf 'exit\r'
+  } | run_qemu
+fi
 
 if grep -q "PANIC:" "$log"; then
   echo "soak: panic detected" >&2
