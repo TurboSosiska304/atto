@@ -11,8 +11,19 @@ if [ "$#" -ne 1 ]; then
 fi
 
 iso=$1
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:-/tmp}/atto-soak.XXXXXX")
+log="$work/serial.log"
+fifo="$work/stdin"
+mkfifo "$fifo"
+qemu_pid=""
+cleanup() {
+  if [ -n "$qemu_pid" ]; then
+    kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT HUP INT TERM
 
 # QEMU TCG is slow, so local defaults are short. The release gate uses
 # longer values (e.g. SOAK_LOAD_SECONDS=7200 SOAK_IDLE_SECONDS=3600).
@@ -31,47 +42,70 @@ if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "soak: config load=${load_seconds}s idle=${idle_seconds}s cpus=${cpus} timeout=${qemu_timeout}s"
+echo "soak: config load=${load_seconds}s idle=${idle_seconds}s cpus=${cpus} timeout=${qemu_timeout}s wall_control=${wall_control}"
 
-run_qemu() {
-  timeout "$qemu_timeout" qemu-system-x86_64 \
-    -M q35 \
-    -accel tcg \
-    -cpu max \
-    -smp "$cpus" \
-    -m 2G \
-    -cdrom "$iso" \
-    -boot d \
-    -serial stdio \
-    -monitor none \
-    -display none \
-    -no-reboot >"$log" 2>&1 || true
+wait_for_log() {
+  marker=$1
+  limit=$2
+  waited=0
+  while [ "$waited" -lt "$limit" ]; do
+    if grep -q "$marker" "$log" 2>/dev/null; then
+      return 0
+    fi
+    if [ -n "$qemu_pid" ] && ! kill -0 "$qemu_pid" 2>/dev/null; then
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
 }
+
+timeout "$qemu_timeout" qemu-system-x86_64 \
+  -M q35 \
+  -accel tcg \
+  -cpu max \
+  -smp "$cpus" \
+  -m 2G \
+  -cdrom "$iso" \
+  -boot d \
+  -serial stdio \
+  -monitor none \
+  -display none \
+  -no-reboot <"$fifo" >"$log" 2>&1 &
+qemu_pid=$!
+exec 3>"$fifo"
+
+# Wait for the guest shell prompt instead of a fixed boot delay; commands
+# typed too early can be dropped before the guest serial driver reads them.
+if ! wait_for_log "atto# " 180; then
+  echo "soak: guest shell did not become ready" >&2
+  tail -n 120 "$log" >&2 || true
+  exit 1
+fi
 
 if [ "$wall_control" = "1" ]; then
   # Host-driven phases: QEMU TCG guest timer ticks can lag wall time on
   # loaded CI runners. Wait load_seconds wall time before telling the guest
   # to start idling, then idle_seconds wall time before quitting.
-  {
-    sleep 5
-    printf 'soak %s %s %s ctl\r' "$load_seconds" "$idle_seconds" \
-      "$report_every"
-    sleep $((load_seconds + control_slack))
-    printf 's'
-    sleep $((idle_seconds + 10))
-    printf 'q'
-    sleep 10
-    printf 'exit\r'
-  } | run_qemu
+  printf 'soak %s %s %s ctl\r' "$load_seconds" "$idle_seconds" \
+    "$report_every" >&3
+  sleep $((load_seconds + control_slack))
+  printf 's' >&3
+  sleep $((idle_seconds + 10))
+  printf 'q' >&3
+  sleep 10
+  printf 'exit\r' >&3
 else
-  {
-    sleep 5
-    printf 'soak %s %s %s\r' "$load_seconds" "$idle_seconds" "$report_every"
-    # Wait for the soak workload to finish, then exit the shell.
-    sleep $((load_seconds + idle_seconds + 30))
-    printf 'exit\r'
-  } | run_qemu
+  printf 'soak %s %s %s\r' "$load_seconds" "$idle_seconds" "$report_every" >&3
+  # Wait for the soak workload to finish, then exit the shell.
+  sleep $((load_seconds + idle_seconds + 30))
+  printf 'exit\r' >&3
 fi
+
+exec 3>&-
+wait "$qemu_pid" 2>/dev/null || true
+qemu_pid=""
 
 if grep -q "PANIC:" "$log"; then
   echo "soak: panic detected" >&2
