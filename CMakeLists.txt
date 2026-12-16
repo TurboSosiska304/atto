@@ -176,6 +176,8 @@ add_executable(atto.elf
   drivers/video/virtio_gpu.c
   drivers/gpu/i915.c
   fs/ext2.c
+  fs/ext3.c
+  fs/ext4.c
   fs/fat32.c
   fs/fs.c
   fs/procfs.c

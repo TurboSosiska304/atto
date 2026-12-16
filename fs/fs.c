@@ -19,6 +19,8 @@
 #include <stddef.h>
 
 extern const struct fs_driver ext2_fs_driver;
+extern const struct fs_driver ext3_fs_driver;
+extern const struct fs_driver ext4_fs_driver;
 #ifdef CONFIG_ATTO_FAT32
 extern const struct fs_driver fat32_fs_driver;
 #endif
@@ -27,6 +29,8 @@ extern const struct fs_driver iso9660_fs_driver;
 #endif
 
 static const struct fs_driver *const fs_drivers[] = {
+    &ext4_fs_driver,
+    &ext3_fs_driver,
     &ext2_fs_driver,
 #ifdef CONFIG_ATTO_FAT32
     &fat32_fs_driver,
