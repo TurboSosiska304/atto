@@ -26,15 +26,15 @@ log="$work/serial.log"
 srvlog="$work/server.log"
 
 cleanup() {
-  rm -rf "$work"
   if [ -n "${srv_pid:-}" ]; then
     kill "$srv_pid" 2>/dev/null || true
     wait "$srv_pid" 2>/dev/null || true
   fi
+  rm -rf "$work"
 }
 trap cleanup EXIT HUP INT TERM
 
-mkdir -p "$work/root1/usr/bin" "$work/root2/usr/bin" "$work/repo" "$work/badrepo"
+mkdir -p "$work/root1/usr/bin" "$work/root2/usr/bin" "$work/repo1" "$work/repo2" "$work/badrepo"
 
 cat > "$work/root1/usr/bin/hello" <<'EOF'
 hello v1
@@ -64,30 +64,34 @@ python3 "$root/tools/apkg-build" --root "$work/root2" --name hello \
   --version 2.0.0 --arch x86_64 --summary "Hello" -o "$work/hello-2.0.0.apkg"
 python3 "$root/tools/apkg-sign" "$work/hello-2.0.0.apkg" --key "$work/apkg.key"
 
-cp "$work/hello-1.0.0.apkg" "$work/repo/"
-cp "$work/hello-2.0.0.apkg" "$work/repo/"
-python3 "$root/tools/apkg-mkindex" --repo "$work/repo" --key "$work/apkg.key"
+# Repository v1 has only 1.0.0: install selects it. Repository v2 adds
+# 2.0.0: upgrade selects the newer version and rollback returns to 1.0.0.
+cp "$work/hello-1.0.0.apkg" "$work/repo1/"
+python3 "$root/tools/apkg-mkindex" --repo "$work/repo1" --key "$work/apkg.key"
+cp "$work/hello-1.0.0.apkg" "$work/repo2/"
+cp "$work/hello-2.0.0.apkg" "$work/repo2/"
+python3 "$root/tools/apkg-mkindex" --repo "$work/repo2" --key "$work/apkg.key"
 
-# Tampered repo: valid index points at a tampered package file.
-cp "$work/repo/index" "$work/badrepo/index"
-cp "$work/repo/index.sig" "$work/badrepo/index.sig"
-python3 - "$work/repo/hello-1.0.0.apkg" "$work/badrepo/hello-1.0.0.apkg" <<'PY'
+# Tampered repo: valid v2 index points at a tampered latest package.
+cp "$work/repo2/index" "$work/badrepo/index"
+cp "$work/repo2/index.sig" "$work/badrepo/index.sig"
+cp "$work/hello-1.0.0.apkg" "$work/badrepo/"
+python3 - "$work/repo2/hello-2.0.0.apkg" "$work/badrepo/hello-2.0.0.apkg" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], 'rb').read())
 if len(b) > 120:
     b[-80] ^= 0xff
 open(sys.argv[2], 'wb').write(b)
 PY
-cp "$work/repo/hello-2.0.0.apkg" "$work/badrepo/"
 
-python3 - "$pki" "$work/repo" "$work/badrepo" >"$srvlog" 2>&1 <<'PY' &
+python3 - "$pki" "$work/repo1" "$work/repo2" "$work/badrepo" >"$srvlog" 2>&1 <<'PY' &
 import http.server
 import os
 import ssl
 import sys
 import threading
 
-pki, good_dir, bad_dir = sys.argv[1:4]
+pki, repo1_dir, repo2_dir, bad_dir = sys.argv[1:5]
 
 
 class DirHandler(http.server.SimpleHTTPRequestHandler):
@@ -126,10 +130,11 @@ def serve(port, cert, key, directory):
 
 
 servers = [
-    (4443, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), good_dir),
+    (4443, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), repo1_dir),
     (4444, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), bad_dir),
-    (4446, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), good_dir),
-    (4447, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), good_dir),
+    (4445, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), repo2_dir),
+    (4446, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), repo2_dir),
+    (4447, os.path.join(pki, "server.pem"), os.path.join(pki, "server.key"), repo2_dir),
 ]
 
 for port, cert, key, directory in servers:
@@ -182,9 +187,9 @@ debugfs -w "$work/part.img" -R "write $work/pk pk" >/dev/null 2>&1
 cat > "$work/t.sh" <<'CMDS'
 apkg --root /tmp/r --db /tmp/db --repo https://atto.test:4443 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk install hello
 toybox cat /tmp/r/usr/bin/hello
-apkg --root /tmp/r --db /tmp/db --repo https://atto.test:4443 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk upgrade hello
+apkg --root /tmp/r --db /tmp/db --repo https://atto.test:4445 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk upgrade hello
 toybox cat /tmp/r/usr/bin/hello
-apkg --root /tmp/r --db /tmp/db --repo https://atto.test:4443 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk rollback hello
+apkg --root /tmp/r --db /tmp/db --repo https://atto.test:4445 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk rollback hello
 toybox cat /tmp/r/usr/bin/hello
 apkg --root /tmp/rbad --db /tmp/dbbad --repo https://atto.test:4444 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk install hello
 apkg --root /tmp/r2 --db /tmp/db2 --repo https://wrong.test:4446 --connect-host 10.0.2.2 --ca /etc/ssl/atto-test-ca.pem --pubkey-file /mnt/pk install hello
@@ -194,13 +199,13 @@ debugfs -w "$work/part.img" -R "write $work/t.sh t.sh" >/dev/null 2>&1
 dd if="$work/part.img" of="$work/disk.img" bs=512 seek=2048 conv=notrunc >/dev/null 2>&1
 
 {
-  sleep 6
+  sleep 10
   printf 'dhcp\r'
-  sleep 8
+  sleep 10
   printf 'dash /mnt/t.sh\r'
   sleep 120
   printf 'exit\r'
-} | timeout 300 qemu-system-x86_64 \
+} | timeout 200 qemu-system-x86_64 \
   -M q35 \
   -accel tcg \
   -cpu max \

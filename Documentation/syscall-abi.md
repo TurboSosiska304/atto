@@ -250,8 +250,10 @@ Linux ABI contract:
 - PID/mount/UTS/IPC namespaces and cgroup-like limits are present on this
   integration branch with the simplified semantics in `namespaces.md`
   (no user/network namespaces, proc-only mount).
-- `pkg-https` known issue: the HTTPS bad-repository error path can overflow
-  the 16 KiB user stack in `apkg` (tracked for 0.6).
+- User stacks are 128 KiB on this integration branch (`USER_STACK_PAGES=32`,
+  raised from 16 KiB because BearSSL/apkg HTTPS paths overflowed the old
+  stack); the stack stays inside the ASLR stack window and below the mmap
+  region.
 - `mmap`: no `MAP_FIXED`; shared file-backed mappings return `-ENOSYS`;
   anonymous shared returns `-ENOSYS`; file-backed private mappings are
   demand-paged.

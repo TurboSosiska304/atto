@@ -31,14 +31,22 @@ static volatile uint32_t lockdep_gate;
 static uint64_t lockdep_errors_count;
 static bool lockdep_ready;
 
-static void gate_lock(void) {
+static uint64_t gate_lock(void) {
+  uint64_t flags = cpu_save_flags();
+
+  cpu_disable_interrupts();
   while (__atomic_test_and_set(&lockdep_gate, __ATOMIC_ACQUIRE)) {
+    cpu_restore_flags(flags);
     cpu_relax();
+    flags = cpu_save_flags();
+    cpu_disable_interrupts();
   }
+  return flags;
 }
 
-static void gate_unlock(void) {
+static void gate_unlock(uint64_t flags) {
   __atomic_clear(&lockdep_gate, __ATOMIC_RELEASE);
+  cpu_restore_flags(flags);
 }
 
 static int class_index(const struct spinlock *lock) {
@@ -54,15 +62,12 @@ static int class_index(const struct spinlock *lock) {
   return -1;
 }
 
-static void lockdep_report(const char *msg, const struct spinlock *lock) {
+static void lockdep_note_error(void) {
   lockdep_errors_count++;
-  printk("atto: lockdep: %s lock=%s(%p) errors=%lu\n", msg,
-         (lock != NULL && lock->name != NULL) ? lock->name : "?",
-         (const void *)lock, (unsigned long)lockdep_errors_count);
 }
 
 void lockdep_init(void) {
-  gate_lock();
+  uint64_t flags = gate_lock();
   for (size_t i = 0; i < LOCKDEP_MAX_CPUS; i++) {
     cpu_state[i].depth = 0;
     for (size_t j = 0; j < LOCKDEP_MAX_HELD; j++) {
@@ -78,16 +83,17 @@ void lockdep_init(void) {
   class_count = 0;
   lockdep_errors_count = 0;
   lockdep_ready = true;
-  gate_unlock();
+  gate_unlock(flags);
   printk("atto: lockdep enabled\n");
 }
 
 uint64_t lockdep_errors(void) {
+  uint64_t flags;
   uint64_t v;
 
-  gate_lock();
+  flags = gate_lock();
   v = lockdep_errors_count;
-  gate_unlock();
+  gate_unlock(flags);
   return v;
 }
 
@@ -95,6 +101,7 @@ void lockdep_lock(struct spinlock *lock) {
   uint32_t cpu;
   struct lockdep_cpu *st;
   int idx;
+  uint64_t flags;
 
   if (!lockdep_ready || lock == NULL) {
     return;
@@ -106,12 +113,12 @@ void lockdep_lock(struct spinlock *lock) {
   if (cpu >= LOCKDEP_MAX_CPUS) {
     return;
   }
-  gate_lock();
+  flags = gate_lock();
   st = &cpu_state[cpu];
   for (size_t i = 0; i < st->depth; i++) {
     if (st->held[i] == lock) {
-      lockdep_report("double-lock", lock);
-      gate_unlock();
+      lockdep_note_error();
+      gate_unlock(flags);
       return;
     }
   }
@@ -123,7 +130,7 @@ void lockdep_lock(struct spinlock *lock) {
         continue;
       }
       if (order[idx][prev] != 0) {
-        lockdep_report("lock-order-inversion", lock);
+        lockdep_note_error();
       }
       order[prev][idx] = 1;
     }
@@ -131,14 +138,15 @@ void lockdep_lock(struct spinlock *lock) {
   if (st->depth < LOCKDEP_MAX_HELD) {
     st->held[st->depth++] = lock;
   } else {
-    lockdep_report("held-lock-stack-overflow", lock);
+    lockdep_note_error();
   }
-  gate_unlock();
+  gate_unlock(flags);
 }
 
 void lockdep_unlock(struct spinlock *lock) {
   uint32_t cpu;
   struct lockdep_cpu *st;
+  uint64_t flags;
 
   if (!lockdep_ready || lock == NULL) {
     return;
@@ -150,11 +158,11 @@ void lockdep_unlock(struct spinlock *lock) {
   if (cpu >= LOCKDEP_MAX_CPUS) {
     return;
   }
-  gate_lock();
+  flags = gate_lock();
   st = &cpu_state[cpu];
   if (st->depth == 0) {
-    lockdep_report("unlock-without-lock", lock);
-    gate_unlock();
+    lockdep_note_error();
+    gate_unlock(flags);
     return;
   }
   /* Pop the most recent matching lock (supports nested different locks). */
@@ -165,12 +173,12 @@ void lockdep_unlock(struct spinlock *lock) {
       }
       st->depth--;
       st->held[st->depth] = NULL;
-      gate_unlock();
+      gate_unlock(flags);
       return;
     }
   }
-  lockdep_report("unlock-not-held", lock);
-  gate_unlock();
+  lockdep_note_error();
+  gate_unlock(flags);
 }
 
 bool lockdep_selftest(void) {
