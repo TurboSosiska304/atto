@@ -11,6 +11,12 @@ atto has three different kinds of verification. They must not be confused.
 - Host unit tests (`tools/unit-test.sh`, no QEMU/root/network).
 - Static analysis on changed files.
 - Fast network checks that do not require root.
+- 0.6 ecosystem checks: TLS certificate/entropy scenarios, local and HTTPS
+  `.apkg` repositories, multiplexing, namespaces/cgroup limits, and the
+  dash/Toybox/`fsck_msdosfs` compatibility suite.
+- ext3/ext4 filesystem checks.
+- A separate `debug-image` job builds with `ATTO_DEBUG_IMAGE=ON` and runs the
+  KASAN-like, lockdep-like, tracepoint, fault-injection and debugfs checks.
 
 A pull request must not merge with a red per-push job.
 
@@ -33,6 +39,11 @@ If the nightly build fails:
 - the failure waits for triage on the next day;
 - it does not block normal development or subagent commits;
 - the previous `dev` tag remains available.
+
+The weekly/manual `soak.yml` workflow runs the 4-CPU wall-controlled soak
+within the GitHub-hosted 6-hour job limit (default 240 load + 60 idle
+minutes). The full 8-hour loaded 0.6.0 soak gate is run locally or on a
+self-hosted runner; see `Documentation/soak.md`.
 
 ## Release candidates and releases
 
