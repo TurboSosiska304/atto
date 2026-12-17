@@ -188,6 +188,8 @@ static void print_counters(const char *tag, uint64_t iter) {
   putu64(pc_hits);
   putstr(" pc_misses=");
   putu64(pc_misses);
+  putstr(" wall=");
+  putu64((uint64_t)now_seconds());
   putstr("\n");
 }
 

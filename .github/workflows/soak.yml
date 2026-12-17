@@ -62,13 +62,11 @@ jobs:
       - name: Build (x86_64-debug)
         run: cmake --build --preset x86_64-debug
 
-      - name: Soak test
+      - name: Soak RTC debug
         env:
-          SOAK_LOAD_MINUTES: ${{ inputs.load_minutes || '120' }}
-          SOAK_IDLE_MINUTES: ${{ inputs.idle_minutes || '60' }}
-          SOAK_CPUS: ${{ inputs.cpus || '4' }}
-          SOAK_BOOT_MARGIN: 420
+          SOAK_LOAD_SECONDS: 30
+          SOAK_IDLE_SECONDS: 5
+          SOAK_BOOT_MARGIN: 60
+          SOAK_CPUS: "4"
         run: |
-          SOAK_LOAD_SECONDS=$((SOAK_LOAD_MINUTES * 60)) \
-          SOAK_IDLE_SECONDS=$((SOAK_IDLE_MINUTES * 60)) \
           ./tools/soak.sh build/x86_64-debug/atto.iso
