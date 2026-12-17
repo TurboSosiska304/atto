@@ -66,7 +66,7 @@ jobs:
         env:
           SOAK_LOAD_SECONDS: 30
           SOAK_IDLE_SECONDS: 5
-          SOAK_BOOT_MARGIN: 60
+          SOAK_BOOT_MARGIN: 8
           SOAK_CPUS: "4"
         run: |
           ./tools/soak.sh build/x86_64-debug/atto.iso
