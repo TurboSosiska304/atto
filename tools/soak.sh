@@ -34,7 +34,7 @@ cpus=${SOAK_CPUS:-4}
 min_free_ratio=${SOAK_MIN_FREE_RATIO:-40}
 boot_margin=${SOAK_BOOT_MARGIN:-120}
 wall_control=${SOAK_WALL_CONTROL:-0}
-control_slack=${SOAK_CONTROL_SLACK:-60}
+control_slack=${SOAK_CONTROL_SLACK:-20}
 qemu_timeout=$((load_seconds + idle_seconds + boot_margin))
 
 if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
@@ -84,20 +84,56 @@ if ! wait_for_log "atto# " 180; then
   exit 1
 fi
 
+send_chars() {
+  rest=$1
+  while [ -n "$rest" ]; do
+    ch=${rest%"${rest#?}"}
+    printf '%s' "$ch" >&3
+    sleep 0.02
+    rest=${rest#?}
+  done
+}
+
+cr=$(printf '\r')
 if [ "$wall_control" = "1" ]; then
   # Host-driven phases: QEMU TCG guest timer ticks can lag wall time on
-  # loaded CI runners. Wait load_seconds wall time before telling the guest
-  # to start idling, then idle_seconds wall time before quitting.
-  printf 'soak %s %s %s ctl\r' "$load_seconds" "$idle_seconds" \
-    "$report_every" >&3
+  # loaded CI runners. Send the command a character at a time so a slow
+  # guest never drops the tail token, wait load_seconds wall time before
+  # stopping load, confirm the guest saw it, then idle for idle_seconds
+  # before requesting PASS. Retry control bytes if serial input was lost.
+  send_chars "soak $load_seconds $idle_seconds $report_every ctl$cr"
   sleep $((load_seconds + control_slack))
-  printf 's' >&3
-  sleep $((idle_seconds + 10))
-  printf 'q' >&3
-  sleep 10
+  attempts=0
+  while [ "$attempts" -lt 5 ]; do
+    printf 's' >&3
+    if wait_for_log "soak: load done " 10; then
+      break
+    fi
+    attempts=$((attempts + 1))
+  done
+  if ! grep -q "soak: load done " "$log" 2>/dev/null; then
+    echo "soak: missing marker: soak: load done " >&2
+    grep -a "soak:" "$log" | tail -n 20 >&2 || true
+    exit 1
+  fi
+  sleep $((idle_seconds + 5))
+  attempts=0
+  while [ "$attempts" -lt 5 ]; do
+    printf 'q' >&3
+    if wait_for_log "soak: PASS " 15; then
+      break
+    fi
+    attempts=$((attempts + 1))
+  done
+  if ! grep -q "soak: PASS " "$log" 2>/dev/null; then
+    echo "soak: missing marker: soak: PASS " >&2
+    grep -a "soak:" "$log" | tail -n 20 >&2 || true
+    exit 1
+  fi
+  sleep 2
   printf 'exit\r' >&3
 else
-  printf 'soak %s %s %s\r' "$load_seconds" "$idle_seconds" "$report_every" >&3
+  send_chars "soak $load_seconds $idle_seconds $report_every$cr"
   # Wait for the soak workload to finish, then exit the shell.
   sleep $((load_seconds + idle_seconds + 30))
   printf 'exit\r' >&3

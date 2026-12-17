@@ -41,8 +41,8 @@ Environment variables:
 - `SOAK_WALL_CONTROL` (default `0`; `1` makes the host end the load and idle
   phases after wall-clock time using control bytes, immune to guest timer
   tick lag under TCG; the CI workflow sets this)
-- `SOAK_CONTROL_SLACK` (default `60`, extra seconds allowed for boot and for
-  the guest to consume the load-stop byte in wall-control mode)
+- `SOAK_CONTROL_SLACK` (default `20`, extra wall seconds added to the load
+  phase in wall-control mode)
 
 QEMU TCG is slow, so the local defaults are intentionally short.
 
@@ -60,7 +60,10 @@ SOAK_WALL_CONTROL=1 SOAK_LOAD_SECONDS=7200 SOAK_IDLE_SECONDS=3600 \
 `SOAK_WALL_CONTROL=1` is important for long TCG runs: guest monotonic time can
 advance more slowly than wall time on a contended runner, and the host-driven
 mode still guarantees at least two hours of load and one hour of idle wall
-time while keeping the job under GitHub's six-hour limit.
+time while keeping the job under GitHub's six-hour limit. The host waits for
+the guest prompt, sends the command slowly, sends `s` at the end of load and
+waits for the `soak: load done` marker, then sends `q` after the idle period
+and waits for `soak: PASS`, retrying a lost serial byte before giving up.
 
 Or trigger `.github/workflows/soak.yml`, which defaults to 120 load minutes
 and 60 idle minutes.
