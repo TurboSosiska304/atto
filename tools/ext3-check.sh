@@ -42,15 +42,15 @@ open(path,'wb').write(img)
 PY
 
 dd if="$image" of="$part" bs=512 skip=2048 >/dev/null 2>&1
-mke2fs -q -F -b 1024 -I 128 -t ext3 -O ^metadata_csum,^64bit,^dir_index,^orphan_file "$part" >/dev/null 2>&1
+mke2fs -q -F -b 1024 -I 128 -t ext3 -O has_journal,filetype,sparse_super,large_file,ext_attr,^resize_inode,^metadata_csum,^64bit,^dir_index,^orphan_file,^huge_file,^dir_nlink,^extra_isize,^flex_bg,^quota,^project,^metadata_csum_seed >/dev/null 2>&1
 printf 'seed from host\n' > "${part}.seed"
 debugfs -w -R "write ${part}.seed seed.txt" "$part" >/dev/null 2>&1
 dd if="$part" of="$image" bs=512 seek=2048 conv=notrunc >/dev/null 2>&1
 
 {
-  sleep 2
+  sleep 8
   printf 'ext2test\r'
-  sleep 6
+  sleep 8
   printf 'exit\r'
 } | timeout 60 qemu-system-x86_64 \
   -M q35 -accel tcg -cpu max -m 2G \

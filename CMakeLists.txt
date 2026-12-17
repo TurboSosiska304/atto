@@ -1866,7 +1866,6 @@ add_custom_command(
           "${ATTO_INITRAMFS_ROOT}/bin/partitiontest"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_EXT2TEST_ELF}"
-          "${ATTO_EXT4TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
   COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_EXT4TEST_ELF}"
@@ -2253,6 +2252,18 @@ add_custom_target(audio-check
 
 add_custom_target(ext2-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ext2-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(ext3-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ext3-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(ext4-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ext4-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )

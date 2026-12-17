@@ -2989,7 +2989,7 @@ static int ext3_load_super(struct ext3_fs *fs) {
   fs->sb.s_algo_bitmap = rd_le32(raw + 200);
   fs->sb.s_desc_size = rd_le16(raw + 254);
   if (fs->sb.s_desc_size == 0) fs->sb.s_desc_size = 32;
-  fs->sb.s_journal_inum = rd_le32(raw + 236);
+  fs->sb.s_journal_inum = rd_le32(raw + 224);
   fs->sb.s_journal_dev = rd_le32(raw + 240);
   fs->sb.s_last_orphan = rd_le32(raw + 244);
   memcpy(fs->sb.s_journal_uuid, raw + 208, 16);

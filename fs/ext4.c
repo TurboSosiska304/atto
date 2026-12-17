@@ -798,7 +798,12 @@ static int ext4_get_block(struct ext4_fs *fs, struct ext4_inode *inode,
 
   *out_block = 0;
   if (inode->i_flags & EXT4_EXTENTS_FL) {
-    return ext4_ext_get_block(fs, inode, ino, lblock, create, out_block);
+    result = ext4_ext_get_block(fs, inode, ino, lblock, create, out_block);
+    if (result == 0 && create && *out_block != 0) {
+      int wr = ext4_write_inode(fs, ino, inode);
+      if (wr < 0) return wr;
+    }
+    return result;
   }
 
   if (lblock < EXT4_NDIR_BLOCKS) {
@@ -2327,7 +2332,7 @@ static int ext4_create_op(struct vfs_node *dir, const char *name,
 
     if (buf == NULL)
       return -ENOMEM;
-    result = ext4_alloc_block(fs, &block);
+    result = ext4_get_block(fs, &inode, ino, 0, true, &block);
     if (result < 0) {
       kfree(buf);
       return result;
@@ -2351,7 +2356,6 @@ static int ext4_create_op(struct vfs_node *dir, const char *name,
     if (result < 0)
       return result;
 
-    inode.i_block[0] = block;
     inode.i_size = fs->block_size;
     inode.i_blocks = fs->block_size / 512;
     result = ext4_write_inode(fs, ino, &inode);
@@ -2363,7 +2367,6 @@ static int ext4_create_op(struct vfs_node *dir, const char *name,
     result = ext4_write_inode(fs, dn->ino, &dir_inode);
     if (result < 0)
       return result;
-    /* update cached parent node */
     dir->size = dir_inode.i_size;
     dir->mode = dir_inode.i_mode & 07777;
   }
@@ -3000,7 +3003,7 @@ static int ext4_load_super(struct ext4_fs *fs) {
   fs->sb.s_feature_ro_compat = rd_le32(raw + 100);
   memcpy(fs->sb.s_uuid, raw + 104, 16);
   memcpy(fs->sb.s_journal_uuid, raw + 208, 16);
-  fs->sb.s_journal_inum = rd_le32(raw + 236);
+  fs->sb.s_journal_inum = rd_le32(raw + 224);
   fs->sb.s_desc_size = rd_le16(raw + 254);
   fs->sb.s_min_extra_isize = rd_le16(raw + 348);
   fs->sb.s_want_extra_isize = rd_le16(raw + 350);

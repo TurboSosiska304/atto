@@ -50,9 +50,9 @@ run_qemu_cmd() {
   cmd="$1"
   timeout_s="$2"
   {
-    sleep 2
+    sleep 8
     printf '%s\r' "$cmd"
-    sleep 6
+    sleep 8
     printf 'exit\r'
   } | timeout "$timeout_s" qemu-system-x86_64 \
     -M q35 -accel tcg -cpu max -m 2G \
@@ -117,7 +117,6 @@ write_part
 run_qemu_cmd "echo noext4" 40
 assert_no_marker "atto: ext4 mounted sda1 at /mnt"
 assert_marker "ext4: unsupported ro_compat METADATA_CSUM"
-assert_marker "ext2test: all ok" || true
 
 # Case 4: dirty journal / RECOVER refused before any write
 make_disk
@@ -163,7 +162,6 @@ write_part
 run_qemu_cmd "echo dirty" 40
 assert_no_marker "atto: ext4 mounted sda1 at /mnt"
 assert_marker "ext4: mount refused: journal needs recovery"
-assert_marker "ext2test: all ok" || true
 
 # Case 5: dir_index refused
 make_disk
@@ -173,6 +171,5 @@ write_part
 run_qemu_cmd "echo dirindex" 40
 assert_no_marker "atto: ext4 mounted sda1 at /mnt"
 assert_marker "dir_index/htree not supported" || assert_marker "unsupported compat features"
-assert_marker "ext2test: all ok" || true
 
 echo "ext4-check: passed"
