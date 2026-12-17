@@ -56,6 +56,7 @@
 #define SYS_ftruncate 77
 #define SYS_rename 82
 #define SYS_mkdir 83
+#define SYS_rmdir 84
 #define SYS_symlink 88
 #define SYS_readlink 89
 #define SYS_unlink 87
@@ -334,6 +335,10 @@ long getcwd(char *buf, size_t size) {
 
 int mkdir(const char *path, unsigned int mode) {
   return (int)syscall2(SYS_mkdir, (long)path, (long)mode);
+}
+
+int rmdir(const char *path) {
+  return (int)syscall1(SYS_rmdir, (long)path);
 }
 
 int unlink(const char *path) {

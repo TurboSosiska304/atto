@@ -176,6 +176,8 @@ add_executable(atto.elf
   drivers/video/virtio_gpu.c
   drivers/gpu/i915.c
   fs/ext2.c
+  fs/ext3.c
+  fs/ext4.c
   fs/fat32.c
   fs/fs.c
   fs/procfs.c
@@ -468,6 +470,7 @@ set(ATTO_NVMETEST_ELF "${CMAKE_BINARY_DIR}/nvmetest.elf")
 set(ATTO_USBTEST_ELF "${CMAKE_BINARY_DIR}/usbtest.elf")
 set(ATTO_PARTITIONTEST_ELF "${CMAKE_BINARY_DIR}/partitiontest.elf")
 set(ATTO_EXT2TEST_ELF "${CMAKE_BINARY_DIR}/ext2test.elf")
+set(ATTO_EXT4TEST_ELF "${CMAKE_BINARY_DIR}/ext4test.elf")
 set(ATTO_POSIXFSTEST_ELF "${CMAKE_BINARY_DIR}/posixfs.elf")
 set(ATTO_SYMLINKTEST_ELF "${CMAKE_BINARY_DIR}/symlinktest.elf")
 set(ATTO_PROCTEST_ELF "${CMAKE_BINARY_DIR}/proctest.elf")
@@ -1215,6 +1218,21 @@ add_custom_command(
 )
 
 add_custom_command(
+  OUTPUT "${ATTO_EXT4TEST_ELF}"
+  COMMAND "${CMAKE_C_COMPILER}"
+          ${ATTO_USER_CFLAGS}
+          ${ATTO_USER_LDFLAGS}
+          -o "${ATTO_EXT4TEST_ELF}"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/ext4test.c"
+  DEPENDS "${CMAKE_SOURCE_DIR}/user/ext4test.c"
+          ${ATTO_USER_COMMON}
+          "${CMAKE_SOURCE_DIR}/user/user.ld"
+  COMMENT "Building user ext4test"
+  VERBATIM
+)
+
+add_custom_command(
   OUTPUT "${ATTO_POSIXFSTEST_ELF}"
   COMMAND "${CMAKE_C_COMPILER}"
           ${ATTO_USER_CFLAGS}
@@ -1850,6 +1868,9 @@ add_custom_command(
           "${ATTO_EXT2TEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/ext2test"
   COMMAND "${CMAKE_COMMAND}" -E copy
+          "${ATTO_EXT4TEST_ELF}"
+          "${ATTO_INITRAMFS_ROOT}/bin/ext4test"
+  COMMAND "${CMAKE_COMMAND}" -E copy
           "${ATTO_POSIXFSTEST_ELF}"
           "${ATTO_INITRAMFS_ROOT}/bin/posixfs"
   COMMAND "${CMAKE_COMMAND}" -E copy
@@ -2050,6 +2071,7 @@ add_custom_command(
           "${ATTO_USBTEST_ELF}"
           "${ATTO_PARTITIONTEST_ELF}"
           "${ATTO_EXT2TEST_ELF}"
+          "${ATTO_EXT4TEST_ELF}"
           "${ATTO_POSIXFSTEST_ELF}"
           "${ATTO_SYMLINKTEST_ELF}"
           "${ATTO_PROCTEST_ELF}"
@@ -2230,6 +2252,18 @@ add_custom_target(audio-check
 
 add_custom_target(ext2-check
   COMMAND "${CMAKE_SOURCE_DIR}/tools/ext2-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(ext3-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ext3-check.sh" "${ATTO_ISO}"
+  DEPENDS "${ATTO_ISO}"
+  USES_TERMINAL
+)
+
+add_custom_target(ext4-check
+  COMMAND "${CMAKE_SOURCE_DIR}/tools/ext4-check.sh" "${ATTO_ISO}"
   DEPENDS "${ATTO_ISO}"
   USES_TERMINAL
 )
