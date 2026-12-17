@@ -51,18 +51,14 @@ Environment variables:
 - `SOAK_MIN_FREE_RATIO` (default `40`, sampled and final free/available memory
   must stay at or above this percentage of the baseline)
 - `SOAK_BOOT_MARGIN` (default `120`, seconds added to the QEMU timeout)
-- `SOAK_WALL_CONTROL` (default `0`; `1` makes the host end the load and idle
-  phases after wall-clock time using control bytes, immune to guest timer
-  tick lag under TCG; the CI workflow sets this)
-- `SOAK_CONTROL_SLACK` (default `20`, extra wall seconds added to the load
-  phase in wall-control mode)
+The guest measures both phases with `CLOCK_REALTIME`, backed by the CMOS RTC
+wall clock, so load and idle durations are wall-clock time even when TCG guest
+timer ticks vary.
 
 QEMU TCG is slow, so the local defaults are intentionally short. The host
 waits for the guest `atto# ` prompt before sending the soak command, sends the
-command a character at a time, and exits the shell after the markers are
-confirmed. In wall-control mode it sends `s` at the end of the load phase and
-waits for `soak: load done`, then sends `q` after the idle phase and waits for
-`soak: PASS`, retrying a lost serial byte before giving up.
+command a character at a time, and exits the shell after the `soak: PASS`
+marker is confirmed.
 
 ## Release gate
 
@@ -75,21 +71,20 @@ cannot be completed in one GitHub-hosted job. The workflow
 `.github/workflows/soak.yml` runs a CI soak that fits the limit (default 240
 minutes load + 60 minutes idle, 5 hours total) and refuses larger totals.
 
-`SOAK_WALL_CONTROL=1` is important for long TCG runs: guest monotonic time can
-advance more slowly than wall time on a contended runner, and the host-driven
-mode guarantees at least the requested wall-time load and idle phases.
+Both phases use the RTC wall clock, so the requested load and idle durations
+are wall time even on contended TCG runners.
 
 Run the full 0.6.0 gate locally or on a self-hosted runner:
 
 ```sh
-SOAK_WALL_CONTROL=1 SOAK_LOAD_HOURS=8 SOAK_IDLE_MINUTES=60 \
+SOAK_LOAD_HOURS=8 SOAK_IDLE_MINUTES=60 \
   SOAK_BOOT_MARGIN=300 ./tools/soak.sh build/x86_64-debug/atto.iso
 ```
 
 For a shorter confidence run before the full gate:
 
 ```sh
-SOAK_WALL_CONTROL=1 SOAK_LOAD_MINUTES=60 SOAK_IDLE_MINUTES=15 \
+SOAK_LOAD_MINUTES=60 SOAK_IDLE_MINUTES=15 \
   ./tools/soak.sh build/x86_64-debug/atto.iso
 ```
 
@@ -100,15 +95,14 @@ Implemented and merged:
 - long-run soak workload with configurable load/idle phases (hours/minutes/
   seconds), periodic memory/page-cache/scheduler/TCP counters, whole-run
   leak-growth limits, and clean halt;
-- host wall-clock control bytes, prompt handshake and retry of lost control
-  bytes in `tools/soak.sh`;
+- RTC wall-clock load/idle phases and prompt handshake in `tools/soak.sh`;
 - `tools/soak-selftest.sh` synthetic-log checks for pass, leak-growth, guest
   failure, and missing-marker (hang/timeout) cases;
 - `.github/workflows/soak.yml` weekly/manual CI soak within the GitHub 6-hour
-  job limit (default 240 load + 60 idle minutes, wall-controlled).
+  job limit (default 240 load + 60 idle minutes, wall-timed).
 
 Validated locally (2026-12-17): `soak-selftest.sh` passes; short 4-CPU soak
-runs pass with the default and wall-control paths.
+runs pass with the RTC wall-time path.
 
 Not completed:
 

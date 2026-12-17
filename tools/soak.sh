@@ -45,8 +45,6 @@ report_every=${SOAK_REPORT_EVERY:-25}
 cpus=${SOAK_CPUS:-4}
 min_free_ratio=${SOAK_MIN_FREE_RATIO:-40}
 boot_margin=${SOAK_BOOT_MARGIN:-120}
-wall_control=${SOAK_WALL_CONTROL:-0}
-control_slack=${SOAK_CONTROL_SLACK:-20}
 qemu_timeout=$((load_seconds + idle_seconds + boot_margin))
 
 if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
@@ -67,7 +65,7 @@ case "$min_free_ratio" in
   ''|*[!0-9]*) echo "soak: invalid min_free_ratio: $min_free_ratio" >&2; exit 2 ;;
 esac
 
-echo "soak: config load=${load_seconds}s idle=${idle_seconds}s cpus=${cpus} timeout=${qemu_timeout}s wall_control=${wall_control} report_every=${report_every} min_free_ratio=${min_free_ratio}"
+echo "soak: config load=${load_seconds}s idle=${idle_seconds}s cpus=${cpus} timeout=${qemu_timeout}s report_every=${report_every} min_free_ratio=${min_free_ratio}"
 
 wait_for_log() {
   marker="$1"
@@ -122,46 +120,8 @@ if ! wait_for_log "atto# " 180; then
 fi
 
 cr=$(printf '\r')
-if [ "$wall_control" = "1" ]; then
-  # Host-driven phases: QEMU TCG guest timer ticks can lag wall time on
-  # loaded CI runners. Send the command a character at a time so a slow
-  # guest never drops the tail token, wait load_seconds wall time before
-  # stopping load, confirm the guest saw it, then idle for idle_seconds
-  # before requesting PASS. Retry control bytes if serial input was lost.
-  send_chars "soak $load_seconds $idle_seconds $report_every $min_free_ratio ctl$cr"
-  sleep $((load_seconds + control_slack))
-  attempts=0
-  while [ "$attempts" -lt 5 ]; do
-    printf 's' >&3
-    if wait_for_log "soak: load done " 10; then
-      break
-    fi
-    attempts=$((attempts + 1))
-  done
-  if ! grep -q "soak: load done " "$log" 2>/dev/null; then
-    echo "soak: missing marker: soak: load done " >&2
-    grep -a "soak:" "$log" | tail -n 20 >&2 || true
-    exit 1
-  fi
-  sleep $((idle_seconds + 5))
-  attempts=0
-  while [ "$attempts" -lt 5 ]; do
-    printf 'q' >&3
-    if wait_for_log "soak: PASS " 15; then
-      break
-    fi
-    attempts=$((attempts + 1))
-  done
-  if ! grep -q "soak: PASS " "$log" 2>/dev/null; then
-    echo "soak: missing marker: soak: PASS " >&2
-    grep -a "soak:" "$log" | tail -n 20 >&2 || true
-    exit 1
-  fi
-  sleep 2
-else
-  send_chars "soak $load_seconds $idle_seconds $report_every $min_free_ratio$cr"
-  wait_for_log "soak: PASS " "$qemu_timeout" || true
-fi
+send_chars "soak $load_seconds $idle_seconds $report_every $min_free_ratio$cr"
+wait_for_log "soak: PASS " "$qemu_timeout" || true
 
 if kill -0 "$qemu_pid" 2>/dev/null; then
   send_chars "exit$cr"

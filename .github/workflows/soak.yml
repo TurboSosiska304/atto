@@ -68,7 +68,6 @@ jobs:
           SOAK_IDLE_MINUTES: ${{ inputs.idle_minutes || '60' }}
           SOAK_CPUS: ${{ inputs.cpus || '4' }}
           SOAK_BOOT_MARGIN: 420
-          SOAK_WALL_CONTROL: "1"
         run: |
           set -eu
           total=$((SOAK_LOAD_MINUTES + SOAK_IDLE_MINUTES))

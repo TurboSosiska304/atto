@@ -40,7 +40,7 @@ If the nightly build fails:
 - it does not block normal development or subagent commits;
 - the previous `dev` tag remains available.
 
-The weekly/manual `soak.yml` workflow runs the 4-CPU wall-controlled soak
+The weekly/manual `soak.yml` workflow runs the 4-CPU wall-timed soak
 within the GitHub-hosted 6-hour job limit (default 240 load + 60 idle
 minutes). The full 8-hour loaded 0.6.0 soak gate is run locally or on a
 self-hosted runner; see `Documentation/soak.md`.

@@ -70,7 +70,7 @@ static void fail(const char *reason) {
 static int64_t now_seconds(void) {
   struct timespec ts;
 
-  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+  if (clock_gettime(CLOCK_REALTIME, &ts) != 0)
     return -1;
   return ts.tv_sec;
 }
@@ -784,21 +784,29 @@ int main(int argc, char **argv, char **envp) {
       }
     }
   } else if (idle_seconds > 0) {
-    uint64_t idle_left = idle_seconds;
-    uint64_t chunk = 30;
+    int64_t idle_start = now_seconds();
+    int64_t idle_end = idle_start + (int64_t)idle_seconds;
+    int64_t next_report = idle_start;
 
-    if (chunk > idle_seconds)
-      chunk = idle_seconds;
-    while (idle_left > 0) {
-      uint64_t sleep_for = idle_left < chunk ? idle_left : chunk;
+    while (now_seconds() < idle_end) {
+      int64_t now = now_seconds();
 
-      sleep_seconds(sleep_for);
-      idle_left -= sleep_for;
-      print_counters("idle", iter, tcp_ok);
-      check_leak_limits(baseline_free, baseline_avail, min_free_ratio, "idle");
+      if (now >= next_report) {
+        print_counters("idle", iter, tcp_ok);
+        check_leak_limits(baseline_free, baseline_avail, min_free_ratio,
+                          "idle");
+        next_report = now + 10;
+      }
+      {
+        int64_t left = idle_end - now;
+
+        if (left > 0)
+          sleep_seconds((uint64_t)(left > 1 ? 1 : left));
+      }
     }
+    print_counters("idle", iter, tcp_ok);
+    check_leak_limits(baseline_free, baseline_avail, min_free_ratio, "idle");
   }
-
   restore_control_stdin();
   print_counters("final", iter, tcp_ok);
   check_leak_limits(baseline_free, baseline_avail, min_free_ratio, "final");
