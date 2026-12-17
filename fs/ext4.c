@@ -1507,6 +1507,14 @@ static int ext4_dir_lookup(struct ext4_fs *fs, struct ext4_inode *dir_inode,
 
 static struct ext4_node *ext4_node_of(struct vfs_node *node);
 
+
+static int ext4_dir_check_supported(const struct ext4_inode *inode) {
+  if ((inode->i_flags & 0x00001000U) != 0) {
+    printk("ext4: indexed/htree directories are not supported\n");
+    return -ENOSYS;
+  }
+  return 0;
+}
 static int ext4_readdir_op(struct vfs_node *dir, size_t index, char *name,
                            size_t name_size, enum vfs_type *type) {
   struct ext4_node *dn = ext4_node_of(dir);
@@ -1525,6 +1533,9 @@ static int ext4_readdir_op(struct vfs_node *dir, size_t index, char *name,
     return result;
   if ((dir_inode.i_mode & 0xF000U) != EXT4_S_IFDIR)
     return -ENOTDIR;
+  result = ext4_dir_check_supported(&dir_inode);
+  if (result < 0)
+    return result;
 
   buf = kmalloc(dn->fs->block_size);
   if (buf == NULL)
@@ -1994,6 +2005,9 @@ static int ext4_symlink_op(struct vfs_node *dir, const char *name,
     return result;
   if ((dir_inode.i_mode & 0xF000U) != EXT4_S_IFDIR)
     return -ENOTDIR;
+  result = ext4_dir_check_supported(&dir_inode);
+  if (result < 0)
+    return result;
 
   {
     uint32_t existing = 0;
@@ -2266,6 +2280,9 @@ static int ext4_create_op(struct vfs_node *dir, const char *name,
     return result;
   if ((dir_inode.i_mode & 0xF000U) != EXT4_S_IFDIR)
     return -ENOTDIR;
+  result = ext4_dir_check_supported(&dir_inode);
+  if (result < 0)
+    return result;
 
   {
     uint32_t now = time_now();
@@ -2985,10 +3002,10 @@ static int ext4_load_super(struct ext4_fs *fs) {
   memcpy(fs->sb.s_journal_uuid, raw + 208, 16);
   fs->sb.s_journal_inum = rd_le32(raw + 236);
   fs->sb.s_desc_size = rd_le16(raw + 254);
-  fs->sb.s_blocks_count_hi = rd_le32(raw + 352);
-  fs->sb.s_free_blocks_count_hi = rd_le32(raw + 358);
   fs->sb.s_min_extra_isize = rd_le16(raw + 348);
   fs->sb.s_want_extra_isize = rd_le16(raw + 350);
+  fs->sb.s_blocks_count_hi = rd_le32(raw + 336);
+  fs->sb.s_free_blocks_count_hi = rd_le32(raw + 340);
 
   if (fs->sb.s_magic != EXT4_SUPER_MAGIC) return -EINVAL;
   if (fs->sb.s_log_block_size > 6) return -EINVAL;
@@ -3004,9 +3021,22 @@ static int ext4_load_super(struct ext4_fs *fs) {
   if (fs->desc_size < 32 || fs->desc_size > 64 || (fs->desc_size & 3U) != 0) return -EINVAL;
 
   {
+    uint32_t compat = fs->sb.s_feature_compat;
     uint32_t incompat = fs->sb.s_feature_incompat;
     uint32_t ro = fs->sb.s_feature_ro_compat;
-    uint32_t allowed_incompat = 0x0002U|0x0004U|0x0040U|0x0080U|0x0100U|0x0200U|0x0400U|0x1000U|0x2000U|0x4000U; /* filetype,recover,extents,64bit,mmp,flex_bg,ea_inode,dirdata,csum_seed,largedir */
+    /* Strict allowlist: only features implemented/tested. */
+    uint32_t allowed_compat = EXT4_FEATURE_COMPAT_HAS_JOURNAL | 0x0008U /*EXT_ATTR*/ | 0x0010U /*RESIZE_INODE*/;
+    uint32_t allowed_incompat = EXT4_FEATURE_INCOMPAT_FILETYPE | EXT4_FEATURE_INCOMPAT_RECOVER |
+      EXT4_FEATURE_INCOMPAT_EXTENTS | EXT4_FEATURE_INCOMPAT_FLEX_BG;
+    /* 64BIT is supported for desc parsing, but keep only when explicitly needed by image layout; allow it. */
+    allowed_incompat |= EXT4_FEATURE_INCOMPAT_64BIT;
+    uint32_t allowed_ro = EXT4_FEATURE_RO_COMPAT_SPARSE_SUPER | EXT4_FEATURE_RO_COMPAT_LARGE_FILE |
+      EXT4_FEATURE_RO_COMPAT_EXTRA_ISIZE;
+
+    if ((compat & ~allowed_compat) != 0) {
+      printk("ext4: unsupported compat features 0x%lx (dir_index/htree not supported)\n", (unsigned long)compat);
+      return -ENOSYS;
+    }
     if ((incompat & ~allowed_incompat) != 0) {
       printk("ext4: unsupported incompat features 0x%lx\n", (unsigned long)incompat);
       return -ENOSYS;
@@ -3015,7 +3045,7 @@ static int ext4_load_super(struct ext4_fs *fs) {
       printk("ext4: unsupported ro_compat METADATA_CSUM (needs checksum maintenance)\n");
       return -ENOSYS;
     }
-    if ((ro & ~(0x0001U|0x0002U|0x0008U|0x0010U|0x0020U|0x0040U|0x0100U|0x0200U|0x1000U|0x2000U|0x4000U|0x10000U)) != 0) {
+    if ((ro & ~allowed_ro) != 0) {
       printk("ext4: unsupported ro_compat features 0x%lx\n", (unsigned long)ro);
       return -ENOSYS;
     }
@@ -3159,8 +3189,11 @@ bool ext4_mount(struct block_device *device, const char *mount_path) {
     kfree(fs->groups); kfree(fs); return false;
   }
   if (fs->journal.needs_recovery) {
-    /* Minimal safe policy: do not mount RW on dirty journal without full replay. */
     printk("ext4: mount refused: journal needs recovery on %s (dirty/unclean journal)\n", device->name);
+    kfree(fs->groups); kfree(fs); return false;
+  }
+  if ((fs->sb.s_feature_incompat & EXT4_FEATURE_INCOMPAT_RECOVER) != 0) {
+    printk("ext4: mount refused: RECOVER feature set on %s (filesystem needs recovery)\n", device->name);
     kfree(fs->groups); kfree(fs); return false;
   }
 
@@ -3177,7 +3210,10 @@ bool ext4_mount(struct block_device *device, const char *mount_path) {
   root->read_only = false;
 
   if (!vfs_mount(mount_path, root)) {
-    /* Leave node cached; mount failure is fatal for this device. */
+    struct ext4_node *en = ext4_node_of(root);
+    ext4_cache_remove(fs, EXT4_ROOT_INO);
+    (void)en;
+    kfree(root);
     kfree(fs->groups);
     kfree(fs);
     return false;

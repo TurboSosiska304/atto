@@ -1474,6 +1474,14 @@ static int ext3_dir_lookup(struct ext3_fs *fs, struct ext3_inode *dir_inode,
 
 static struct ext3_node *ext3_node_of(struct vfs_node *node);
 
+
+static int ext3_dir_check_supported(const struct ext3_inode *inode) {
+  if ((inode->i_flags & 0x00001000U) != 0) {
+    printk("ext3: indexed/htree directories are not supported\n");
+    return -ENOSYS;
+  }
+  return 0;
+}
 static int ext3_readdir_op(struct vfs_node *dir, size_t index, char *name,
                            size_t name_size, enum vfs_type *type) {
   struct ext3_node *dn = ext3_node_of(dir);
@@ -1492,6 +1500,9 @@ static int ext3_readdir_op(struct vfs_node *dir, size_t index, char *name,
     return result;
   if ((dir_inode.i_mode & 0xF000U) != EXT3_S_IFDIR)
     return -ENOTDIR;
+  result = ext3_dir_check_supported(&dir_inode);
+  if (result < 0)
+    return result;
 
   buf = kmalloc(dn->fs->block_size);
   if (buf == NULL)
@@ -1961,6 +1972,9 @@ static int ext3_symlink_op(struct vfs_node *dir, const char *name,
     return result;
   if ((dir_inode.i_mode & 0xF000U) != EXT3_S_IFDIR)
     return -ENOTDIR;
+  result = ext3_dir_check_supported(&dir_inode);
+  if (result < 0)
+    return result;
 
   {
     uint32_t existing = 0;
@@ -2230,6 +2244,9 @@ static int ext3_create_op(struct vfs_node *dir, const char *name,
     return result;
   if ((dir_inode.i_mode & 0xF000U) != EXT3_S_IFDIR)
     return -ENOTDIR;
+  result = ext3_dir_check_supported(&dir_inode);
+  if (result < 0)
+    return result;
 
   {
     uint32_t now = time_now();
@@ -2989,7 +3006,12 @@ static int ext3_load_super(struct ext3_fs *fs) {
     printk("ext3: missing HAS_JOURNAL (not ext3)\n");
     return -EINVAL;
   }
-  if ((fs->sb.s_feature_ro_compat & ~0x0027U) != 0) {
+  /* reject dir_index/htree and other unimplemented compat features */
+  if ((fs->sb.s_feature_compat & ~0x000CU) != 0) { /* HAS_JOURNAL|EXT_ATTR */
+    printk("ext3: unsupported compat features 0x%lx (dir_index/htree not supported)\n", (unsigned long)fs->sb.s_feature_compat);
+    return -ENOSYS;
+  }
+  if ((fs->sb.s_feature_ro_compat & ~0x0003U) != 0) { /* sparse_super|large_file */
     printk("ext3: unsupported ro_compat features 0x%lx\n", (unsigned long)fs->sb.s_feature_ro_compat);
     return -ENOSYS;
   }
@@ -3100,6 +3122,10 @@ bool ext3_mount(struct block_device *device, const char *mount_path) {
   if (result < 0) { printk("ext3: mount refused: journal load failed for %s\n", device->name); kfree(fs->groups); kfree(fs); return false; }
   /* replay omitted in quick rebuild: refuse dirty journal */
   if (fs->journal.needs_recovery) { printk("ext3: mount refused: journal needs recovery on %s\n", device->name); kfree(fs->groups); kfree(fs); return false; }
+  if ((fs->sb.s_feature_incompat & 0x0004U) != 0) { /* RECOVER */
+    printk("ext3: mount refused: RECOVER feature set on %s (filesystem needs recovery)\n", device->name);
+    kfree(fs->groups); kfree(fs); return false;
+  }
 
   result = ext3_read_inode(fs, EXT3_ROOT_INO, &root_inode);
   if (result < 0) { kfree(fs->groups); kfree(fs); return false; }
@@ -3121,7 +3147,10 @@ bool ext3_mount(struct block_device *device, const char *mount_path) {
   root->block = device;
 
   if (!vfs_mount(mount_path, root)) {
-    /* Leave node cached; mount failure is fatal for this device. */
+    struct ext3_node *en = ext3_node_of(root);
+    ext3_cache_remove(fs, EXT3_ROOT_INO);
+    (void)en;
+    kfree(root);
     kfree(fs->groups);
     kfree(fs);
     return false;

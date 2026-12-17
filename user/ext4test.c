@@ -1,47 +1,43 @@
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-static int fail(const char *msg) {
-  printf("ext4test: FAIL: %s\n", msg);
-  return 1;
-}
+#include "libc/atto.h"
 
-int main(void) {
-  const char *base = "/mnt/ext4";
-  char path[128];
+static void print(const char *text) { write(1, text, strlen(text)); }
+static void fail(const char *text) { print(text); exit(1); }
+
+int main(int argc, char **argv, char **envp) {
+  const char *msg = "hello from ext4\n";
   char buf[64];
   int fd;
-  struct stat st;
+  long n;
 
-  if (access(base, F_OK) != 0) {
-    printf("ext4test: SKIP: %s not mounted\n", base);
-    return 0;
-  }
+  (void)argc; (void)argv; (void)envp;
 
-  snprintf(path, sizeof(path), "%s/hello.txt", base);
-  fd = open(path, O_CREAT|O_TRUNC|O_WRONLY, 0644);
-  if (fd < 0) return fail("open create");
-  if (write(fd, "hello-ext4\n", 11) != 11) return fail("write");
+  fd = open("/mnt/hello.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
+  if (fd < 0) fail("ext4test: create failed\n");
+  n = write(fd, msg, strlen(msg));
+  if (n != (long)strlen(msg)) fail("ext4test: write failed\n");
+  if (close(fd) < 0) fail("ext4test: close failed\n");
+
+  for (n = 0; n < (long)sizeof(buf); n++) buf[n] = 0;
+  fd = open("/mnt/hello.txt", O_RDONLY);
+  if (fd < 0) fail("ext4test: reopen failed\n");
+  n = read(fd, buf, sizeof(buf) - 1);
+  if (n != (long)strlen(msg)) fail("ext4test: read failed\n");
+  buf[n] = '\0';
+  if (strcmp(buf, msg) != 0) fail("ext4test: verify failed\n");
+  if (close(fd) < 0) fail("ext4test: close failed\n");
+
+  if (mkdir("/mnt/dir", 0755) < 0) fail("ext4test: mkdir failed\n");
+  fd = open("/mnt/dir/f.txt", O_CREAT | O_RDWR | O_TRUNC, 0644);
+  if (fd < 0) fail("ext4test: create2 failed\n");
+  if (write(fd, "x", 1) != 1) fail("ext4test: write2 failed\n");
   close(fd);
+  if (unlink("/mnt/dir/f.txt") < 0) fail("ext4test: unlink failed\n");
+  if (rmdir("/mnt/dir") < 0) fail("ext4test: rmdir failed\n");
 
-  fd = open(path, O_RDONLY);
-  if (fd < 0) return fail("open read");
-  memset(buf, 0, sizeof(buf));
-  if (read(fd, buf, sizeof(buf)) < 11) return fail("read");
-  close(fd);
-  if (memcmp(buf, "hello-ext4\n", 11) != 0) return fail("content");
-
-  if (stat(path, &st) != 0) return fail("stat");
-  if (!S_ISREG(st.st_mode)) return fail("mode");
-
-  snprintf(path, sizeof(path), "%s/dir", base);
-  mkdir(path, 0755);
-  if (stat(path, &st) != 0) return fail("mkdir stat");
-  if (!S_ISDIR(st.st_mode)) return fail("mkdir mode");
-
-  printf("ext4test: PASS\n");
+  print("ext4test: ok\n");
   return 0;
 }
