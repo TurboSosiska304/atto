@@ -41,9 +41,9 @@ The content reflects the current kernel state.
 | `network/devices` | Registered net devices: name, link state, MAC, IPv4, IPv6 link-local/global |
 | `modules/list` | Loaded `.ao` modules: name, version, refcount |
 | `page-cache/stats` | Page cache status, cached pages, hit/miss/insertion/eviction/flush counters and workqueue depth |
-| `locks/state` | Spinlock acquisition/contention counters |
+| `locks/state` | Spinlock acquisition/contention counters and lockdep debug status |
 | `trace/events` | Tracepoint counters and recent ring-buffer events (when `ATTO_TRACE=ON`) |
-| `fault/inject` | Fault-injection state (when `ATTO_FAULT_INJECT=ON`) |
+| `fault/inject` | Fault-injection counts/state (when `ATTO_FAULT_INJECT=ON`) |
 
 ## Ownership model
 
@@ -67,18 +67,15 @@ The content reflects the current kernel state.
   static/configured state, not I/O counters or error counters.
 - `modules/list` reports loaded modules and refcounts; it does not expose
   symbol, section or signature details.
-- `page-cache/stats` is a stub because the unified page cache is not
-  present in this tree.
+- `lockdep` checks and `trace`/`fault` counters are debug-image features
+  (`ATTO_DEBUG_IMAGE=ON`); release images keep them disabled and report the
+  disabled state in the read-only files.
 
 ## Deliberately deferred
 
 - Writable files and control knobs (debugfs in Linux is often writable;
   atto keeps it read-only for now).
-- Tracing, tracepoints, log buffers and per-event records.
-- Per-CPU scheduler counters, lock contention counters and SMP debug state
-  (planned by the 0.5.0 scope, but not available as counters yet).
-- Block I/O queue/in-flight/error counters and network packet/error/socket
-  counters.
+- Per-CPU scheduler counters and block/network I/O counters.
 - Module signature policy/details beyond the loaded list.
 - A driver/device-model debugfs registration interface.
 

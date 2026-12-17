@@ -71,11 +71,13 @@ if len(b) > 120:
 open(sys.argv[2], 'wb').write(b)
 PY
 
-# bad dependency package
+# bad dependency package and dependency-conflict package
 mkdir -p "$work/rootdep/usr/bin"
 echo "dep" > "$work/rootdep/usr/bin/dep"
 python3 "$(dirname "$0")/apkg-build" --root "$work/rootdep" --name needsmissing --version 1.0.0 --arch x86_64 --summary "Needs missing" --depend "missingdep>=1.0.0" -o "$work/repo/needsmissing-1.0.0.apkg"
 python3 "$(dirname "$0")/apkg-sign" "$work/repo/needsmissing-1.0.0.apkg" --key "$work/apkg.key"
+python3 "$(dirname "$0")/apkg-build" --root "$work/rootdep" --name conflict --version 1.0.0 --arch x86_64 --summary "Needs newer hello" --depend "hello=2.0.0" -o "$work/repo/conflict-1.0.0.apkg"
+python3 "$(dirname "$0")/apkg-sign" "$work/repo/conflict-1.0.0.apkg" --key "$work/apkg.key"
 python3 "$(dirname "$0")/apkg-mkindex" --repo "$work/repo" --key "$work/apkg.key"
 
 dd if=/dev/zero of="$image" bs=1048576 count=64 >/dev/null 2>&1
@@ -114,6 +116,8 @@ cat > "$work/t.sh" <<'SCRIPT'
 apkg --root /mnt --db /mnt/db --repo /mnt --pubkey-file /mnt/pk install /mnt/hello-1.0.0.apkg
 toybox cat /mnt/usr/bin/hello
 apkg --root /mnt --db /mnt/db --repo /mnt --pubkey-file /mnt/pk list
+apkg --root /mnt --db /mnt/db --repo /mnt --pubkey-file /mnt/pk search hello
+apkg --root /mnt --db /mnt/db --repo /mnt --pubkey-file /mnt/pk install conflict
 apkg --root /mnt --db /mnt/db --repo /mnt --pubkey-file /mnt/pk upgrade hello
 toybox cat /mnt/usr/bin/hello
 apkg --root /mnt --db /mnt/db --repo /mnt --pubkey-file /mnt/pk rollback hello
@@ -148,6 +152,8 @@ for marker in \
   "installed hello 1.0.0" \
   "hello v1" \
   "hello 1.0.0" \
+  "hello 2.0.0 (x86_64)" \
+  "dependency conflict: conflict" \
   "upgraded hello 2.0.0" \
   "hello v2" \
   "upgraded hello 1.0.0" \

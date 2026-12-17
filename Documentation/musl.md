@@ -82,7 +82,7 @@ Existing Linux x86_64 syscall ABI pieces used by musl:
 - I/O: `read`, `write`, `readv`, `writev`, `open/openat`, `close`,
   `lseek`, `fstat/newfstatat/stat/lstat`, `ioctl` (`TCGETS`/`TCSETS*`).
 - Time/random: `clock_gettime`, `clock_getres`, `nanosleep`,
-  `clock_nanosleep`, `getrandom` (bounded deterministic fallback).
+  `clock_nanosleep`, `getrandom` (hardware entropy, fail-closed).
 - Signals/threads: minimal `rt_sigaction`/`rt_sigprocmask`/`rt_sigreturn`
   (stub), `clone` (Linux thread clone flags), `futex` (`WAIT`/`WAKE`).
 - Process control: `wait4`, `pipe2`, `dup`/`dup2`/`dup3`.
@@ -102,7 +102,8 @@ FPU image for new tasks.
 - No full signal delivery frames; `rt_sigreturn` is a stub.
 - No AVX/XSAVE/XRSTOR support yet; musl/userland must stay on the x86_64
   SSE2 baseline (no AVX). Kernel is compiled with `-mno-sse`.
-- `getrandom` is deterministic fallback, not a CSPRNG.
+- `getrandom` uses x86_64 hardware entropy (`RDSEED`/`RDRAND`) and fails
+  closed with `-EIO` when no hardware source is available.
 - `ppoll`/`pselect6` are minimal (signal mask not applied).
 - No `statx`, no robust list userspace semantics beyond stubs, no rseq.
 - Filesystem/process ABI remains limited compared to Linux (no symlink/rename,

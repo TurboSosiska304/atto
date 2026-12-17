@@ -14,7 +14,7 @@ jobs:
   debug:
     name: Debug build and checks
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,6 +59,9 @@ jobs:
 
       - name: apkg host check
         run: ./tools/apkg-host-check.sh
+
+      - name: soak selftest
+        run: ./tools/soak-selftest.sh
 
       - name: Build USB image (x86_64-debug)
         run: cmake --build --preset x86_64-debug --target usb-image
@@ -146,6 +149,9 @@ jobs:
 
       - name: TLS check
         run: ./tools/tls-check.sh build/x86_64-debug/atto.iso
+
+      - name: apkg check
+        run: ./tools/apkg-check.sh build/x86_64-debug/atto.iso
 
       - name: apkg HTTPS check
         run: ./tools/apkg-https-check.sh build/x86_64-debug/atto.iso

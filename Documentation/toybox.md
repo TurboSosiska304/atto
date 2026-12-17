@@ -118,11 +118,9 @@ but the underlying command-substitution defect is fixed.
 - File mode/owner semantics are limited by atto's current VFS/ext2 behavior.
 - `cp` now works: Linux `struct stat` receives real `st_dev`/`st_ino` values
   from the VFS and filesystems instead of zeros.
-- `mv` now works on ramfs: `rename`/`renameat` are implemented at the VFS
-  level and ramfs provides the operation. ext2 and FAT32 still return
-  `-ENOSYS` for `rename`, so cross-directory moves on those filesystems remain
-  a 0.6.0 POSIX item; the Toybox check exercises the ramfs path and keeps the
-  ext2 write check separate.
+- `mv` works on ramfs; `rename`/`renameat` are implemented at the VFS level
+  and on ramfs, ext2 and FAT32. The Toybox check exercises the ramfs path and
+  keeps the ext2 write check separate.
 - No `/dev/tty`, `/proc`, or `/sys` compatibility is provided by the kernel;
   the Toybox test mode only softens a few userspace failure paths.
 

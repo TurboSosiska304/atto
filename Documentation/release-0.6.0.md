@@ -58,26 +58,25 @@ The full shape, including the CPU/RAM scale matrix, is in
 6. A test package built from the tree, installed in QEMU over HTTPS or a local
    repository, and removed cleanly.
 
-Status (0.6/apkg + 0.6/pkg-https slice):
+Status (merged into `dev_contribute`):
 
-- Implemented: `.apkg` v1 format, canonical manifest/signing payload, Ed25519
-  signature verification using in-tree crypto, signed local index, host
-  build/sign/index tools, and a musl-linked userland `apkg` binary.
-- Implemented: local file repository flow, install/remove/upgrade/list/search,
-  dependency resolution/conflict checks, local DB, rollback to previous saved
-  package, and tampered/bad-dependency rejection tests.
-- Implemented: HTTPS repository transport in `apkg` using the TLS track API
+- Implemented and tested: `.apkg` v1 header/manifest/tar/Ed25519 format
+  (`lib/apkg.c`, host unit tests), host build/sign/index tools
+  (`tools/apkg-build`, `tools/apkg-sign`, `tools/apkg-mkindex`), and the
+  musl-linked userland `apkg` tool (`install`, `remove`, `upgrade`, `list`,
+  `search`, `rollback`, dependency resolution/conflict checks, local DB).
+- `tools/apkg-check.sh` proves local repository install/list/search/upgrade/
+  rollback/remove, dependency-conflict and missing-dependency rejection, and
+  tampered-package rejection; it is wired into CI and Nightly.
+- HTTPS repository transport in `apkg` uses the TLS track API
   (`atto_https_get`) with mandatory certificate/hostname validation, mandatory
   index/package signature verification, and fail-closed entropy handling.
-  `apkg --repo https://... --ca /etc/ssl/ca-bundle.pem` fetches signed
-  `index`, `index.sig` and package files over HTTPS.
-- Implemented (QEMU/local test): `tools/apkg-https-check.sh` serves signed test
-  packages over a local HTTPS server with the test PKI, installs over HTTPS,
-  verifies files/DB, rejects a tampered package over HTTPS, and rejects
-  bad-certificate/wrong-hostname TLS endpoints.
-- Not executed: real GitHub Releases hosting/publishing. The documented GitHub
-  Releases layout is the intended production pattern, but this change only
-  proves the local HTTPS repository path in QEMU.
+  `tools/apkg-https-check.sh` proves signed install, upgrade and rollback over
+  local HTTPS repositories, plus tampered-repo and wrong hostname/CA
+  rejection in QEMU.
+- Real GitHub Releases hosting/publishing is documented (layout and rollback
+  policy in `apkg.md`) but not exercised by an automated test; the same signed
+  index/package files are served by the local HTTPS test server.
 
 ### POSIX and multiplexing
 
@@ -90,13 +89,13 @@ Status (0.6/apkg + 0.6/pkg-https slice):
    add a compatibility suite with explicit pass/fail per applet.
 5. A stable syscall ABI document and a conformance test set.
 
-Status (0.6 ABI/compat branch, not merged): `Documentation/syscall-abi.md`
-is the authoritative syscall ABI contract; `tools/abi-check.sh` verifies
-struct layouts, `-errno` returns, representative behaviors and `-ENOSYS` for
+Status (merged into `dev_contribute`): `Documentation/syscall-abi.md` is the
+authoritative syscall ABI contract; `tools/abi-check.sh` verifies struct
+layouts, `-errno` returns, representative behaviors and `-ENOSYS` for
 unimplemented syscalls. `tools/compat-check.sh` runs dash, the Toybox applet
-subset and `fsck_msdosfs` with a PASS/FAIL table. Multiplexing additions
-(epoll/eventfd/timerfd) and namespace/cgroup items remain pending merge on
-their 0.6 branches.
+subset and `fsck_msdosfs` with a PASS/FAIL table and is wired into CI and
+Nightly. Multiplexing is implemented and covered by
+`tools/multiplex-check.sh`.
 
 ### Isolation and limits
 
@@ -107,6 +106,11 @@ their 0.6 branches.
 3. Tests: a process in a PID namespace sees only its own tree; a mount
    namespace hides a mount; a memory-limited group is killed or refused
    cleanly at the limit.
+
+Status (merged into `dev_contribute`): PID/mount/UTS/IPC namespaces and
+cgroup-like PID/memory/CPU limits are implemented and covered by
+`tools/namespaces-check.sh`; documented limits are in
+[namespaces.md](namespaces.md).
 
 ### Debugging and reliability
 
@@ -130,8 +134,9 @@ their 0.6 branches.
    release images keep debug options off by default.
 6. Details and limitations: [debugging.md](debugging.md).
 
-Still pending for the full 0.6.0 gate: an eight-hour loaded 4-CPU soak with
-the full debug matrix and long-run leak/wakeup accounting.
+Status (merged into `dev_contribute`): `tools/debug-check.sh` and
+`tools/debugfs-check.sh` pass on the debug image built with
+`ATTO_DEBUG_IMAGE=ON`; release images keep debug options off.
 
 ## TLS track status
 
@@ -157,41 +162,48 @@ Known limits:
   test certificates verifiable but is not a full time-validation solution.
 - The shipped CA bundle is a convenience copy of the host Mozilla bundle; real
   deployments should install an explicit trust store.
-- No package manager uses this path yet; the `.apkg` track will consume the
-  `atto_https_get` interface documented in `Documentation/tls.md`.
+- The `apkg` package manager consumes the `atto_https_get` interface for
+  HTTPS repositories; local QEMU HTTPS tests cover package fetch and
+  certificate/hostname rejection. Real public HTTPS endpoints are not a CI
+  gate.
 
 ## 0.6.0 gate
 
-- [~] TLS: HTTPS request with certificate validation against a test server;
-      no TLS timeout or certificate bypass in the package path. (Local QEMU
-      HTTPS server + test PKI covered by `tools/tls-check.sh` and
-      `tools/apkg-https-check.sh`; real public HTTPS endpoint not a CI gate.)
-- [~] Packages: signed `.apkg` install, dependency resolution, upgrade,
-      remove, rollback; tampered package rejected; local and HTTPS repository.
-      (Local and QEMU-local HTTPS repository covered; GitHub Releases hosting
-      not executed against real GitHub.)
-- [ ] Multiplexing: epoll/poll/select over files, pipes, sockets, eventfd and
-      timerfd; accept/shutdown and non-blocking semantics tested.
-- [ ] POSIX: rename, truncate, symlink/readlink, stable getdents, fsync and
-      metadata; Toybox and BSD compatibility suite green. ABI doc/conformance
-      and compat suite land on `0.6/abi-compat` (pending merge); multiplexing/
-      isolation items remain on their own 0.6 branches.
-- [ ] Isolation: PID, mount, UTS and IPC namespaces; CPU, memory and process
-      limits enforced with clean failures.
-- [~] Debug: KASAN-like checks, lockdep-like checks, tracepoints and fault
-      injection implemented with boot selftests, debugfs exposure and
-      `tools/debug-check.sh`/CI debug-image job. Not full Linux KASAN/lockdep;
-      see [debugging.md](debugging.md).
+- [x] TLS: HTTPS request with certificate validation against a test server;
+      no TLS timeout or certificate bypass in the package path.
+      (`tools/tls-check.sh` covers good fetch, wrong hostname/CA, expired and
+      tampered certificates and entropy failure; `tools/apkg-https-check.sh`
+      covers the package path. Real public HTTPS endpoints are not a CI gate.)
+- [x] Packages: signed `.apkg` install, dependency resolution, upgrade,
+      remove, rollback; tampered package rejected; local and HTTPS
+      repository. (`tools/apkg-check.sh` and `tools/apkg-https-check.sh` pass;
+      search and dependency-conflict checks were added.)
+- [x] Multiplexing: `tools/multiplex-check.sh` passes eventfd/timerfd/epoll/
+      pipe/poll/select/socket-accept-nonblock/shutdown checks.
+- [x] POSIX: rename, truncate, symlink/readlink, stable getdents, fsync and
+      metadata covered by existing checks; `tools/abi-check.sh` and
+      `tools/compat-check.sh` pass (dash, Toybox subset, fsck_msdosfs).
+- [x] Isolation: `tools/namespaces-check.sh` passes PID/mount/UTS/IPC and
+      cgroup PID/memory/CPU limit checks; limits are documented in
+      `namespaces.md`.
+- [x] Debug: `tools/debug-check.sh` and `tools/debugfs-check.sh` pass on the
+      `ATTO_DEBUG_IMAGE=ON` debug image; KASAN-like, lockdep-like, tracepoint
+      and fault-injection selftests pass. Not full Linux KASAN/lockdep; see
+      [debugging.md](debugging.md).
 - [ ] Soak: eight hours loaded plus idle on four CPUs, with no panic, leak or
-      lost wakeup. Workload/script/workflow/selftest are implemented on
-      `0.6/soak8`; a short 4-CPU local validation passed
-      (120s load + 30s idle, `SOAK_BOOT_MARGIN=300`). The full 8-hour loaded
-      gate has not been run: GitHub Actions is limited to 6-hour jobs, so the
-      workflow runs a 5-hour CI soak (240m load + 60m idle) and the 8h gate
-      must be run locally/self-hosted (see `Documentation/soak.md`).
-- [ ] All existing checks and the nightly matrix stay green.
-- [ ] `Documentation/release-0.6.0.md` updated, limitations recorded, tag
-      `v0.6.0`.
+      lost wakeup. Workload/script/workflow/selftest are implemented and
+      `tools/soak-selftest.sh` passes; a short 4-CPU local soak validates the
+      runtime path. The full continuous 8-hour loaded gate has not been run:
+      GitHub-hosted jobs are limited to 6 hours and the local workstation
+      powers off before an 8-hour run can finish. Run
+      `SOAK_LOAD_HOURS=8 SOAK_IDLE_MINUTES=60 SOAK_BOOT_MARGIN=300
+      ./tools/soak.sh build/x86_64-debug/atto.iso` locally or on a self-hosted
+      runner; `.github/workflows/soak.yml` provides a 5-hour CI soak
+      (240m load + 60m idle) that fits GitHub's limit.
+- [~] All existing checks and the nightly matrix stay green: 0.5.0 CI on
+      `dev` is green; rerun CI/Nightly after the 0.5.0 tag and merge.
+- [x] `Documentation/release-0.6.0.md` updated, limitations recorded; tag
+      `v0.6.0` remains pending the 8-hour soak gate.
 
 ## 1.0 criteria (fixed now)
 
@@ -231,9 +243,9 @@ Known limits:
 - kTLS, IPsec, or a general-purpose firewall.
 - Bluetooth audio, BLE, hibernation (S4) and a second mandatory machine.
 
-## Multiplexing status (0.6/multiplex)
+## Multiplexing status
 
-Implemented in this track:
+Implemented and merged into `dev_contribute`:
 
 - `poll`, `ppoll`, `select`/`pselect6` over regular files, pipes, console,
   sockets, eventfd and timerfd.
@@ -258,9 +270,9 @@ Known limitations:
 - `tools/multiplex-check.sh` (`muxtest`) covers basic eventfd/timerfd/epoll/
   pipe/poll/select/socket-accept-nonblock/shutdown readiness cases in CI.
 
-## Preparatory implementation status (branch `0.6/namespaces`)
+## Namespace and cgroup status
 
-Implemented as preparatory (not merged/released):
+Implemented and merged into `dev_contribute`:
 
 - PID/mount/UTS/IPC namespace objects and `clone`/`unshare` flag handling for
   `CLONE_NEWPID`, `CLONE_NEWNS`, `CLONE_NEWUTS`, `CLONE_NEWIPC`.

@@ -194,7 +194,7 @@ as fixed by `Documentation/release-0.6.0.md`:
 | 292 | `dup3` | |
 | 293 | `pipe2` | |
 | 302 | `prlimit64` | |
-| 318 | `getrandom` | Bounded deterministic fallback (not a CSPRNG). |
+| 318 | `getrandom` | Hardware entropy (`RDSEED`/`RDRAND`); fails closed with `-EIO` when unavailable. |
 | 332 | `statx` | Returns `-ENOSYS`. |
 | 439 | `faccessat2` | |
 

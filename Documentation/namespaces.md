@@ -1,7 +1,7 @@
-# Namespaces and cgroup-like limits (0.6.0 preparatory)
+# Namespaces and cgroup-like limits (0.6.0)
 
-This is preparatory 0.6.0 isolation work on the `0.6/namespaces` branch.
-It is not a complete Linux namespace/cgroup implementation.
+This is the 0.6.0 isolation implementation. It is not a complete Linux
+namespace/cgroup implementation.
 
 ## Namespaces
 
@@ -60,7 +60,7 @@ except minimal `mount(..., "proc")`.
 - atto currently has no SysV IPC or POSIX mqueue objects; IPC namespace
   therefore isolates namespace identity/state container only (documented scope).
 
-Not supported in 0.6.0 preparatory work: user namespaces, network namespaces.
+Not supported in 0.6.0: user namespaces, network namespaces.
 
 ## cgroup-like limits
 

@@ -3,8 +3,8 @@
 This document describes the 0.6.0 `.apkg` format, the host build/sign tools,
 the signed repository index, and the `apkg` userland manager.
 
-Status: initial 0.6.0 implementation. HTTPS transport is out of scope for this
-track; see "Repository and HTTPS" below.
+Status: 0.6.0 implementation, including local file and HTTPS repository
+transport (see "Repository layout" below).
 
 ## Format (v1)
 
@@ -221,7 +221,9 @@ Trust model:
 
 Honest status: the HTTPS repository path is tested in QEMU against a local
 HTTPS server with the atto test PKI (`tools/apkg-https-check.sh`). Publishing
-to and installing from real GitHub Releases was not executed in this change.
+to and installing from real GitHub Releases is not part of the automated test
+suite; the GitHub Releases URL pattern below is the intended production layout
+and uses the same files that the local HTTPS test serves.
 
 ## Atomicity and limitations
 

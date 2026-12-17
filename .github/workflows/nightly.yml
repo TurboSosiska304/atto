@@ -56,6 +56,9 @@ jobs:
       - name: Unit tests (ASan/UBSan)
         run: ./tools/unit-test.sh build/host-tests-asan --sanitize
 
+      - name: soak selftest
+        run: ./tools/soak-selftest.sh
+
       - name: Build USB image (x86_64-debug)
         run: cmake --build --preset x86_64-debug --target usb-image
 
@@ -109,6 +112,21 @@ jobs:
 
       - name: Debug ext4 check
         run: ./tools/ext4-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug TLS check
+        run: ./tools/tls-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug apkg check
+        run: ./tools/apkg-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug apkg HTTPS check
+        run: ./tools/apkg-https-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug multiplex check
+        run: ./tools/multiplex-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug namespaces check
+        run: ./tools/namespaces-check.sh build/x86_64-debug/atto.iso
 
       - name: Debug PS/2 check
         run: ./tools/ps2-check.sh build/x86_64-debug/atto.iso
@@ -181,6 +199,9 @@ jobs:
 
       - name: Debug toybox check
         run: ./tools/toybox-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug compatibility suite check
+        run: ./tools/compat-check.sh build/x86_64-debug/atto.iso
 
       - name: Debug procfs check
         run: ./tools/procfs-check.sh build/x86_64-debug/atto.iso
