@@ -201,6 +201,7 @@ int dup2(int oldfd, int newfd);
 int chdir(const char *path);
 long getcwd(char *buf, size_t size);
 int mkdir(const char *path, unsigned int mode);
+int rmdir(const char *path);
 int unlink(const char *path);
 int rename(const char *old_path, const char *new_path);
 int truncate(const char *path, long length);

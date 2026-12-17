@@ -104,6 +104,12 @@ jobs:
       - name: Debug ext2 check
         run: ./tools/ext2-check.sh build/x86_64-debug/atto.iso
 
+      - name: Debug ext3 check
+        run: ./tools/ext3-check.sh build/x86_64-debug/atto.iso
+
+      - name: Debug ext4 check
+        run: ./tools/ext4-check.sh build/x86_64-debug/atto.iso
+
       - name: Debug PS/2 check
         run: ./tools/ps2-check.sh build/x86_64-debug/atto.iso
 

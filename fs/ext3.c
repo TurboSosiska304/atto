@@ -129,7 +129,7 @@ struct ext3_dirent {
 #define JBD2_FLAG_LAST_TAG 8U
 #define JBD2_FEATURE_COMPAT_CHECKSUM 0x00000001U
 #define JBD2_FEATURE_INCOMPAT_REVOKE 0x00000001U
-#define JBD2_FEATURE_INCOMPAT_64BIT  0x00000002U
+#define JBD2_FEATURE_INCOMPAT_64BIT 0x00000002U
 #define JBD2_FEATURE_INCOMPAT_ASYNC_COMMIT 0x00000004U
 #define JBD2_FEATURE_INCOMPAT_CSUM_V2 0x00000008U
 #define JBD2_FEATURE_INCOMPAT_CSUM_V3 0x00000010U
@@ -1473,7 +1473,6 @@ static int ext3_dir_lookup(struct ext3_fs *fs, struct ext3_inode *dir_inode,
 }
 
 static struct ext3_node *ext3_node_of(struct vfs_node *node);
-
 
 static int ext3_dir_check_supported(const struct ext3_inode *inode) {
   if ((inode->i_flags & 0x00001000U) != 0) {
@@ -2988,10 +2987,11 @@ static int ext3_load_super(struct ext3_fs *fs) {
   memcpy(fs->sb.s_last_mounted, raw + 136, 64);
   fs->sb.s_algo_bitmap = rd_le32(raw + 200);
   fs->sb.s_desc_size = rd_le16(raw + 254);
-  if (fs->sb.s_desc_size == 0) fs->sb.s_desc_size = 32;
+  if (fs->sb.s_desc_size == 0)
+    fs->sb.s_desc_size = 32;
   fs->sb.s_journal_inum = rd_le32(raw + 224);
-  fs->sb.s_journal_dev = rd_le32(raw + 240);
-  fs->sb.s_last_orphan = rd_le32(raw + 244);
+  fs->sb.s_journal_dev = rd_le32(raw + 228);
+  fs->sb.s_last_orphan = rd_le32(raw + 232);
   memcpy(fs->sb.s_journal_uuid, raw + 208, 16);
 
   if (fs->sb.s_magic != EXT3_SUPER_MAGIC)
@@ -2999,7 +2999,8 @@ static int ext3_load_super(struct ext3_fs *fs) {
 
   /* Classic ext3: filetype+journal; reject extents/64bit/etc. */
   if ((fs->sb.s_feature_incompat & ~0x0006U) != 0) {
-    printk("ext3: unsupported incompat features 0x%lx\n", (unsigned long)fs->sb.s_feature_incompat);
+    printk("ext3: unsupported incompat features 0x%lx\n",
+           (unsigned long)fs->sb.s_feature_incompat);
     return -ENOSYS;
   }
   if ((fs->sb.s_feature_compat & 0x0004U) == 0) {
@@ -3008,11 +3009,15 @@ static int ext3_load_super(struct ext3_fs *fs) {
   }
   /* reject dir_index/htree and other unimplemented compat features */
   if ((fs->sb.s_feature_compat & ~0x000CU) != 0) { /* HAS_JOURNAL|EXT_ATTR */
-    printk("ext3: unsupported compat features 0x%lx (dir_index/htree not supported)\n", (unsigned long)fs->sb.s_feature_compat);
+    printk("ext3: unsupported compat features 0x%lx (dir_index/htree not "
+           "supported)\n",
+           (unsigned long)fs->sb.s_feature_compat);
     return -ENOSYS;
   }
-  if ((fs->sb.s_feature_ro_compat & ~0x0003U) != 0) { /* sparse_super|large_file */
-    printk("ext3: unsupported ro_compat features 0x%lx\n", (unsigned long)fs->sb.s_feature_ro_compat);
+  if ((fs->sb.s_feature_ro_compat & ~0x0003U) !=
+      0) { /* sparse_super|large_file */
+    printk("ext3: unsupported ro_compat features 0x%lx\n",
+           (unsigned long)fs->sb.s_feature_ro_compat);
     return -ENOSYS;
   }
 
@@ -3119,16 +3124,34 @@ bool ext3_mount(struct block_device *device, const char *mount_path) {
   kfree(raw);
 
   result = ext3_journal_load(fs);
-  if (result < 0) { printk("ext3: mount refused: journal load failed for %s\n", device->name); kfree(fs->groups); kfree(fs); return false; }
+  if (result < 0) {
+    printk("ext3: mount refused: journal load failed for %s\n", device->name);
+    kfree(fs->groups);
+    kfree(fs);
+    return false;
+  }
   /* replay omitted in quick rebuild: refuse dirty journal */
-  if (fs->journal.needs_recovery) { printk("ext3: mount refused: journal needs recovery on %s\n", device->name); kfree(fs->groups); kfree(fs); return false; }
+  if (fs->journal.needs_recovery) {
+    printk("ext3: mount refused: journal needs recovery on %s\n", device->name);
+    kfree(fs->groups);
+    kfree(fs);
+    return false;
+  }
   if ((fs->sb.s_feature_incompat & 0x0004U) != 0) { /* RECOVER */
-    printk("ext3: mount refused: RECOVER feature set on %s (filesystem needs recovery)\n", device->name);
-    kfree(fs->groups); kfree(fs); return false;
+    printk("ext3: mount refused: RECOVER feature set on %s (filesystem needs "
+           "recovery)\n",
+           device->name);
+    kfree(fs->groups);
+    kfree(fs);
+    return false;
   }
 
   result = ext3_read_inode(fs, EXT3_ROOT_INO, &root_inode);
-  if (result < 0) { kfree(fs->groups); kfree(fs); return false; }
+  if (result < 0) {
+    kfree(fs->groups);
+    kfree(fs);
+    return false;
+  }
   if ((root_inode.i_mode & 0xF000U) != EXT3_S_IFDIR) {
     kfree(fs->groups);
     kfree(fs);
@@ -3167,72 +3190,193 @@ bool ext3_mount(struct block_device *device, const char *mount_path) {
  * full validation and rejects unknown incompatible features.
  */
 
-static int ext3_read_block_phys(struct ext3_fs *fs, uint64_t block, void *buffer) {
+static int ext3_read_block_phys(struct ext3_fs *fs, uint64_t block,
+                                void *buffer) {
   uint64_t offset = block * (uint64_t)fs->block_size;
   int r = ext3_read_bytes(fs, offset, buffer, fs->block_size);
-  if (r < 0) return r;
-  if ((uint32_t)r != fs->block_size) return -EIO;
+  if (r < 0)
+    return r;
+  if ((uint32_t)r != fs->block_size)
+    return -EIO;
   return 0;
 }
-static int ext3_write_block_phys(struct ext3_fs *fs, uint64_t block, const void *buffer) {
+static int ext3_write_block_phys(struct ext3_fs *fs, uint64_t block,
+                                 const void *buffer) {
   uint64_t offset = block * (uint64_t)fs->block_size;
   int r = ext3_write_bytes(fs, offset, buffer, fs->block_size);
-  if (r < 0) return r;
-  if ((uint32_t)r != fs->block_size) return -EIO;
+  if (r < 0)
+    return r;
+  if ((uint32_t)r != fs->block_size)
+    return -EIO;
   return 0;
 }
-static uint32_t ext3_bswap32(uint32_t v){ return ((v&0xff)<<24)|((v&0xff00)<<8)|((v&0xff0000)>>8)|((v&0xff000000)>>24); }
-static uint32_t jbd2_rd32(const void *p){ return ext3_bswap32(rd_le32(p)); }
-static void jbd2_wr32(void *p,uint32_t v){ wr_le32(p, ext3_bswap32(v)); }
-static __attribute__((unused)) uint32_t ext3_crc32c_maybe_unused(uint32_t crc,const void*buf,size_t len){ static const uint32_t poly=0x1EDC6F41U; const uint8_t*p=(const uint8_t*)buf; size_t i; crc=~crc; for(i=0;i<len;i++){ uint32_t j; crc^=p[i]; for(j=0;j<8;j++) crc=(crc>>1)^((crc&1U)?poly:0U);} return ~crc; }
+static uint32_t ext3_bswap32(uint32_t v) {
+  return ((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v & 0xff0000) >> 8) |
+         ((v & 0xff000000) >> 24);
+}
+static uint32_t jbd2_rd32(const void *p) {
+  return ext3_bswap32(rd_le32(p));
+}
+static void jbd2_wr32(void *p, uint32_t v) {
+  wr_le32(p, ext3_bswap32(v));
+}
+static __attribute__((unused)) uint32_t
+ext3_crc32c_maybe_unused(uint32_t crc, const void *buf, size_t len) {
+  static const uint32_t poly = 0x1EDC6F41U;
+  const uint8_t *p = (const uint8_t *)buf;
+  size_t i;
+  crc = ~crc;
+  for (i = 0; i < len; i++) {
+    uint32_t j;
+    crc ^= p[i];
+    for (j = 0; j < 8; j++)
+      crc = (crc >> 1) ^ ((crc & 1U) ? poly : 0U);
+  }
+  return ~crc;
+}
 
-static int ext3_journal_read_block(struct ext3_fs *fs, uint32_t jblock, void *buffer) {
-  struct ext3_inode *ji=&fs->journal.j_inode; uint32_t fs_block=0; int r;
-  if (jblock >= fs->journal.j_maxlen) return -EINVAL;
+static int ext3_journal_read_block(struct ext3_fs *fs, uint32_t jblock,
+                                   void *buffer) {
+  struct ext3_inode *ji = &fs->journal.j_inode;
+  uint32_t fs_block = 0;
+  int r;
+  if (jblock >= fs->journal.j_maxlen)
+    return -EINVAL;
   r = ext3_get_block(fs, ji, fs->sb.s_journal_inum, jblock, false, &fs_block);
-  if (r < 0) return r;
-  if (fs_block == 0) return -EIO;
+  if (r < 0)
+    return r;
+  if (fs_block == 0)
+    return -EIO;
   return ext3_read_block_phys(fs, fs_block, buffer);
 }
-static int ext3_journal_write_block(struct ext3_fs *fs, uint32_t jblock, const void *buffer) {
-  struct ext3_inode *ji=&fs->journal.j_inode; uint32_t fs_block=0; int r;
-  if (jblock >= fs->journal.j_maxlen) return -EINVAL;
+static int ext3_journal_write_block(struct ext3_fs *fs, uint32_t jblock,
+                                    const void *buffer) {
+  struct ext3_inode *ji = &fs->journal.j_inode;
+  uint32_t fs_block = 0;
+  int r;
+  if (jblock >= fs->journal.j_maxlen)
+    return -EINVAL;
   r = ext3_get_block(fs, ji, fs->sb.s_journal_inum, jblock, false, &fs_block);
-  if (r < 0) return r;
-  if (fs_block == 0) return -EIO;
+  if (r < 0)
+    return r;
+  if (fs_block == 0)
+    return -EIO;
   return ext3_write_block_phys(fs, fs_block, buffer);
 }
-static __attribute__((unused)) int ext3_journal_write_super_maybe_unused(struct ext3_fs *fs) {
-  uint8_t *buf=kmalloc(fs->block_size); int r; struct ext3_journal *j=&fs->journal;
-  if(!buf) return -ENOMEM;
-  r = ext3_journal_read_block(fs,0,buf);
-  if(r<0){ memset(buf,0,fs->block_size); jbd2_wr32(buf+0,JBD2_MAGIC); jbd2_wr32(buf+4,JBD2_BLOCKTYPE_SUPERBLOCK_V2); jbd2_wr32(buf+12,j->j_blocksize); jbd2_wr32(buf+16,j->j_maxlen); jbd2_wr32(buf+20,j->j_first); memcpy(buf+48,j->j_uuid,16);} 
-  jbd2_wr32(buf+24,j->j_sequence); jbd2_wr32(buf+28,j->j_start); jbd2_wr32(buf+32,0);
-  r = ext3_journal_write_block(fs,0,buf); kfree(buf); return r;
+static __attribute__((unused)) int
+ext3_journal_write_super_maybe_unused(struct ext3_fs *fs) {
+  uint8_t *buf = kmalloc(fs->block_size);
+  int r;
+  struct ext3_journal *j = &fs->journal;
+  if (!buf)
+    return -ENOMEM;
+  r = ext3_journal_read_block(fs, 0, buf);
+  if (r < 0) {
+    memset(buf, 0, fs->block_size);
+    jbd2_wr32(buf + 0, JBD2_MAGIC);
+    jbd2_wr32(buf + 4, JBD2_BLOCKTYPE_SUPERBLOCK_V2);
+    jbd2_wr32(buf + 12, j->j_blocksize);
+    jbd2_wr32(buf + 16, j->j_maxlen);
+    jbd2_wr32(buf + 20, j->j_first);
+    memcpy(buf + 48, j->j_uuid, 16);
+  }
+  jbd2_wr32(buf + 24, j->j_sequence);
+  jbd2_wr32(buf + 28, j->j_start);
+  jbd2_wr32(buf + 32, 0);
+  r = ext3_journal_write_block(fs, 0, buf);
+  kfree(buf);
+  return r;
 }
 static int ext3_journal_load(struct ext3_fs *fs) {
-  struct ext3_journal *j=&fs->journal; uint8_t*buf; int r; uint32_t magic,bt,bs,maxl,first,seq,start;
-  memset(j,0,sizeof(*j)); j->j_inum=fs->sb.s_journal_inum; if(j->j_inum==0){printk("ext3: no journal inode\n"); return -EINVAL;}
-  r=ext3_read_inode(fs,j->j_inum,&j->j_inode); if(r<0){printk("ext3: journal inode read failed\n"); return r;}
-  buf=kmalloc(fs->block_size); if(!buf) return -ENOMEM;
-  { uint32_t b0=0; r=ext3_get_block(fs,&j->j_inode,j->j_inum,0,false,&b0); if(r<0||b0==0){kfree(buf); printk("ext3: journal superblock map failed\n"); return r<0?r:-EIO;} r=ext3_read_block_phys(fs,b0,buf); if(r<0){kfree(buf); return r;} }
-  magic=jbd2_rd32(buf+0); bt=jbd2_rd32(buf+4); bs=jbd2_rd32(buf+12); maxl=jbd2_rd32(buf+16); first=jbd2_rd32(buf+20); seq=jbd2_rd32(buf+24); start=jbd2_rd32(buf+28);
-  j->j_feature_compat=jbd2_rd32(buf+36); j->j_feature_incompat=jbd2_rd32(buf+40); j->j_feature_ro_compat=jbd2_rd32(buf+44); memcpy(j->j_uuid,buf+48,16);
-  if(magic!=JBD2_MAGIC || (bt!=JBD2_BLOCKTYPE_SUPERBLOCK_V1 && bt!=JBD2_BLOCKTYPE_SUPERBLOCK_V2)){ kfree(buf); printk("ext3: bad JBD2 superblock\n"); return -EINVAL; }
-  if(bs!=fs->block_size || maxl<16 || first<1 || first>=maxl){ kfree(buf); printk("ext3: bad JBD2 geometry\n"); return -EINVAL; }
-  if((j->j_feature_incompat & ~(JBD2_FEATURE_INCOMPAT_REVOKE|JBD2_FEATURE_INCOMPAT_CSUM_V2|JBD2_FEATURE_INCOMPAT_CSUM_V3))!=0){ kfree(buf); printk("ext3: unsupported JBD2 incompat 0x%lx\n",(unsigned long)j->j_feature_incompat); return -ENOSYS; }
-  j->j_blocksize=bs; j->j_maxlen=maxl; j->j_first=first; j->j_sequence=seq; j->j_start=start; j->needs_recovery=(start!=0); j->ready=true; kfree(buf);
-  printk("ext3: JBD2 ready seq=%u start=%u%s\n",(unsigned)seq,(unsigned)start,j->needs_recovery?" (needs recovery)":"");
+  struct ext3_journal *j = &fs->journal;
+  uint8_t *buf;
+  int r;
+  uint32_t magic, bt, bs, maxl, first, seq, start;
+  memset(j, 0, sizeof(*j));
+  j->j_inum = fs->sb.s_journal_inum;
+  if (j->j_inum == 0) {
+    printk("ext3: no journal inode\n");
+    return -EINVAL;
+  }
+  r = ext3_read_inode(fs, j->j_inum, &j->j_inode);
+  if (r < 0) {
+    printk("ext3: journal inode read failed\n");
+    return r;
+  }
+  buf = kmalloc(fs->block_size);
+  if (!buf)
+    return -ENOMEM;
+  {
+    uint32_t b0 = 0;
+    r = ext3_get_block(fs, &j->j_inode, j->j_inum, 0, false, &b0);
+    if (r < 0 || b0 == 0) {
+      kfree(buf);
+      printk("ext3: journal superblock map failed\n");
+      return r < 0 ? r : -EIO;
+    }
+    r = ext3_read_block_phys(fs, b0, buf);
+    if (r < 0) {
+      kfree(buf);
+      return r;
+    }
+  }
+  magic = jbd2_rd32(buf + 0);
+  bt = jbd2_rd32(buf + 4);
+  bs = jbd2_rd32(buf + 12);
+  maxl = jbd2_rd32(buf + 16);
+  first = jbd2_rd32(buf + 20);
+  seq = jbd2_rd32(buf + 24);
+  start = jbd2_rd32(buf + 28);
+  j->j_feature_compat = jbd2_rd32(buf + 36);
+  j->j_feature_incompat = jbd2_rd32(buf + 40);
+  j->j_feature_ro_compat = jbd2_rd32(buf + 44);
+  memcpy(j->j_uuid, buf + 48, 16);
+  if (magic != JBD2_MAGIC || (bt != JBD2_BLOCKTYPE_SUPERBLOCK_V1 &&
+                              bt != JBD2_BLOCKTYPE_SUPERBLOCK_V2)) {
+    kfree(buf);
+    printk("ext3: bad JBD2 superblock\n");
+    return -EINVAL;
+  }
+  if (bs != fs->block_size || maxl < 16 || first < 1 || first >= maxl) {
+    kfree(buf);
+    printk("ext3: bad JBD2 geometry\n");
+    return -EINVAL;
+  }
+  if ((j->j_feature_incompat &
+       ~(JBD2_FEATURE_INCOMPAT_REVOKE | JBD2_FEATURE_INCOMPAT_CSUM_V2 |
+         JBD2_FEATURE_INCOMPAT_CSUM_V3)) != 0) {
+    kfree(buf);
+    printk("ext3: unsupported JBD2 incompat 0x%lx\n",
+           (unsigned long)j->j_feature_incompat);
+    return -ENOSYS;
+  }
+  j->j_blocksize = bs;
+  j->j_maxlen = maxl;
+  j->j_first = first;
+  j->j_sequence = seq;
+  j->j_start = start;
+  j->needs_recovery = (start != 0);
+  j->ready = true;
+  kfree(buf);
+  printk("ext3: JBD2 ready seq=%u start=%u%s\n", (unsigned)seq, (unsigned)start,
+         j->needs_recovery ? " (needs recovery)" : "");
   return 0;
 }
 static bool ext3_probe(struct block_device *device) {
-  uint8_t raw[1024]; uint32_t compat,incompat;
-  if (device == NULL) return false;
-  if (block_read_bytes(device, EXT3_SUPER_OFFSET, raw, sizeof(raw)) < 0) return false;
-  if (rd_le16(raw + 56) != 0xEF53U) return false;
-  compat = rd_le32(raw + 92); incompat = rd_le32(raw + 96);
-  if ((compat & 0x0004U) == 0) return false; /* has_journal */
-  if ((incompat & ~0x0006U) != 0) return false;
+  uint8_t raw[1024];
+  uint32_t compat, incompat;
+  if (device == NULL)
+    return false;
+  if (block_read_bytes(device, EXT3_SUPER_OFFSET, raw, sizeof(raw)) < 0)
+    return false;
+  if (rd_le16(raw + 56) != 0xEF53U)
+    return false;
+  compat = rd_le32(raw + 92);
+  incompat = rd_le32(raw + 96);
+  if ((compat & 0x0004U) == 0)
+    return false; /* has_journal */
+  if ((incompat & ~0x0006U) != 0)
+    return false;
   return true;
 }
 

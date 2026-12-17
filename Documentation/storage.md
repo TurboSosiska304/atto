@@ -231,9 +231,14 @@ verifies that `pwd` reaches the shell.
   LUNs, or non-512-byte sectors. EP0 starts with the speed default and is not
   re-evaluated from the device descriptor yet.
 - PS/2: US layout, scancode set 1, no mouse or IRQ1 routing.
-- ext2: minimal feature set; no ext3/4 journal, extents, 64-bit block numbers,
+- ext2: minimal feature set; no journal, extents, 64-bit block numbers,
   symlinks, xattrs, timestamps, unmount, or sync. Metadata is written through
   as operations occur.
+- ext3: classic ext3 only with a clean journal; no JBD2 replay/transactions,
+  htree, 64-bit numbers, or extent trees. See [ext3.md](ext3.md).
+- ext4: extent depth 0/1 only with a clean journal; no journal replay or
+  transactions, metadata checksums, htree, inline data, encryption, or
+  casefolding. See [ext4.md](ext4.md).
 - No backup-GPT validation/repair and no extended MBR support.
 
 ## Licensing

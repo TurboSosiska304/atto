@@ -230,6 +230,12 @@ jobs:
       - name: FAT32 check
         run: ./tools/fat32-check.sh build/x86_64-debug/atto.iso
 
+      - name: EXT3 check
+        run: ./tools/ext3-check.sh build/x86_64-debug/atto.iso
+
+      - name: EXT4 check
+        run: ./tools/ext4-check.sh build/x86_64-debug/atto.iso
+
       - name: TCPv6 check
         run: ./tools/tcp6-check.sh build/x86_64-debug/atto.iso
 

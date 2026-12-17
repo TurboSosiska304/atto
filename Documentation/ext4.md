@@ -26,7 +26,7 @@ Rejected explicitly/unsupported: `METADATA_CSUM`, `DIR_INDEX`/htree, `HUGE_FILE`
 
 ```sh
 mke2fs -q -F -b 1024 -I 256 -t ext4 \
-  -O extent,filetype,sparse_super,large_file,extra_isize,has_journal,ext_attr,resize_inode,^metadata_csum,^64bit,^dir_index,^huge_file,^orphan_file,^flex_bg,^casefold,^encrypt,^verity,^ea_inode,^inline_data \
+  -O extent,filetype,sparse_super,large_file,extra_isize,has_journal,ext_attr,resize_inode,^metadata_csum,^64bit,^dir_index,^huge_file,^dir_nlink,^orphan_file,^flex_bg,^casefold,^encrypt,^verity,^ea_inode,^inline_data \
   image.img
 ```
 
