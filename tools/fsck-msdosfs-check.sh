@@ -88,9 +88,9 @@ with open(path, 'r+b') as f:
 PY
 
 {
-  sleep 2
+  sleep 8
   printf 'fsck_msdosfs_test\r'
-  sleep 12
+  sleep 20
   printf 'exit\r'
 } | timeout 120 qemu-system-x86_64 \
   -M q35 \

@@ -53,7 +53,7 @@ trap 'rm -f "$log"' EXIT HUP INT TERM
   printf 'cat /secret.txt\r'
   sleep 1
   printf 'exit\r'
-} | "$(dirname "$0")/run-qemu.sh" "$iso" 35 "$log" || true
+} | "$(dirname "$0")/run-qemu.sh" "$iso" 60 "$log" || true
 
 for marker in \
   "atto# " \

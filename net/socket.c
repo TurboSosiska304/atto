@@ -18,20 +18,11 @@
 #define NET_MAX_SOCKETS 8
 #define NET_SOCKET_QUEUE 4
 #define NET_EPHEMERAL_BASE 40000U
+#define NET_EPHEMERAL_LIMIT 60000U
 
 static struct net_socket sockets[NET_MAX_SOCKETS];
 static struct net_socket *socket_list;
-
-static int socket_index(const struct net_socket *socket) {
-  size_t index;
-
-  for (index = 0; index < NET_MAX_SOCKETS; index++) {
-    if (&sockets[index] == socket)
-      return (int)index;
-  }
-
-  return -1;
-}
+static uint16_t next_ephemeral_port = NET_EPHEMERAL_BASE;
 
 static bool port_in_use(uint16_t port, enum net_socket_kind kind) {
   struct net_socket *cursor;
@@ -168,13 +159,24 @@ int net_socket_bind(struct net_socket *socket, int family, const void *address,
     return -EINVAL;
 
   if (port == 0) {
-    int index = socket_index(socket);
+    /*
+     * Allocate ephemeral ports from a rotating cursor rather than the
+     * socket-slot index. Immediate reconnect after close would otherwise
+     * reuse the same local port and collide with the peer's TIME_WAIT
+     * state (seen with back-to-back HTTPS GETs from one process).
+     */
+    uint32_t attempts = 0;
 
-    if (index < 0)
-      return -EINVAL;
-    port = (uint16_t)(NET_EPHEMERAL_BASE + (unsigned int)index);
-    while (port_in_use(port, socket->kind))
-      port++;
+    do {
+      port = next_ephemeral_port++;
+      if (next_ephemeral_port >= NET_EPHEMERAL_LIMIT ||
+          next_ephemeral_port < NET_EPHEMERAL_BASE)
+        next_ephemeral_port = NET_EPHEMERAL_BASE;
+      attempts++;
+    } while (port_in_use(port, socket->kind) &&
+             attempts < (NET_EPHEMERAL_LIMIT - NET_EPHEMERAL_BASE));
+    if (port_in_use(port, socket->kind))
+      return -EADDRINUSE;
   } else if (port_in_use(port, socket->kind)) {
     return -EADDRINUSE;
   }
