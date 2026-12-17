@@ -27,6 +27,7 @@
 #include <atto/string.h>
 #include <atto/syscall.h>
 #include <atto/syscall_abi.h>
+#include <atto/time.h>
 #include <atto/user.h>
 #include <atto/vfs.h>
 #include <atto/virtio_gpu.h>
@@ -1567,7 +1568,13 @@ static int64_t syscall_clock_gettime(uint64_t clock_id, void *user_ts) {
   if (!valid_user_pointer(user_ts, sizeof(ts)))
     return -EFAULT;
 
-  timespec_from_ticks(sched_ticks(), &ts);
+  if (clock_id == CLOCK_REALTIME) {
+    uint32_t wall = time_now();
+    ts.tv_sec = (int64_t)wall;
+    ts.tv_nsec = 0;
+  } else {
+    timespec_from_ticks(sched_ticks(), &ts);
+  }
   cpu_stac();
   memcpy(user_ts, &ts, sizeof(ts));
   cpu_clac();
@@ -2808,13 +2815,12 @@ static int64_t syscall_uname(void *buf) {
 
 static int64_t syscall_gettimeofday(void *tv_user, void *tz_user) {
   struct linux_timeval tv;
-  uint64_t ticks = sched_ticks();
 
   if (tv_user != NULL) {
     if (!valid_user_pointer(tv_user, sizeof(tv)))
       return -EFAULT;
-    tv.tv_sec = (int64_t)(ticks / USER_HZ);
-    tv.tv_usec = (int64_t)((ticks % USER_HZ) * (1000000ULL / USER_HZ));
+    tv.tv_sec = (int64_t)time_now();
+    tv.tv_usec = 0;
     cpu_stac();
     memcpy(tv_user, &tv, sizeof(tv));
     cpu_clac();

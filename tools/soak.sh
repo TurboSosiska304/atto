@@ -134,9 +134,11 @@ if [ "$wall_control" = "1" ]; then
   printf 'exit\r' >&3
 else
   send_chars "soak $load_seconds $idle_seconds $report_every$cr"
-  # Wait for the soak workload to finish, then exit the shell.
-  sleep $((load_seconds + idle_seconds + 30))
-  printf 'exit\r' >&3
+  # Wait for the wall-clock workload to finish, then exit the shell.
+  wait_for_log "soak: PASS " "$((load_seconds + idle_seconds + 60))" || true
+  if kill -0 "$qemu_pid" 2>/dev/null; then
+    printf 'exit\r' >&3
+  fi
 fi
 
 exec 3>&-

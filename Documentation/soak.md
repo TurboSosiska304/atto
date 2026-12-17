@@ -38,11 +38,10 @@ Environment variables:
 - `SOAK_MIN_FREE_RATIO` (default `40`, final free/available memory must stay
   at or above this percentage of the baseline)
 - `SOAK_BOOT_MARGIN` (default `120`, seconds added to the QEMU timeout)
-- `SOAK_WALL_CONTROL` (default `0`; `1` makes the host end the load and idle
-  phases after wall-clock time using control bytes, immune to guest timer
-  tick lag under TCG; the CI workflow sets this)
-- `SOAK_CONTROL_SLACK` (default `20`, extra wall seconds added to the load
-  phase in wall-control mode)
+The guest workload measures both phases with `CLOCK_REALTIME`, which is
+backed by the CMOS RTC wall clock, so the requested load and idle durations
+are wall-clock time even when TCG guest timer ticks vary. The CI workflow no
+longer relies on late serial control bytes to end the phases.
 
 QEMU TCG is slow, so the local defaults are intentionally short.
 
@@ -53,17 +52,13 @@ with no panic, no assertion, no lost wakeups, and memory returning near the
 baseline. Run it with:
 
 ```sh
-SOAK_WALL_CONTROL=1 SOAK_LOAD_SECONDS=7200 SOAK_IDLE_SECONDS=3600 \
+SOAK_LOAD_SECONDS=7200 SOAK_IDLE_SECONDS=3600 \
   ./tools/soak.sh build/x86_64-debug/atto.iso
 ```
 
-`SOAK_WALL_CONTROL=1` is important for long TCG runs: guest monotonic time can
-advance more slowly than wall time on a contended runner, and the host-driven
-mode still guarantees at least two hours of load and one hour of idle wall
-time while keeping the job under GitHub's six-hour limit. The host waits for
-the guest prompt, sends the command slowly, sends `s` at the end of load and
-waits for the `soak: load done` marker, then sends `q` after the idle period
-and waits for `soak: PASS`, retrying a lost serial byte before giving up.
+`CLOCK_REALTIME`/RTC wall time keeps the phases accurate under TCG, and the
+host still waits for the guest prompt before sending the command and waits
+for the `soak: PASS` marker before exiting the shell.
 
 Or trigger `.github/workflows/soak.yml`, which defaults to 120 load minutes
 and 60 idle minutes.
