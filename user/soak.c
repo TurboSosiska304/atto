@@ -41,7 +41,26 @@ static void putu64(uint64_t value) {
   putstr(digits + index);
 }
 
+static int g_control_stdin_flags = -1;
+
+static void restore_control_stdin(void) {
+  if (g_control_stdin_flags >= 0) {
+    (void)fcntl(0, F_SETFL, g_control_stdin_flags);
+    g_control_stdin_flags = -1;
+  }
+}
+
+static int read_control_byte(void) {
+  char c;
+  int result = (int)read(0, &c, 1);
+
+  if (result == 1)
+    return (unsigned char)c;
+  return -1;
+}
+
 static void fail(const char *reason) {
+  restore_control_stdin();
   putstr("soak: FAIL ");
   putstr(reason);
   putstr("\n");
@@ -594,42 +613,40 @@ static int parse_u64(const char *text, uint64_t *value) {
   return 0;
 }
 
-static int parse_u64_token(const char *text, size_t len, uint64_t *value) {
-  char tmp[32];
-
-  if (len == 0 || len >= sizeof(tmp))
-    return -1;
-  memcpy(tmp, text, len);
-  tmp[len] = '\0';
-  return parse_u64(tmp, value);
-}
-
 static size_t collect_u64_args(int argc, char **argv, uint64_t *values,
-                               size_t max_values) {
+                               size_t max_values, int *control_mode) {
   size_t count = 0;
   int i;
 
-  for (i = 1; i < argc && count < max_values; i++) {
+  for (i = 1; i < argc; i++) {
     const char *p = argv[i];
 
     while (*p != '\0') {
       const char *q;
+      size_t len;
+      char token[32];
 
       while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
         p++;
       if (*p == '\0')
         break;
       q = p;
-      while (*q >= '0' && *q <= '9')
-        q++;
-      if (q == p)
+      while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n')
+        p++;
+      len = (size_t)(p - q);
+      if (len == 0 || len >= sizeof(token))
         fail("bad_arg");
-      if (parse_u64_token(p, (size_t)(q - p), &values[count]) != 0)
+      memcpy(token, q, len);
+      token[len] = '\0';
+      if (strcmp(token, "ctl") == 0) {
+        *control_mode = 1;
+        continue;
+      }
+      if (count >= max_values)
+        fail("too many arguments");
+      if (parse_u64(token, &values[count]) != 0)
         fail("bad_arg");
       count++;
-      if (count >= max_values)
-        return count;
-      p = q;
     }
   }
   return count;
@@ -659,10 +676,11 @@ int main(int argc, char **argv, char **envp) {
   int64_t load_end;
   uint64_t baseline_free;
   uint64_t baseline_avail;
+  int control_mode = 0;
 
   (void)envp;
 
-  arg_count = collect_u64_args(argc, argv, args, 4);
+  arg_count = collect_u64_args(argc, argv, args, 4, &control_mode);
   if (arg_count > 0)
     load_seconds = args[0];
   if (arg_count > 1)
@@ -705,7 +723,22 @@ int main(int argc, char **argv, char **envp) {
     fail("clock_gettime");
   load_end = start + (int64_t)load_seconds;
 
-  while (now_seconds() < load_end) {
+  if (control_mode) {
+    g_control_stdin_flags = fcntl(0, F_GETFL, 0);
+    if (g_control_stdin_flags < 0 ||
+        fcntl(0, F_SETFL, g_control_stdin_flags | O_NONBLOCK) < 0)
+      fail("fcntl stdin");
+  }
+
+  for (;;) {
+    if (control_mode) {
+      int command = read_control_byte();
+
+      if (command == 's' || command == 'S' || command == 'q' || command == 'Q')
+        break;
+    } else if (now_seconds() >= load_end) {
+      break;
+    }
     iter++;
     if (soak_file_io(iter) != 0)
       fail("file_io");
@@ -734,7 +767,23 @@ int main(int argc, char **argv, char **envp) {
   check_leak_limits(baseline_free, baseline_avail, min_free_ratio,
                     "after_load");
 
-  if (idle_seconds > 0) {
+  if (control_mode) {
+    uint64_t ticks = 0;
+
+    for (;;) {
+      int command = read_control_byte();
+
+      if (command == 'q' || command == 'Q')
+        break;
+      sleep_seconds(1);
+      ticks++;
+      if ((ticks % 10) == 0) {
+        print_counters("idle", iter, tcp_ok);
+        check_leak_limits(baseline_free, baseline_avail, min_free_ratio,
+                          "idle");
+      }
+    }
+  } else if (idle_seconds > 0) {
     uint64_t idle_left = idle_seconds;
     uint64_t chunk = 30;
 
@@ -750,6 +799,7 @@ int main(int argc, char **argv, char **envp) {
     }
   }
 
+  restore_control_stdin();
   print_counters("final", iter, tcp_ok);
   check_leak_limits(baseline_free, baseline_avail, min_free_ratio, "final");
   putstr("soak: PASS iter=");

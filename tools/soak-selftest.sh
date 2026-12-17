@@ -56,11 +56,8 @@ make_fake_qemu() {
   _status=${2:-0}
   cat > "$tmp/qemu-system-x86_64" <<SCRIPT
 #!/bin/sh
-cat >/dev/null &
-catpid=\$!
 cat "$_log"
-kill \$catpid 2>/dev/null || true
-wait \$catpid 2>/dev/null || true
+cat >/dev/null
 exit $_status
 SCRIPT
   chmod +x "$tmp/qemu-system-x86_64"
