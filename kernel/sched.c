@@ -190,6 +190,10 @@ static uint32_t sched_rr_cpu;
 
 static void wake_task_locked(struct task *task);
 static void schedule_locked(uint64_t flags, struct run_queue *rq);
+static void wait_queue_enqueue_locked(struct wait_queue *queue,
+                                      struct task *task);
+static void wait_queue_detach_locked(struct wait_queue *queue,
+                                     struct task *task);
 
 extern void context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 void task_start(void);
@@ -2634,18 +2638,53 @@ int task_wait4(int pid, int *status, int options) {
 
       child = next;
     }
-    spin_unlock_irqrestore(&sched_lock, flags);
 
-    if (!has_child)
+    if (!has_child) {
+      spin_unlock_irqrestore(&sched_lock, flags);
       return -ECHILD;
-    if ((options & 1) != 0) /* WNOHANG */
+    }
+    if ((options & 1) != 0) { /* WNOHANG */
+      spin_unlock_irqrestore(&sched_lock, flags);
       return 0;
+    }
+    if (current->pending_signal != 0) {
+      spin_unlock_irqrestore(&sched_lock, flags);
+      return -EINTR;
+    }
+
+    /*
+     * Register on the wait queue while still holding sched_lock. A child
+     * exit or stop transition updates the task state under sched_lock before
+     * waking the queue, so it cannot slip between our scan and the enqueue
+     * and leave us asleep forever.
+     */
+    {
+      struct run_queue *rq = rq_local();
+      uint64_t queue_flags = spin_lock_irqsave(&child_wait_queue.lock);
+      uint64_t rq_flags;
+
+      current->wait_timed_out = false;
+      current->wait_interrupted = false;
+      current->wake_tick = 0;
+      wait_queue_enqueue_locked(&child_wait_queue, current);
+      rq_flags = spin_lock_irqsave(&rq->lock);
+      current->state = TASK_BLOCKED;
+      spin_unlock_irqrestore(&child_wait_queue.lock, queue_flags);
+      spin_unlock_irqrestore(&sched_lock, flags);
+      /* Hold the local runqueue lock until we switch away. */
+      schedule_locked(rq_flags, rq);
+    }
 
     {
-      int wr = wait_queue_wait(&child_wait_queue, true, 0);
-      if (wr == -EINTR)
-        return -EINTR;
+      uint64_t queue_flags = spin_lock_irqsave(&child_wait_queue.lock);
+
+      if (current->waiting_on == &child_wait_queue)
+        wait_queue_detach_locked(&child_wait_queue, current);
+      spin_unlock_irqrestore(&child_wait_queue.lock, queue_flags);
     }
+
+    if (current->wait_interrupted || current->pending_signal != 0)
+      return -EINTR;
   }
 }
 
