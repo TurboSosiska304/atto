@@ -82,7 +82,7 @@ static void text_put(struct text *text, const char *value) {
 }
 
 static void text_u64(struct text *text, uint64_t value) {
-  char digits[21];
+  char digits[21] = {0};
   size_t index = sizeof(digits) - 1;
 
   digits[index] = '\0';
